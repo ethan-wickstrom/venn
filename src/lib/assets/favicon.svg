@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+	<style>
+		rect { fill: #1b1a18 } .next { fill: #8a8782 } .else { fill: none; stroke: #8a8782; stroke-width: 2 }
+		@media (prefers-color-scheme: dark) { rect { fill: #ebe9e5 } }
+	</style>
+	<rect x="3" y="3" width="11" height="11" /><rect x="18" y="3" width="11" height="11" />
+	<rect x="3" y="18" width="11" height="11" class="next" /><rect x="19" y="19" width="9" height="9" class="else" />
+</svg>

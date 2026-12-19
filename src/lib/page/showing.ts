@@ -1,0 +1,98 @@
+import type { Machine } from '../machine.ts';
+import type { ItemId, Row, Status, View } from '../contract.ts';
+import { emptyView } from '../view.ts';
+
+const MOST_ROWS_TO_FLASH = 6;
+
+export interface ShownRow extends Row {
+	leaving: boolean;
+}
+
+export type Work = { t: 'idle' } | { t: 'frozen' } | { t: 'running'; progress: Status | null };
+
+export interface State {
+	view: View;
+	/** The table's rows, with the rows the last View ruled out kept for one fold. */
+	rows: ShownRow[];
+	/** Rows the last View made sure or brought in. */
+	fresh: ReadonlySet<ItemId>;
+	/** Counts the Views shown whole. */
+	beat: number;
+	work: Work;
+}
+
+/** `Ask` is whatever the engine is to be asked. This machine only hands it on. */
+export type Event<Ask> =
+	| { t: 'asked'; ask: Ask }
+	| { t: 'cleared' }
+	| { t: 'viewed'; view: View; done: boolean }
+	| { t: 'failed'; message: string }
+	| { t: 'froze'; view: View }
+	| { t: 'swept' };
+
+/** `ask` replaces whatever was asked before. `cancel` says the last thing asked is no longer wanted. */
+export type Effect<Ask> = { t: 'ask'; ask: Ask } | { t: 'cancel' } | { t: 'showed'; view: View; before: View };
+
+export function mergeRows(shown: ShownRow[], next: Row[]): ShownRow[] {
+	const kept = new Set(next.map((row) => row.id));
+	const before = new Map(shown.filter((row) => !row.leaving && row.zone === 'doubt').map((row, index) => [row.id, index]));
+	const steady = next.filter((row) => row.zone === 'doubt' && before.has(row.id));
+	const inOldOrder = [...steady].sort((a, b) => before.get(a.id)! - before.get(b.id)!);
+	let turn = 0;
+	const ordered = next.map((row) => (row.zone === 'doubt' && before.has(row.id) ? inOldOrder[turn++]! : row));
+	const merged: ShownRow[] = ordered.map((row) => ({ ...row, leaving: false }));
+	let anchor = -1;
+	for (const row of shown) {
+		if (row.leaving) continue;
+		if (kept.has(row.id)) {
+			anchor = merged.findIndex((entry) => entry.id === row.id);
+			continue;
+		}
+		merged.splice(anchor + 1, 0, { ...row, leaving: true });
+		anchor += 1;
+	}
+	return merged;
+}
+
+function freshIn(view: View, before: View): ReadonlySet<ItemId> {
+	const had = new Map(before.table.rows.map((row) => [row.id, row.zone]));
+	if (had.size === 0) return new Set();
+	const fresh = new Set(view.table.rows.filter((row) => row.zone !== 'doubt' && (had.get(row.id) ?? 'doubt') === 'doubt').map((row) => row.id));
+	return fresh.size <= MOST_ROWS_TO_FLASH ? fresh : new Set();
+}
+
+function show<Ask>(state: State, view: View, work: Work): [State, Effect<Ask>[]] {
+	const shown = { view, rows: mergeRows(state.rows, view.table.rows), fresh: freshIn(view, state.view), beat: state.beat + 1, work };
+	return [shown, [{ t: 'showed', view, before: state.view }]];
+}
+
+function step<Ask>(state: State, event: Event<Ask>): [State, Effect<Ask>[]] {
+	switch (event.t) {
+		case 'asked': {
+			const progress = state.work.t === 'running' ? state.work.progress : null;
+			return [{ ...state, work: { t: 'running', progress } }, [{ t: 'ask', ask: event.ask }]];
+		}
+		case 'cleared': {
+			const [cleared, effects] = show<Ask>(state, emptyView, { t: 'idle' });
+			return [cleared, state.work.t === 'running' ? [{ t: 'cancel' }, ...effects] : effects];
+		}
+		case 'viewed':
+			if (state.work.t !== 'running') return [state, []];
+			if (event.done) return show(state, event.view, { t: 'idle' });
+			if (event.view.status.phase === 'reading' && state.view.table.rows.length > 0)
+				return [{ ...state, work: { t: 'running', progress: event.view.status } }, []];
+			return [{ ...state, view: event.view, work: { t: 'running', progress: null } }, []];
+		case 'failed':
+			if (state.work.t !== 'running') return [state, []];
+			return [{ ...state, view: { ...state.view, status: { phase: 'error', note: event.message }, question: null }, work: { t: 'idle' } }, []];
+		case 'froze':
+			return show(state, event.view, { t: 'frozen' });
+		case 'swept':
+			return [state.rows.some((row) => row.leaving) ? { ...state, rows: state.rows.filter((row) => !row.leaving) } : state, []];
+	}
+}
+
+export const showing = <Ask>(): Machine<State, Event<Ask>, Effect<Ask>> => ({
+	initial: { view: emptyView, rows: [], fresh: new Set(), beat: 0, work: { t: 'idle' } },
+	step
+});

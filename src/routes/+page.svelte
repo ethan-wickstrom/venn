@@ -1,0 +1,447 @@
+<script lang="ts">
+	import { mount, onMount, tick, unmount, untrack } from 'svelte';
+	import { createBridge } from '#lib/bridge.ts';
+	import { address, copyText, engine, saveCsv } from '#lib/browser.ts';
+	import { still } from '#lib/motion.ts';
+	import { Page } from '#lib/page.svelte.ts';
+	import { opening } from '#lib/source.ts';
+	import Guess from '#lib/ui/Guess.svelte';
+	import Naming from '#lib/ui/Naming.svelte';
+	import Preview from '#lib/ui/Preview.svelte';
+	import Aura from '#lib/ui/Aura.svelte';
+	import { accepted, thumbnail } from '#lib/view.ts';
+	import Question from '#lib/ui/Question.svelte';
+	import Shared from '#lib/ui/Shared.svelte';
+	import Reading from '#lib/ui/Reading.svelte';
+	import Table from '#lib/ui/Table.svelte';
+	import Work from '#lib/ui/Work.svelte';
+	import { announcement, series } from '#lib/words.ts';
+
+	const page = new Page(() => createBridge(engine), address);
+
+	let naming: Naming | undefined = $state();
+	let question: Question | undefined = $state();
+	let others = $state(false);
+	let missing = $state(false);
+	let notQuite = $state(false);
+	let docked = $state(0);
+	let summary = $state('');
+	let spoken = $state('');
+	let lastSpoken = '';
+
+	const ready = $derived(page.guess !== undefined && page.view.status.phase !== 'reading');
+	let started = $state(untrack(() => ready));
+	$effect(() => {
+		const next = ready;
+		untrack(() => {
+			if (next === started) return;
+			const swap = async () => {
+				started = next;
+				await tick();
+			};
+			if (document.startViewTransition && !still()) document.startViewTransition(swap);
+			else void swap();
+		});
+	});
+	const blank = $derived(page.named.length === 0 && !started);
+	const asking = $derived(page.view.question !== null);
+	const pictures = $derived(page.named.flatMap((thing) => (thing.image ? [thumbnail(thing.image, 60)] : [])));
+	let slow = $state(false);
+	$effect(() => {
+		if (!page.pending) {
+			slow = false;
+			return;
+		}
+		const timer = setTimeout(() => (slow = true), 400);
+		return () => clearTimeout(timer);
+	});
+	const thinking = $derived(page.view.status.phase === 'reading' || slow);
+
+	onMount(() => {
+		void opening(address.read()).then((how) => page.start(how));
+		let dials: Record<string, unknown> | undefined;
+		if (import.meta.env.DEV) (window as unknown as { listPage: Page }).listPage = page;
+		if (import.meta.env.DEV)
+			void import('#lib/ui/Dials.svelte').then(({ default: Dials }) => (dials = mount(Dials, { target: document.body })));
+		return () => {
+			page.stop();
+			if (dials) void unmount(dials);
+		};
+	});
+
+	/** One polite live region for the whole page. A repeated message gets a no-break space, or VoiceOver skips it. */
+	function say(message: string) {
+		spoken = message === lastSpoken ? `${message}\u00A0` : message;
+		lastSpoken = spoken;
+	}
+
+	const outside = { say, copy: copyText, save: saveCsv };
+
+	$effect(() => {
+		if (page.beat === 0) return;
+		untrack(() => {
+			missing = false;
+			notQuite = false;
+			const message = page.restarted && page.commands.length === 0 ? RESTARTED : announcement(page.view);
+			void tick().then(() => say(message));
+		});
+	});
+
+	let hadQuestion = false;
+	$effect(() => {
+		const has = asking;
+		void page.beat;
+		untrack(() => {
+			if (has && !hadQuestion && page.beat > 0 && naming?.isIdle()) void tick().then(() => question?.focus());
+			hadQuestion = has;
+		});
+	});
+
+	$effect(() => {
+		document.documentElement.style.setProperty('--stuck-bottom', `${asking ? docked : 0}px`);
+	});
+
+	const RESTARTED = 'Started over. Undo is beside the opening line.';
+	function startOver() {
+		page.restart();
+		void tick().then(() => {
+			naming?.focus();
+			say(RESTARTED);
+		});
+	}
+
+	function undo() {
+		page.undoRestart();
+		say('Your list is back.');
+	}
+
+	function askMissing() {
+		missing = true;
+		naming?.focus();
+	}
+
+	function showOthers() {
+		others = true;
+		notQuite = true;
+	}
+</script>
+
+<main class:started>
+	<div class="cards">
+		<section class="stage" aria-label="Your list and my questions">
+			<Aura urls={pictures} {thinking} />
+			<div class="talk">
+				<header>
+					<h1>
+						Think of a list anyone could look up.
+						<span class="then">Name two things on it, and I’ll guess the rest.</span>
+					</h1>
+					{#if page.commands.length > 0}
+						<button type="button" class="press restart" onclick={startOver}>Start over</button>
+					{:else if page.restarted}
+						<p class="restart">Started over. <button type="button" class="press" onclick={undo}>Undo</button></p>
+					{/if}
+				</header>
+
+				{#if page.unread}
+					<p>I couldn’t read the list saved in this page’s address, so I started a new one.</p>
+				{/if}
+
+				<Naming
+					bind:this={naming}
+					{page}
+					{missing}
+					folded={started}
+					closed={accepted(page.view)}
+				/>
+				{#if started}
+					<Question bind:this={question} {page} bind:docked onmissing={askMissing} onnotquite={showOthers} {outside} />
+				{/if}
+			</div>
+		</section>
+
+		<section class="list" class:waiting={blank} class:one={!started && page.named.length === 1 && page.view.status.phase !== 'reading'} class:started>
+			{#if blank}
+				<Preview />
+			{:else}
+				<div class="head" class:split={started}>
+					{#if started}
+						<div class="said">
+							<Guess {page} />
+							<Shared {page} />
+							{#if notQuite}
+								<p class="gray">You can also remove rows that don’t belong.</p>
+							{/if}
+						</div>
+					{/if}
+					<div class="draw">
+						<Reading {page} bind:open={others} />
+						<Work status={page.status} names={series(page.named.map((thing) => thing.label))} facts={page.view.shared.length} bind:summary />
+					</div>
+				</div>
+				{#if started}
+					<Table {page} {outside} {summary} />
+				{/if}
+			{/if}
+		</section>
+	</div>
+
+	<footer class="gray">
+		<span>The facts come from <a href="https://www.wikidata.org/" target="_blank" rel="noreferrer">Wikidata</a>, checked against
+			<a href="https://en.wikipedia.org/" target="_blank" rel="noreferrer">Wikipedia</a>.</span>
+	</footer>
+
+	<p class="sr-only" role="status">{spoken}</p>
+</main>
+
+<style>
+	main {
+		display: grid;
+		gap: 1rem;
+		align-content: start;
+		min-block-size: 100dvh;
+		--edge: clamp(0.5rem, 3vw, 4rem);
+		--top: clamp(0.5rem, 3.5vh, 2rem);
+		max-inline-size: 96rem;
+		margin-inline: auto;
+		padding: var(--top) var(--edge) 1rem;
+	}
+
+	.cards {
+		display: grid;
+		gap: 6px;
+		min-inline-size: 0;
+	}
+
+	.cards {
+		--pad: clamp(1.25rem, 3vw, 2.25rem);
+	}
+
+	.stage,
+	.list {
+		position: relative;
+		min-inline-size: 0;
+		border: 1px solid transparent; /* forced colors draw an edge where the ring was */
+		border-radius: var(--radius-card);
+		box-shadow: var(--shadow-border);
+	}
+
+	.stage {
+		z-index: 1;
+		--gray: color-mix(in srgb, var(--ink) 80%, transparent);
+		--mark: color-mix(in srgb, var(--ink) 64%, transparent);
+	}
+
+	.talk {
+		position: relative;
+		display: grid;
+		gap: 1.5rem;
+		align-content: start;
+		min-inline-size: 0;
+		padding: var(--pad);
+	}
+
+	.list {
+		padding: var(--pad);
+		background: var(--card);
+	}
+
+	.list {
+		container: list / inline-size;
+	}
+
+	.head {
+		display: grid;
+		gap: 1.5rem;
+		margin-block-end: clamp(1.5rem, 3vw, 2.25rem);
+	}
+
+	.draw {
+		display: grid;
+		justify-items: center;
+		gap: 1rem;
+		min-inline-size: 0;
+	}
+
+	.list:not(.started) {
+		display: grid;
+	}
+
+	.head:not(.split) {
+		align-self: center;
+		margin-block-end: 0;
+	}
+
+	.head:not(.split) :global(.reading) {
+		max-inline-size: 30rem;
+	}
+
+	.head:not(.split) :global(.work) {
+		justify-self: center;
+		inline-size: min(100%, 26rem);
+	}
+
+	.said {
+		display: grid;
+		gap: 1rem;
+		align-content: start;
+		max-inline-size: 40rem;
+	}
+
+	@container list (inline-size >= 44rem) {
+		.head.split {
+			grid-template-columns: minmax(18rem, 1fr) minmax(0, 26.25rem);
+			align-items: start;
+		}
+	}
+
+	header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: 0.25rem 1.5rem;
+	}
+
+	h1 {
+		view-transition-name: stage-title;
+		max-inline-size: 16em;
+		font-size: var(--display);
+		font-weight: var(--display-weight);
+		line-height: 1.1;
+		letter-spacing: -0.025em;
+		text-wrap: balance;
+	}
+
+	.then {
+		color: var(--gray-large);
+	}
+
+	.started h1 {
+		max-inline-size: none;
+		font-size: 0.9375rem;
+		font-weight: var(--regular);
+		line-height: 1.5;
+		letter-spacing: 0;
+		color: var(--gray);
+	}
+
+	.started .then {
+		position: absolute;
+		inline-size: 1px;
+		block-size: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.restart {
+		font-size: 0.9375rem;
+		color: var(--gray);
+	}
+
+	footer {
+		display: flex;
+		align-items: center;
+		gap: 1rem;
+		padding-inline: 0.5rem;
+		font-size: 0.875rem;
+	}
+
+	@media (width >= 60em) {
+		.cards {
+			grid-template-columns: minmax(0, clamp(24rem, 36vw, 32rem)) minmax(0, 1fr);
+			align-items: start;
+		}
+
+		.stage {
+			position: sticky;
+			inset-block-start: var(--top);
+			block-size: calc(100dvh - 2 * var(--top) - 2.5rem);
+			min-block-size: 32rem;
+		}
+
+		.talk {
+			block-size: 100%;
+			max-block-size: 100%;
+			overflow-y: auto;
+			overscroll-behavior: contain;
+		}
+
+		.started .talk {
+			display: flex;
+			flex-direction: column;
+		}
+
+		.started .talk > :global(.naming) {
+			margin-block-start: auto;
+		}
+
+		@supports (animation-timeline: scroll()) {
+			.talk {
+				--fade-size: 2.5rem;
+				scroll-padding-block: var(--fade-size);
+				mask:
+					linear-gradient(black, black) no-clip subtract,
+					linear-gradient(to bottom, black, transparent) 0 0 / 100% var(--fade-start) no-repeat no-clip,
+					linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--fade-end) no-repeat no-clip;
+				animation:
+					reveal-fade-start linear both,
+					hide-fade-end linear both;
+				animation-timeline: scroll(self block);
+				animation-range:
+					0 var(--fade-size),
+					calc(100% - var(--fade-size)) 100%;
+			}
+		}
+
+		.list {
+			block-size: calc(100dvh - 2 * var(--top) - 2.5rem);
+			min-block-size: 32rem;
+			overflow-y: auto;
+			overscroll-behavior: contain;
+		}
+
+		@supports (animation-timeline: scroll()) {
+			.list {
+				--fade-size: 3rem;
+				scroll-padding-block-end: var(--fade-size);
+				mask:
+					linear-gradient(black, black) no-clip subtract,
+					linear-gradient(to bottom, transparent, black) 0 100% / 100% var(--fade-end) no-repeat no-clip;
+				animation: hide-fade-end linear both;
+				animation-timeline: scroll(self block);
+				animation-range: calc(100% - var(--fade-size)) 100%;
+			}
+		}
+	}
+
+	@keyframes reveal-fade-start {
+		to {
+			--fade-start: var(--fade-size);
+		}
+	}
+
+	@keyframes hide-fade-end {
+		from {
+			--fade-end: var(--fade-size);
+		}
+	}
+
+	@media (width < 60em) {
+		.list.one {
+			display: none;
+		}
+
+		main:not(.started) .stage {
+			min-block-size: 22rem;
+		}
+	}
+
+	@media (width < 50em) {
+		.stage,
+		.list {
+			border-radius: calc(var(--radius-inner) + var(--pad));
+		}
+	}
+</style>

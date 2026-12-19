@@ -1,0 +1,307 @@
+<script lang="ts">
+	/* ─────────────────────────────────────────────────────────
+	 * TYPED EXAMPLE STORYBOARD
+	 *
+	 * `at` is ms after an example is pressed. Naming.svelte plays one of these per thing.
+	 *
+	 *    0ms   the text is typed into the input, one character every 100ms
+	 *  120ms   after the name is typed, the suggestions are asked for, while the details are still being typed
+	 *   end    the wanted suggestion is marked for 400ms, then picked
+	 *   any    a key from the person stops the example and leaves the text as it is
+	 *
+	 * With reduced motion Naming.svelte names the things in one step and this never runs.
+	 * ───────────────────────────────────────────────────────── */
+
+	import { Live } from '#lib/machine.svelte.ts';
+	import { combobox, queryOf, shown } from './combobox.ts';
+	import type { Suggestion } from '#lib/contract.ts';
+	import { composing } from './keys.ts';
+	import Picture from './Picture.svelte';
+
+	const WAIT = 120; // ms without typing before the page asks for suggestions
+
+	/* The typed example. It types as a person would, so the person sees what to do. */
+	const DEMO = {
+		key: 100, // ms between typed characters
+		look: 400, // ms the suggestions stay up before the pick
+		patience: 4000 // ms to wait for suggestions before picking without them
+	};
+
+	const STEPS: Record<string, 1 | -1> = { ArrowDown: 1, ArrowUp: -1 };
+
+	let {
+		label,
+		placeholder,
+		search,
+		onpick,
+		anchor
+	}: {
+		label: string;
+		placeholder: string;
+		search: (text: string, items: (items: Suggestion[]) => void) => void;
+		onpick: (item: Suggestion, cells: string[]) => void;
+		anchor: `--${string}`;
+	} = $props();
+
+	const id = $props.id();
+	let input: HTMLInputElement | undefined = $state();
+	let listbox: HTMLUListElement | undefined = $state();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+
+	const live = new Live(combobox<Suggestion>(), (effect, send) => {
+		switch (effect.t) {
+			case 'search':
+				timer = setTimeout(() => search(effect.query, (items) => send({ t: 'found', query: effect.query, items })), WAIT);
+				return;
+			case 'unsearch':
+				clearTimeout(timer);
+				return;
+			case 'reveal':
+				listbox?.children[effect.at]?.scrollIntoView({ block: 'nearest' });
+				return;
+			case 'pick':
+				onpick(effect.item, effect.cells);
+				return;
+			default:
+				effect satisfies never;
+		}
+	});
+	const send = live.send;
+	const box = $derived(live.state);
+
+	const query = $derived(queryOf(box.text));
+	const list = $derived(shown(box));
+	const marked = $derived(list?.items[box.markedAt]);
+	const pictured = $derived(list?.items.some((item) => item.image) ?? false);
+
+	const fresh = (item: Suggestion): string[] =>
+		item.shared.filter((fact) => !item.description.toLowerCase().includes(fact.toLowerCase()));
+
+	export function focus(): void {
+		input?.focus();
+	}
+	export function isEmpty(): boolean {
+		return box.text === '';
+	}
+	export function holdsFocus(): boolean {
+		return document.activeElement === input;
+	}
+
+	let demo = 0;
+	const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+	export async function type(typed: string, wanted: Suggestion): Promise<boolean> {
+		const mine = ++demo;
+		input?.focus();
+		send({ t: 'typed', text: '' });
+		for (const character of typed) {
+			send({ t: 'typed', text: box.text + character });
+			await sleep(DEMO.key);
+			if (mine !== demo) return false;
+		}
+		for (let waited = 0; box.answer?.query !== query && waited < DEMO.patience; waited += 50) {
+			await sleep(50);
+			if (mine !== demo) return false;
+		}
+		const items = box.answer?.items ?? [];
+		let at = items.findIndex((item) => item.id === wanted.id);
+		if (at < 0) {
+			send({ t: 'found', query, items: [wanted, ...items] });
+			at = 0;
+		}
+		send({ t: 'pointed', at });
+		await sleep(DEMO.look);
+		if (mine !== demo) return false;
+		send({ t: 'picked', item: marked ?? wanted });
+		return true;
+	}
+
+	function onkeydown(event: KeyboardEvent) {
+		demo += 1;
+		const by = STEPS[event.key];
+		if (event.key === 'Escape') send({ t: 'dismissed' });
+		else if (by) {
+			if (list) event.preventDefault();
+			send({ t: 'stepped', by });
+		} else if (event.key === 'Enter' && list) {
+			event.preventDefault();
+			if (composing(event)) return;
+			if (marked) send({ t: 'picked', item: marked });
+		}
+	}
+</script>
+
+<search>
+	<label for="{id}-input" class="sr-only">{label}</label>
+	<input
+		bind:this={input}
+		id="{id}-input"
+		type="text"
+		role="combobox"
+		aria-expanded={list !== null}
+		aria-controls={list ? `${id}-list` : undefined}
+		aria-autocomplete="list"
+		aria-activedescendant={marked ? `${id}-${marked.id}` : undefined}
+		autocomplete="off"
+		autocorrect="off"
+		autocapitalize="none"
+		spellcheck="false"
+		enterkeyhint="done"
+		{placeholder}
+		value={box.text}
+		oninput={(event) => send({ t: 'typed', text: event.currentTarget.value })}
+		{onkeydown}
+		onblur={() => send({ t: 'blurred' })}
+		onfocus={() => send({ t: 'focused' })}
+	/>
+	{#if list}
+		<div
+			class="popup"
+			popover={CSS.supports('position-area', 'block-end') ? 'manual' : null}
+			style:position-anchor={anchor}
+			{@attach (popup) => {
+				if (popup.popover) popup.showPopover();
+			}}
+		>
+			{#if list.items.length > 0}
+				<ul bind:this={listbox} id="{id}-list" role="listbox" aria-label="Suggestions">
+					{#each list.items as item, at (item.id)}
+						<!-- svelte-ignore a11y_click_events_have_key_events -->
+						<li
+							id="{id}-{item.id}"
+							role="option"
+							aria-selected={at === box.markedAt}
+							onmousedown={(event) => event.preventDefault()}
+							onpointermove={() => send({ t: 'pointed', at })}
+							onclick={() => send({ t: 'picked', item })}
+						>
+							<Picture thing={item} keep={pictured} />
+							<span class="words">
+								<span class="name">{item.label}</span>
+								<span class="gray">{item.description}</span>
+								{#if fresh(item).length > 0}
+									<span class="shared">{fresh(item).join(', ')}</span>
+								{/if}
+							</span>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			<p class="gray foot">
+				{#if list.items.length === 0}
+					I found nothing named “{list.query}” on Wikidata.
+				{:else}
+					These match “{list.query}”.
+				{/if}
+				{#if list.query !== query}Looking for “{query}”.{/if}
+			</p>
+		</div>
+	{/if}
+</search>
+
+<style>
+	input {
+		inline-size: 100%;
+		min-block-size: 2.25rem;
+		padding: 0.25rem 0.5rem;
+		border: 0;
+		background: none;
+		font-size: max(1rem, 1em); /* at 16px or more, iOS does not zoom the page on focus */
+	}
+
+	input::placeholder {
+		color: var(--gray);
+		opacity: 1;
+	}
+
+	.popup {
+		max-block-size: min(26rem, 60dvh);
+		overflow-y: auto;
+		overscroll-behavior: contain;
+		padding: 0.375rem;
+		border: 1px solid transparent;
+		border-radius: 0.875rem;
+		background: var(--card);
+		box-shadow: var(--lift);
+		transform-origin: top center;
+	}
+
+	.popup:popover-open {
+		inset: auto;
+		position-area: block-end;
+		position-try-fallbacks: flip-block;
+		inline-size: anchor-size(inline);
+		max-block-size: min(26rem, 60dvh, max(100%, (100svh - anchor-size(block)) / 2) - 1rem);
+		margin: 0.5rem 0;
+		color: inherit;
+	}
+
+	.popup:not([popover]) {
+		position: absolute;
+		z-index: 3;
+		inset-inline: 0;
+		inset-block-start: calc(100% + 0.5rem);
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.popup {
+			animation: pop 180ms var(--ease-out) both;
+		}
+	}
+
+	@keyframes pop {
+		from {
+			opacity: 0;
+			scale: 0.97;
+		}
+	}
+
+	li {
+		display: flex;
+		gap: 0.75rem;
+		align-items: start;
+		padding: 0.5rem 0.625rem;
+		border-radius: 0.5rem;
+		cursor: pointer;
+		--picture: 2.25rem;
+	}
+
+	li :global(.picture) {
+		border-radius: 0.375rem;
+	}
+
+	li[aria-selected='true'] {
+		background: var(--wash);
+	}
+
+	.words {
+		min-inline-size: 0;
+	}
+
+	.name {
+		font-weight: var(--medium);
+		margin-inline-end: 0.375rem;
+	}
+
+	.shared {
+		display: block;
+		font-size: 0.875rem;
+	}
+
+	.foot {
+		margin: 0.375rem -0.375rem -0.375rem;
+		padding: 0.5rem 1rem;
+		border-block-start: var(--hair) solid var(--line);
+		font-size: 0.875rem;
+	}
+
+	@media (forced-colors: active) {
+		li[aria-selected='true'] {
+			outline: 2px solid Highlight;
+			outline-offset: -2px;
+		}
+		.popup {
+			border-color: CanvasText;
+		}
+	}
+</style>

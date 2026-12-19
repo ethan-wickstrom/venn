@@ -1,0 +1,145 @@
+// The engine on Wikidata's recorded answers. `npm run record` asks the live services again and rewrites the
+// recording; do that after a change to any query these tests reach, because a request is found by its exact text.
+
+import { readFileSync, writeFileSync } from 'node:fs';
+import { afterAll, describe, expect, it } from 'vitest';
+import { READ_STAGES, type Command, type View } from '../contract.ts';
+import { theData, titleOf } from '../data/titles.ts';
+import { createSession, type Platform } from './index.ts';
+
+interface Answer {
+	status: number;
+	body: unknown;
+}
+
+const FILE = new URL('./session.recorded.json', import.meta.url);
+const RECORDING = process.env.RECORD === '1';
+const answers: Record<string, Answer> = RECORDING ? {} : JSON.parse(readFileSync(FILE, 'utf8'));
+const kept = new Set<string>();
+
+// A SELECT's answer is kept as its variables and one array per row, about a third of the size Wikidata sends.
+type Binding = Record<string, { value: string }>;
+const pack = (json: { head: { vars: string[] }; results: { bindings: Binding[] } }) => ({
+	vars: json.head.vars,
+	rows: json.results.bindings.map((row) => json.head.vars.map((name) => row[name]?.value ?? null))
+});
+const unpack = ({ vars, rows }: ReturnType<typeof pack>) => ({
+	head: { vars },
+	results: { bindings: rows.map((row) => Object.fromEntries(row.flatMap((value, at) => (value === null ? [] : [[vars[at]!, { value }]])))) }
+});
+
+/** Plays a scenario on the recording. While recording, plays it until one whole pass needs nothing from the network,
+ *  so the recording holds the requests a replay makes, whose order differs from a run that waits on real answers. */
+async function played<T>(scenario: (platform: Platform) => Promise<T>): Promise<T> {
+	for (;;) {
+		const used = new Set<string>();
+		const flying = new Set<Promise<unknown>>();
+		const missed: string[] = [];
+		const ask = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+			const query = init?.body instanceof URLSearchParams ? init.body.get('query') : null;
+			const key = query === null ? `GET ${String(input)}` : `POST ${String(input)}\n${query}`;
+			used.add(key);
+			if (!answers[key]) {
+				missed.push(key);
+				if (!RECORDING) throw new Error(`not in the recording: ${key.slice(0, 200)}`);
+				const live = await fetch(input, { ...init, headers: { ...init?.headers, 'User-Agent': 'list-guessing-site/0.1 (course project; engine tests)' } });
+				if (!live.ok) return live;
+				const json = await live.json();
+				answers[key] = { status: live.status, body: query === null ? json : pack(json) };
+			}
+			const { status, body } = answers[key];
+			return { ok: true, status, headers: new Headers(), json: async () => (key.startsWith('POST') ? unpack(body as ReturnType<typeof pack>) : body) } as Response;
+		};
+		const platform: Platform = {
+			fetch: (input, init) => {
+				const asked = ask(input, init);
+				flying.add(asked);
+				void asked.then(() => flying.delete(asked), () => flying.delete(asked));
+				return asked;
+			},
+			wait: (ms) => new Promise((resolve) => setTimeout(resolve, RECORDING ? ms : 0))
+		};
+		const result = await scenario(platform);
+		while (flying.size > 0) await Promise.allSettled([...flying]);
+		if (RECORDING && missed.length > 0) continue;
+		expect(missed).toEqual([]);
+		for (const key of used) kept.add(key);
+		return result;
+	}
+}
+
+afterAll(() => {
+	if (RECORDING) writeFileSync(FILE, JSON.stringify(Object.fromEntries([...kept].sort().map((key) => [key, answers[key]])), null, '\t') + '\n');
+});
+
+const engine = (platform: Platform) => createSession(platform, { titleOf, theData });
+
+async function viewsOf(run: AsyncIterable<View>): Promise<View[]> {
+	const views: View[] = [];
+	for await (const view of run) views.push(view);
+	return views;
+}
+
+const io: Command = { t: 'name', id: 'Q3123' };
+const europa: Command = { t: 'name', id: 'Q3143' };
+const labels = (view: View, zone: string) => view.table.rows.filter((row) => row.zone === zone).map((row) => row.label);
+const guessed = (view: View) => view.lists.find((list) => list.key === view.guess)?.title;
+
+describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_000 }, () => {
+	it('says what it is reading, step by step, then guesses the list two things share and asks about a thing in doubt', async () => {
+		const views = await played((platform) => viewsOf(engine(platform).run([io, europa])));
+		const last = views.at(-1)!;
+		const reading = views.filter((view) => view.status.phase === 'reading');
+		expect(reading.length).toBeGreaterThan(1);
+		const stages = reading.map((view) => READ_STAGES.indexOf(view.status.read!.stage));
+		expect(stages).toEqual([...stages].sort((a, b) => a - b));
+		expect(views.slice(reading.length).map((view) => view.status.phase)).toEqual(views.slice(reading.length).map(() => 'asking'));
+		expect([guessed(last), labels(last, 'yours'), labels(last, 'sure')]).toEqual(['Galilean moons', ['Io', 'Europa'], ['Ganymede', 'Callisto']]);
+		expect(last.question?.kind).toBe('thing');
+		expect([...labels(last, 'yours'), ...labels(last, 'sure')]).not.toContain(last.question?.kind === 'thing' && last.question.thing.label);
+	});
+
+	it('grows surer of its guess after a No to a thing outside it, and does not ask about that thing again', async () => {
+		const [before, after] = await played(async (platform) => {
+			const session = engine(platform);
+			const first = (await viewsOf(session.run([io, europa]))).at(-1)!;
+			if (first.question?.kind !== 'thing') throw new Error('the engine asked about no thing');
+			const no: Command = { t: 'answer', thing: first.question.thing.id, value: 'no' };
+			return [first, (await viewsOf(session.run([io, europa, no]))).at(-1)!];
+		});
+		const asked = before.question?.kind === 'thing' ? before.question.thing : null;
+		const chance = (view: View) => view.lists.find((list) => list.key === view.guess)!.chance;
+		expect(guessed(after)).toBe('Galilean moons');
+		expect(chance(after)).toBeGreaterThan(chance(before));
+		expect(after.question?.kind === 'thing' && after.question.thing.id).not.toBe(asked?.id);
+		expect(after.table.rows.length).toBeLessThan(before.table.rows.length);
+	});
+
+	it('finishes two runs asked at once, each with its own answer', async () => {
+		const [alone, session, preview, other] = await played(async (platform) => {
+			const first = (await viewsOf(engine(platform).run([io, europa]))).at(-1)!;
+			const other = first.lists.find((list) => list.key !== first.guess)!;
+			const fresh = engine(platform);
+			const both = await Promise.all([viewsOf(fresh.run([io, europa])), viewsOf(fresh.run([io, europa, { t: 'rule', list: other.key, value: 'yes' }]))]);
+			return [first, both[0].at(-1)!, both[1].at(-1)!, other] as const;
+		});
+		expect(session).toEqual(alone);
+		expect([preview.status.phase, guessed(preview)]).toEqual(['asking', other.title]);
+	});
+
+	it('ends a run at its next step once it is stopped, wherever that is', async () => {
+		const [whole, stopped] = await played(async (platform) => {
+			const whole = await viewsOf(engine(platform).run([io, europa]));
+			const stopped: View[][] = [];
+			for (const at of whole.keys()) {
+				const control = new AbortController();
+				const views: View[] = [];
+				for await (const view of engine(platform).run([io, europa], control.signal)) if (views.push(view) === at + 1) control.abort();
+				stopped.push(views);
+			}
+			return [whole, stopped];
+		});
+		expect(whole.length).toBeGreaterThan(2);
+		expect(stopped).toEqual(whole.map((_, at) => whole.slice(0, at + 1)));
+	});
+});

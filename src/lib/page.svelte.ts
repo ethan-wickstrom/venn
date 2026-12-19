@@ -1,0 +1,246 @@
+// The page's state is three state machines in ./page: the session, the View that is showing, and the peek at a
+// list. None knows another. This file is the one place that knows them all: it turns what a person does into
+// events, carries one machine's effects to another, and performs
+// the effects that leave the page through the two things it is made with.
+
+import { encodeSession, type Opening } from './address.ts';
+import type { Bridge } from './bridge.ts';
+import { answerTo, askedIn, namedIn, pastOf } from './commands.ts';
+import { Live } from './machine.svelte.ts';
+import { peek } from './page/peek.ts';
+import { session, type Named } from './page/session.ts';
+import { showing } from './page/showing.ts';
+import type { Answer, Command, ItemId, ListKey, PropertyId, Suggestion, Thing } from './contract.ts';
+import { guessOf, labelsIn } from './view.ts';
+
+export type { ShownRow } from './page/showing.ts';
+
+export interface Address {
+	read(): string;
+	write(fragment: string): void;
+	href(): string;
+}
+
+export class Page {
+	/** The answer the person is pointing at, so the drawing can preview what it would do. */
+	aim = $state<'yes' | 'no' | null>(null);
+
+	readonly #connect: () => Bridge;
+	readonly #address: Address;
+	#bridge: Bridge | undefined;
+
+	readonly #session = new Live(session, (effect) => {
+		switch (effect.t) {
+			case 'changed':
+				this.#address.write(encodeSession(effect));
+				this.#run(effect.commands);
+				return;
+			default:
+				effect.t satisfies never;
+		}
+	});
+
+	readonly #showing = new Live(showing<Command[]>(), (effect, send) => {
+		switch (effect.t) {
+			case 'ask':
+				this.#engine().session(
+					effect.ask,
+					(view, done) => send({ t: 'viewed', view, done }),
+					(message) => send({ t: 'failed', message })
+				);
+				return;
+			case 'cancel':
+				this.#bridge?.cancel('session');
+				return;
+			case 'showed':
+				this.#session.send({ t: 'learned', labels: labelsIn(effect.view, effect.before), things: effect.view.named });
+				return;
+			default:
+				effect satisfies never;
+		}
+	});
+
+	readonly #peek = new Live(peek<ListKey, ItemId, Command[]>(), (effect, send) => {
+		switch (effect.t) {
+			case 'ask':
+				this.#engine().preview(effect.ask, (view) => send({ t: 'previewed', list: effect.list, ids: new Set(view.table.rows.map((row) => row.id)) }));
+				return;
+			case 'cancel':
+				this.#bridge?.cancel('preview');
+				return;
+			default:
+				effect satisfies never;
+		}
+	});
+
+	/** `connect` reaches the engine and is called when the first request goes out. */
+	constructor(connect: () => Bridge, address: Address) {
+		this.#connect = connect;
+		this.#address = address;
+	}
+
+	get commands() {
+		return this.#session.state.commands;
+	}
+	get labels() {
+		return this.#session.state.labels;
+	}
+	get restarted() {
+		return this.#session.state.restarted;
+	}
+	get unread() {
+		return this.#session.state.unread;
+	}
+	get view() {
+		return this.#showing.state.view;
+	}
+	get rows() {
+		return this.#showing.state.rows;
+	}
+	get fresh() {
+		return this.#showing.state.fresh;
+	}
+	get beat() {
+		return this.#showing.state.beat;
+	}
+	/** A command went out and its final View has not come back. */
+	get pending() {
+		return this.#showing.state.work.t === 'running';
+	}
+	get preview() {
+		const peeked = this.#peek.state;
+		return peeked.t === 'shown' ? peeked : null;
+	}
+
+	/** The named things in order, known at once from the commands, before the engine answers. */
+	named = $derived(
+		namedIn(this.commands).map(
+			(id): Thing =>
+				this.view.named.find((thing) => thing.id === id) ??
+				this.#session.state.things.get(id) ?? { id, label: this.labels[id] ?? id, description: '' }
+		)
+	);
+	past = $derived(pastOf(this.commands, this.labels));
+	asked = $derived(askedIn(this.commands));
+	guess = $derived(guessOf(this.view));
+	/** What the engine says it is doing, or else what its last View says. */
+	status = $derived.by(() => {
+		const { work, view } = this.#showing.state;
+		return (work.t === 'running' ? work.progress : null) ?? view.status;
+	});
+
+	start(opening: Opening): void {
+		switch (opening.t) {
+			case 'unread':
+				this.#session.send({ t: 'unreadable' });
+				return;
+			case 'scene':
+				this.#session.send({ t: 'opened', commands: opening.commands, labels: opening.labels });
+				this.#showing.send({ t: 'froze', view: opening.view });
+				return;
+			case 'session':
+				this.#session.send({ t: 'opened', commands: opening.commands, labels: opening.labels });
+				if (opening.commands.length > 0) this.#run(opening.commands);
+				return;
+			default:
+				opening satisfies never;
+		}
+	}
+	stop(): void {
+		this.#bridge?.close();
+	}
+
+	name(thing: Thing, cells: string[]): void {
+		this.#session.send({ t: 'named', thing, cells });
+	}
+	/** Names several things in one step, in place of the session so far. */
+	begin(things: Named[]): void {
+		this.#session.send({ t: 'began', things });
+	}
+	unname(id: ItemId): void {
+		this.#do({ t: 'unname', id });
+	}
+	answer(value: Answer): void {
+		const question = this.view.question;
+		if (!question || this.pending) return;
+		const command = answerTo(question, value);
+		if (command) this.#do(command, question.kind === 'thing' ? question.thing.label : this.#titleOf(question.list));
+	}
+	/** "This is my list." */
+	pick(list: ListKey): void {
+		this.#do({ t: 'pick', list }, this.#titleOf(list));
+	}
+	/** Pressing another list makes it the guess, and the questions go on from there. */
+	lean(list: ListKey): void {
+		this.#do({ t: 'rule', list, value: 'yes' }, this.#titleOf(list));
+	}
+	/** "On my list" on a row counts as Yes for that thing. */
+	confirm(row: Thing): void {
+		this.#session.send({ t: 'confirmed', id: row.id, label: row.label });
+	}
+	/** A value typed in a named thing's row joins the details of its name. */
+	detail(id: ItemId, text: string): void {
+		this.#session.send({ t: 'detailed', id, text });
+	}
+	drop(row: Thing): void {
+		this.#do({ t: 'drop', id: row.id }, row.label);
+	}
+	undrop(id: ItemId): void {
+		this.#session.send({ t: 'undropped', id });
+	}
+	column(property: PropertyId): void {
+		this.#do({ t: 'column', property });
+	}
+	uncolumn(property: PropertyId): void {
+		this.#do({ t: 'uncolumn', property });
+	}
+	/** Changes a past answer in place, or takes the command back when `value` is null. */
+	revise(at: number, value: Answer | null): void {
+		this.#session.send({ t: 'revised', at, value });
+	}
+	restart(): void {
+		this.#session.send({ t: 'restarted' });
+	}
+	undoRestart(): void {
+		this.#session.send({ t: 'restored' });
+	}
+	retry(): void {
+		this.#run(this.commands);
+	}
+	/** The address that opens this list as it is now. */
+	link(): string {
+		return this.#address.href();
+	}
+
+	search(text: string, items: (items: Suggestion[]) => void): void {
+		const named = this.named.map((thing) => thing.id);
+		this.#engine().search(text, named, items, () => items([]));
+	}
+
+	/** Shows which rows a list would hold while the person points at it. */
+	peek(list: ListKey | null): void {
+		if (this.#showing.state.work.t === 'frozen') return;
+		if (list === null || list === this.view.guess) return this.#peek.send({ t: 'left' });
+		const size = this.view.lists.find((entry) => entry.key === list)?.size ?? 0;
+		this.#peek.send({ t: 'pointed', list, size, ask: [...this.commands, { t: 'rule', list, value: 'yes' }] });
+	}
+
+	/** Removes the rows that have finished folding. */
+	sweep(): void {
+		this.#showing.send({ t: 'swept' });
+	}
+
+	#do(command: Command, label?: string): void {
+		this.#session.send({ t: 'did', command, label });
+	}
+	#titleOf(key: ListKey): string | undefined {
+		return this.view.lists.find((entry) => entry.key === key)?.title;
+	}
+	#engine(): Bridge {
+		return (this.#bridge ??= this.#connect());
+	}
+	#run(commands: Command[]): void {
+		this.#peek.send({ t: 'left' });
+		this.#showing.send(commands.length === 0 ? { t: 'cleared' } : { t: 'asked', ask: commands });
+	}
+}

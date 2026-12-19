@@ -1,0 +1,87 @@
+import type { Machine } from '#lib/machine.ts';
+import type { Answer, Question } from '#lib/contract.ts';
+
+export interface Timing {
+	questionIn: number; // ms after an answer before the next question may arrive
+	working: number; // ms after an answer before a line says what the engine is doing
+}
+
+/** `pressed` dims the pressed button until the next question arrives. */
+export type Card =
+	| { t: 'empty' }
+	| { t: 'open'; question: Question; pressed: number | null }
+	| { t: 'answered'; question: Question; pressed: number | null; working: boolean; late: number };
+
+export interface State {
+	card: Card;
+	answeredAt: number;
+	next: { question: Question | null; ticket: number } | null; // arrives when its swap timer is due
+	tickets: number;
+}
+
+type Timer = 'swap' | 'late';
+
+export type Event =
+	| { t: 'changed'; question: Question | null; now: number; smooth: boolean }
+	| { t: 'pressed'; index: number; current: Question | null; pending: boolean }
+	| { t: 'answered'; value: Answer; now: number }
+	| { t: 'due'; timer: Timer; ticket: number; pending: boolean };
+
+export type Effect =
+	| { t: 'wait'; timer: Timer; ms: number; ticket: number }
+	| { t: 'revealed'; question: Question | null }
+	| { t: 'choose'; index: number }
+	| { t: 'answer'; value: Answer };
+
+type Step = [State, Effect[]];
+
+const shownOf = (card: Card): Question | null => (card.t === 'empty' ? null : card.question);
+
+const reveal = (state: State, question: Question | null): Step => [
+	{ ...state, card: question ? { t: 'open', question, pressed: null } : { t: 'empty' }, next: null },
+	[{ t: 'revealed', question }]
+];
+
+export const questionCard = (timing: Timing): Machine<State, Event, Effect> => ({
+	initial: { card: { t: 'empty' }, answeredAt: -Infinity, next: null, tickets: 0 },
+	step(state, event): Step {
+		const { card } = state;
+		switch (event.t) {
+			case 'changed': {
+				const wait = event.smooth ? Math.max(0, timing.questionIn - (event.now - state.answeredAt)) : 0;
+				if (wait === 0 || card.t === 'empty') return reveal(state, event.question);
+				const ticket = state.tickets + 1;
+				return [
+					{ ...state, next: { question: event.question, ticket }, tickets: ticket },
+					[{ t: 'wait', timer: 'swap', ms: wait, ticket }]
+				];
+			}
+			case 'pressed':
+				if (shownOf(card) !== event.current) return reveal(state, event.current);
+				if (card.t === 'empty' || event.pending) return [state, []];
+				return [{ ...state, card: { ...card, pressed: event.index } }, [{ t: 'choose', index: event.index }]];
+			case 'answered': {
+				if (card.t === 'empty') return [state, []];
+				const ticket = state.tickets + 1;
+				const working = card.t === 'answered' && card.working;
+				return [
+					{
+						...state,
+						card: { t: 'answered', question: card.question, pressed: card.pressed, working, late: ticket },
+						answeredAt: event.now,
+						tickets: ticket
+					},
+					[
+						{ t: 'wait', timer: 'late', ms: timing.working, ticket },
+						{ t: 'answer', value: event.value }
+					]
+				];
+			}
+			case 'due':
+				if (event.timer === 'swap')
+					return state.next?.ticket === event.ticket ? reveal(state, state.next.question) : [state, []];
+				if (card.t !== 'answered' || card.late !== event.ticket) return [state, []];
+				return [{ ...state, card: { ...card, working: event.pending } }, []];
+		}
+	}
+});
