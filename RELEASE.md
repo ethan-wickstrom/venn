@@ -13,6 +13,75 @@ Use [Actions artifacts](https://docs.github.com/en/pages/getting-started-with-gi
 
 The site links to [Wikidata](https://www.wikidata.org/wiki/Wikidata:Copyright) and [Wikipedia](https://en.wikipedia.org/wiki/Wikipedia:Copyrights). Wikidata structured data uses CC0. Do not assume that covers article text or [Commons files](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia). The app and fixtures use initials. Any future photo feature needs file-specific author, license, source and modification notices.
 
+## First launch: keep the repository private
+
+**The site will be public on personal GitHub Pro, even though the [repository stays private](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site).** [Private Pages publishing](https://docs.github.com/en/pages/getting-started-with-github-pages/changing-the-visibility-of-your-github-pages-site) requires an organization on Enterprise Cloud. Stop unless the owner authorizes that audience and each write below. These commands are a plan, not a record of a hosted test.
+
+Use Bash with `jq`, `gh` and `jj` in the isolated, verified **SHA-256** release repository. Do not push from the SHA-1 workspace. Keep other writers and background fetches out. The reported starting state is private, size zero, `has_pages=false`, Pages GET 404. Recheck it. The reported classic `repo` and `workflow` scopes cover private repository access and workflow changes; `read:user` is absent but not needed here. Scopes alone do not establish admin access, push credentials or permission to run the pinned actions. Stop on unexpected output. After an uncertain write, read back before retrying.
+
+```bash
+set -euo pipefail
+repo=ethan-wickstrom/venn
+r=repos/$repo
+api() { gh api --hostname github.com -H 'X-GitHub-Api-Version: 2026-03-10' "$@"; }
+gh auth status --hostname github.com
+api user | jq -e '.login == "ethan-wickstrom"'
+api "$r" | jq -e '.private and .permissions.admin and .size == 0 and .has_pages == false'
+api "$r/hash-algorithm" | jq -e '.hash_algorithm == "sha256"'
+api "$r/actions/permissions"                 # enabled, pins allowed
+api "$r/branches?per_page=1" | jq -e 'length == 0'
+api "$r/environments" --paginate --jq '.environments[].name'
+jj --ignore-working-copy git remote list    # origin must target only this repository
+jj --ignore-working-copy bookmark list --all-remotes main
+SHA=$(jj --ignore-working-copy log -r main --no-graph -T commit_id)
+[[ $SHA =~ ^[0-9a-f]{64}$ && $SHA == "${SITE_REVISION:?verified commit required}" ]]
+jj --ignore-working-copy debug object commit "$SHA"
+read -rp 'Verified root tree ID from that commit: ' TREE
+[[ $TREE =~ ^[0-9a-f]{64}$ ]]
+jj --ignore-working-copy git push --remote origin --bookmark main --dry-run
+```
+
+Require a single resolved root tree, no `main@origin` and **only creation** of `main` in the preview. An absent destination supplies an empty [jj lease](https://github.com/jj-vcs/jj/blob/v0.48.0/lib/src/git.rs#L352-L360). Never proceed with an update, deletion or conflict. With approval, push once and verify both Git object IDs:
+
+```bash
+prior=$(jj --ignore-working-copy bookmark list --remote origin main)
+test -z "$prior"
+test "$(jj --ignore-working-copy log -r main --no-graph -T commit_id)" = "$SHA"
+api "$r/branches?per_page=1" | jq -e 'length == 0'
+jj --ignore-working-copy git push --remote origin --bookmark main
+check_tip() {
+  api "$r/git/ref/heads/main" | jq -e --arg s "$SHA" '.object.sha == $s'
+  api "$r/git/commits/$SHA" | jq -e --arg s "$SHA" --arg t "$TREE" '.sha == $s and .tree.sha == $t'
+  api "$r" | jq -e '.private and .default_branch == "main"'
+}
+check_tip
+api "$r/actions/workflows/pages.yml" | jq -e '.path == ".github/workflows/pages.yml" and .state == "active"'
+api "$r/actions/workflows/pages.yml/runs?event=push&branch=main&head_sha=$SHA" --jq '.workflow_runs[] | {id,head_sha,html_url,status,conclusion}'
+api "$r/environments" --paginate --jq '.environments[] | {name,deployment_branch_policy}'
+```
+
+[Manual dispatch requires the workflow on the default branch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow). Require a successful push verification run for this SHA before enabling Pages. Do not mistake it for the manual candidate. Inspect `api -i "$r/pages" || echo 'Check HTTP status before proceeding'` separately: expect 404 only after confirming repository admin access and `has_pages=false`. A 404 alone can hide access problems. If Pages exists, inspect it instead of posting again.
+
+```bash
+api -X POST "$r/pages" -f build_type=workflow
+api "$r/pages" | jq -e '.build_type == "workflow" and .public == true'
+api "$r" | jq -e '.private and .has_pages'
+envpath=$r/environments/github-pages
+rules=$envpath/deployment-branch-policies
+api "$r/environments" --paginate --jq '.environments[] | {name,deployment_branch_policy}'
+```
+
+The [Pages API](https://docs.github.com/en/rest/pages/pages#create-a-github-pages-site) accepts `build_type=workflow` without a source branch. GitHub can create `github-pages` automatically when a workflow references it. Do not assume the POST created it or installed the desired rule. Compare with the preflight listing. If present, inspect `api "$envpath"` and, when custom policies are enabled, `api "$rules" --paginate`. Preserve other protections. Stop for owner review on unexpected settings or additional rules.
+
+Only with settings approval, use the first pair below for a missing environment or a reviewed unrestricted one. Use the second pair only if the selected-branch policy is enabled and `main` is missing. Skip writes already satisfied. Always run both read-backs. Require exactly one branch named `main`, no tags or wildcards. [Environment settings](https://docs.github.com/en/rest/deployments/environments#create-or-update-an-environment) and [branch rules](https://docs.github.com/en/rest/deployments/branch-policies#create-a-deployment-branch-policy) are separate writes.
+
+```bash
+api -X PUT "$envpath" -F 'deployment_branch_policy[protected_branches]=false' -F 'deployment_branch_policy[custom_branch_policies]=true'
+api "$envpath" | jq -e '.deployment_branch_policy | .protected_branches == false and .custom_branch_policies == true'
+api -X POST "$rules" -f name=main -f type=branch
+api "$rules?per_page=100" | jq -e '.total_count == 1 and (.branch_policies | map({name,type})) == [{name:"main",type:"branch"}]'
+```
+
 ## Publish only with owner approval
 
 1. Confirm the repository destination and audience. A private repository can produce a public site. Review source history separately before sharing the repository.
@@ -29,6 +98,51 @@ Before deployment, the workflow rejects reruns, expired or replaced artifacts, a
 **The audit runs after deployment. A failed run can leave a live site.** Neither the action outputs nor the Pages status resource expose the artifact ID. The read-only `audit` job compares the ID logged in the action's deployment request with the staged ID. Missing, unreadable, ambiguous or different evidence fails the run. The log records the request, not an independent confirmation of what Pages served. The audit cannot prevent or undo publication. Check the deployment and served files before taking further action. Never automatically retry a deployment.
 
 The receipt identifies the original ZIP by ID and SHA-256. `verify` compares its sole member byte for byte with the tar that the Pages action packaged. `stage` checks both hashes itself before writing that tar. Re-upload assigns a new ID and can change the ZIP hash because ZIP headers include timestamps. `publish` compares the new ID and ZIP SHA-256 to the upload outputs and requires the original tar SHA-256 inside it. Never substitute an action's download status for these checks.
+
+### Commands for steps 3–8
+
+Use the variables and functions above with the current verified SHA and tree. The [2026-03-10 dispatch API](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event) returns `workflow_run_id`. Never select the latest run or repeat an uncertain dispatch. Read back the specific run immediately and again after completion. Wait in Actions, not in an unbounded loop.
+
+```bash
+dispatch=$r/actions/workflows/pages.yml/dispatches
+inspect_run() {
+  api "$r/actions/runs/$1" | jq -e --arg s "$SHA" --arg id "$1" '
+    select((.id|tostring) == $id and .run_attempt == 1 and .head_sha == $s and .head_branch == "main"
+      and .event == "workflow_dispatch" and .path == ".github/workflows/pages.yml" and .actor.login == "ethan-wickstrom")
+    | {id,html_url,head_sha,actor:.actor.login,status,conclusion}'
+  api "$r/actions/runs/$1/attempts/1/jobs" --paginate --jq '.jobs[] | [.name,.conclusion]'
+  api "$r/actions/runs/$1/artifacts" --paginate --jq '.artifacts[] | {name,id,digest,expired,expires_at}'
+}
+check_tip
+VERIFY=$(api -X POST "$dispatch" -f ref=main | jq -er '.workflow_run_id')
+inspect_run "$VERIFY"
+```
+
+After completion repeat `inspect_run "$VERIFY"`. Require `success`, successful `verify`, skipped release jobs and exactly one live `pages-review`. Complete steps 4–5 above. Only the owner proceeds after comparing the receipt to the recorded IDs and independently computed hashes:
+
+```bash
+read -rp 'Reviewed receipt: ' RECEIPT
+ZIP=$(shasum -a 256 pages.zip | cut -d' ' -f1)
+TAR=$(shasum -a 256 artifact.tar | cut -d' ' -f1)
+test "$RECEIPT" = "$VERIFY/$SHA/${ID:?}/$ZIP/$TAR"
+check_tip
+PUBLISH=$(api -X POST "$dispatch" -f ref=main -f "inputs[review]=$RECEIPT" | jq -er '.workflow_run_id')
+inspect_run "$PUBLISH"
+```
+
+Repeat `inspect_run "$PUBLISH"` after completion. Require `success` for the run, `stage`, `Publish Pages` and `audit`. Perform steps 7–8 with the new ID, in a fresh directory. After extracting the verified copy into `site`, compare every file without sending credentials to the public host:
+
+```bash
+check_tip
+URL=$(api "$r/pages" | jq -er 'select(.build_type == "workflow" and .public) | .html_url')
+test "${URL%/}" = https://ethan-wickstrom.github.io/venn
+find site -type f -print0 | while IFS= read -r -d '' file; do
+  curl --fail --silent --show-error --max-time 30 "${URL%/}/${file#site/}" | cmp "$file" -
+done
+curl -sSI --max-time 30 "${URL%/}"
+```
+
+Confirm the slash redirect and test the root URL and live flow in a browser. A mismatch, missing log or unavailable site leaves the release unverified. The first push, Pages creation, automatic settings, policy enforcement, dispatch responses, artifact visibility, audit log format and public delivery all need hosted confirmation.
 
 ## Maintain the checks
 
