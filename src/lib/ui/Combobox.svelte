@@ -38,7 +38,7 @@
 	}: {
 		label: string;
 		placeholder: string;
-		search: (text: string, items: (items: Suggestion[]) => void) => void;
+		search: (text: string, items: (items: Suggestion[]) => void, failed: () => void) => void;
 		onpick: (item: Suggestion, cells: string[]) => void;
 		anchor: `--${string}`;
 	} = $props();
@@ -51,7 +51,9 @@
 	const live = new Live(combobox<Suggestion>(), (effect, send) => {
 		switch (effect.t) {
 			case 'search':
-				timer = setTimeout(() => search(effect.query, (items) => send({ t: 'found', query: effect.query, items })), WAIT);
+				timer = setTimeout(() => search(effect.query,
+					(items) => send({ t: 'found', query: effect.query, items }),
+					() => send({ t: 'failed', query: effect.query })), WAIT);
 				return;
 			case 'unsearch':
 				clearTimeout(timer);
@@ -103,7 +105,7 @@
 			await sleep(50);
 			if (mine !== demo) return false;
 		}
-		const items = box.answer?.items ?? [];
+		const items = list?.items ?? [];
 		let at = items.findIndex((item) => item.id === wanted.id);
 		if (at < 0) {
 			send({ t: 'found', query, items: [wanted, ...items] });
@@ -112,7 +114,7 @@
 		send({ t: 'pointed', at });
 		await sleep(DEMO.look);
 		if (mine !== demo) return false;
-		send({ t: 'picked', item: marked ?? wanted });
+		send({ t: 'picked', item: wanted });
 		return true;
 	}
 
@@ -123,10 +125,11 @@
 		else if (by) {
 			if (list) event.preventDefault();
 			send({ t: 'stepped', by });
-		} else if (event.key === 'Enter' && list) {
+		} else if (event.key === 'Enter' && query) {
 			event.preventDefault();
 			if (composing(event)) return;
 			if (marked) send({ t: 'picked', item: marked });
+			else send({ t: 'retry' });
 		}
 	}
 </script>
@@ -138,8 +141,8 @@
 		id="{id}-input"
 		type="text"
 		role="combobox"
-		aria-expanded={list !== null}
-		aria-controls={list ? `${id}-list` : undefined}
+		aria-expanded={!!list?.items.length}
+		aria-controls={list?.items.length ? `${id}-list` : undefined}
 		aria-autocomplete="list"
 		aria-activedescendant={marked ? `${id}-${marked.id}` : undefined}
 		autocomplete="off"
@@ -149,12 +152,12 @@
 		enterkeyhint="done"
 		{placeholder}
 		value={box.text}
-		oninput={(event) => send({ t: 'typed', text: event.currentTarget.value })}
+		oninput={(event) => { demo++; send({ t: 'typed', text: event.currentTarget.value }); }}
 		{onkeydown}
 		onblur={() => send({ t: 'blurred' })}
 		onfocus={() => send({ t: 'focused' })}
 	/>
-	{#if list}
+	{#if query && !box.closed}
 		<div
 			class="popup"
 			popover={CSS.supports('position-area', 'block-end') ? 'manual' : null}
@@ -163,7 +166,7 @@
 				if (popup.popover) popup.showPopover();
 			}}
 		>
-			{#if list.items.length > 0}
+			{#if list && list.items.length > 0}
 				<ul bind:this={listbox} id="{id}-list" role="listbox" aria-label="Suggestions">
 					{#each list.items as item, at (item.id)}
 						<!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -187,13 +190,16 @@
 					{/each}
 				</ul>
 			{/if}
-			<p class="gray foot">
-				{#if list.items.length === 0}
-					I found nothing named “{list.query}” on Wikidata.
+			<p class="gray foot" role="status">
+				{#if !box.answer}
+					Searching for “{query}”…
+				{:else if 'failed' in box.answer}
+					Search failed. Press Enter to retry or change the name.
+				{:else if box.answer.items.length === 0}
+					No new matches for “{query}”. Try another spelling or a shorter name.
 				{:else}
-					These match “{list.query}”.
+					These match “{query}”.
 				{/if}
-				{#if list.query !== query}Looking for “{query}”.{/if}
 			</p>
 		</div>
 	{/if}

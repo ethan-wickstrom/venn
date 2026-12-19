@@ -212,9 +212,9 @@ export class Page {
 		return this.#address.href();
 	}
 
-	search(text: string, items: (items: Suggestion[]) => void): void {
+	search(text: string, items: (items: Suggestion[]) => void, failed: () => void): void {
 		const named = this.named.map((thing) => thing.id);
-		this.#engine().search(text, named, items, () => items([]));
+		this.#engine().search(text, named, items, failed);
 	}
 
 	/** Shows which rows a list would hold while the person points at it. */

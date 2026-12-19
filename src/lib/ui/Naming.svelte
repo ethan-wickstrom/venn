@@ -164,7 +164,7 @@
 				anchor="--naming-field"
 				label="Name a thing on your list"
 				{placeholder}
-				search={(text, items) => page.search(text, items)}
+				search={(text, items, failed) => page.search(text, items, failed)}
 				onpick={(item, cells) => page.name(item, cells)}
 			/>
 		</div>

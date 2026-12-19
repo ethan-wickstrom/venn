@@ -481,12 +481,18 @@ describe('the combobox', () => {
 		expect(step(box, typed('Aliens'))[1]).toContainEqual({ t: 'search', query: 'Aliens' });
 		expect(step(box, typed(''))[1]).toEqual([{ t: 'unsearch' }]);
 	});
-	it('shows only an answer to text the person typed, and keeps it while the next search runs', () => {
+	it('retries only the current failed query and never offers stale matches', () => {
+		const waiting = play([typed('lion'), typed('tiger')]);
+		expect(play([{ t: 'failed', query: 'lion' }], waiting)).toEqual(waiting);
+		const failed = play([{ t: 'failed', query: 'tiger' }], waiting);
+		expect(step(failed, { t: 'retry' })).toEqual([waiting, [{ t: 'search', query: 'tiger' }]]);
+	});
+	it('shows only an answer to the current text', () => {
 		const waiting = play([typed('al')]);
 		expect(shown(play([found('a', 'Aachen')], waiting))).toBeNull();
 		const answered = play([found('al', 'Alien', 'Albania')], waiting);
 		expect(shown(answered)).toEqual({ query: 'al', items: ['Alien', 'Albania'] });
-		expect(shown(play([typed('alb')], answered))?.query).toBe('al');
+		expect(shown(play([typed('alb')], answered))).toBeNull();
 		expect(shown(play([typed('')], answered))).toBeNull();
 		expect(shown(play([{ t: 'blurred' }], answered))).toBeNull();
 		expect(shown(play([{ t: 'blurred' }, { t: 'focused' }], answered))?.query).toBe('al');

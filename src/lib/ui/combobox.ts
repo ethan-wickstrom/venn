@@ -8,13 +8,15 @@ export interface Answer<Item> {
 export interface State<Item> {
 	text: string;
 	closed: boolean;
-	answer: Answer<Item> | null;
+	answer: Answer<Item> | { query: string; failed: true } | null;
 	markedAt: number;
 }
 
 export type Event<Item> =
 	| { t: 'typed'; text: string }
 	| { t: 'found'; query: string; items: Item[] }
+	| { t: 'failed'; query: string }
+	| { t: 'retry' }
 	| { t: 'focused' }
 	| { t: 'blurred' }
 	| { t: 'stepped'; by: 1 | -1 }
@@ -38,7 +40,7 @@ export const cellsOf = (text: string): string[] =>
 		.filter((part) => part !== '');
 
 export const shown = <Item>(box: State<Item>): Answer<Item> | null =>
-	box.closed || queryOf(box.text) === '' ? null : box.answer;
+	box.closed || !box.answer || 'failed' in box.answer ? null : box.answer;
 
 function step<Item>(box: State<Item>, event: Event<Item>): [State<Item>, Effect<Item>[]] {
 	switch (event.t) {
@@ -47,9 +49,14 @@ function step<Item>(box: State<Item>, event: Event<Item>): [State<Item>, Effect<
 			const query = queryOf(event.text);
 			if (query === queryOf(box.text)) return [next, []];
 			if (query === '') return [{ ...next, answer: null }, [{ t: 'unsearch' }]];
-			if (query === box.answer?.query) return [next, [{ t: 'unsearch' }]];
-			return [next, [{ t: 'unsearch' }, { t: 'search', query }]];
+			return [{ ...next, answer: null }, [{ t: 'unsearch' }, { t: 'search', query }]];
 		}
+		case 'failed':
+			if (event.query !== queryOf(box.text)) return [box, []];
+			return [{ ...box, answer: { query: event.query, failed: true } }, []];
+		case 'retry':
+			if (!box.answer || !('failed' in box.answer)) return [box, []];
+			return [{ ...box, answer: null, closed: false }, [{ t: 'search', query: box.answer.query }]];
 		case 'found':
 			if (event.query !== queryOf(box.text)) return [box, []];
 			return [{ ...box, answer: { query: event.query, items: event.items }, markedAt: 0 }, []];
