@@ -67,6 +67,11 @@ try {
 	run('press', 'Enter');
 	run('set', 'media', 'reduced-motion');
 	run('wait', '--fn', `document.activeElement.matches('.preview > p.line')`);
+	run('set', 'media', 'light');
+	run('wait', '--fn', `!matchMedia('(prefers-reduced-motion: reduce)').matches && document.activeElement.matches('.again')`);
+	assert.equal(active(), 'Replay example');
+	run('set', 'media', 'reduced-motion');
+	run('wait', '--fn', `document.activeElement.matches('.preview > p.line')`);
 	tab();
 	assert.equal(active(), 'Wikidata');
 	run('open', 'about:blank');

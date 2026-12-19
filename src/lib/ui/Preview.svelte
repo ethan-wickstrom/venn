@@ -16,7 +16,7 @@
 	 * ───────────────────────────────────────────────────────── */
 	import { onMount } from 'svelte';
 	import { prefersReducedMotion } from 'svelte/motion';
-	import type { Shape, Thing } from '#lib/reading.ts';
+	import { BOX, type Shape, type Thing } from '#lib/reading.ts';
 	import Diagram from './Diagram.svelte';
 
 	const TIMING = { open: 300, examples: 900, asked: 1700, aim: 2700, answer: 3400, said: 4300 };
@@ -108,7 +108,9 @@
 
 <div class="preview">
 	<div class="show" aria-hidden="true">
-		<Diagram lists={shown.lists} guess="scott" yours={shown.yours} asked={shown.asked} aim={shown.aim} rows={shown.rows ?? 0} {still} />
+		<div class="drawing" style:aspect-ratio="{BOX.width} / {BOX.height}">
+			<Diagram lists={shown.lists} guess="scott" yours={shown.yours} asked={shown.asked} aim={shown.aim} rows={shown.rows ?? 0} {still} />
+		</div>
 		{#if !still}
 			{#key frame.line}
 				<p class="line">{frame.line}</p>
@@ -146,12 +148,14 @@
 		color: var(--gray);
 	}
 
-	.preview :global(.diagram) {
+	.drawing {
+		inline-size: 100%;
 		max-inline-size: 26.25rem;
 	}
 
 	@container list (inline-size >= 40rem) {
-		.preview :global(.diagram) {
+		.drawing,
+		.drawing :global(.diagram) {
 			max-inline-size: 35rem;
 		}
 	}
