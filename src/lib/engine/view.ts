@@ -12,7 +12,7 @@ import type { Ahead, Decision, FullDecision } from './decide.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
 import type { Folded } from './fold.ts';
 import type { ListDef, ProvisionalList, Space } from './space.ts';
-import type { Common, Filled, Hit, Look, Path, Reader } from './wikidata.ts';
+import type { Common, Filled, Hit, Look, Path } from './wikidata.ts';
 import type { Name, TheData } from './words.ts';
 
 /** A list's title and the phrase a sentence uses. `natural` marks the name of a group named for its members. */
@@ -375,23 +375,21 @@ function offeredFrom(common: Common[], need: Extract<Need, { t: 'offered' }>): O
 	return common.filter((x) => x.n >= Math.max(2, need.sample.length * 0.6) && !defining.has(x.p) && x.p !== INSTANCE_OF) as Offered[];
 }
 
-/**
- * Suggestions while typing a name, those that share facts with the named things first.
- */
-async function search(text: string, named: string[], { read, looks, lookUp }: { read: Reader; looks: Looks; lookUp: (ids: string[]) => Promise<void> }): Promise<Suggestion[]> {
-	const hits = await read.searchNames(text, 8);
-	if (hits instanceof Error) return [];
-	const fresh = hits.filter((h) => !named.includes(h.id)) as (Hit & { id: ItemId })[];
-	if (!named.length || !fresh.length) return fresh.map((h) => ({ ...h, shared: [] }));
-	const [mine, theirs] = await Promise.all([read.things(named), read.things(fresh.map((h) => h.id))]);
-	if (mine instanceof Error || theirs instanceof Error) return fresh.map((h) => ({ ...h, shared: [] }));
-	const known = named.map((id) => mine.get(id)).filter(Boolean) as Known[];
+/** The facts every one of these things has. */
+function commonFacts(things: Known[]): ItemFact[] {
 	const common: ItemFact[] = [];
-	for (const [p, values] of known[0]?.items ?? []) for (const v of values) if (known.every((k) => k.items.get(p)?.has(v))) common.push({ kind: 'item', p, t: p, v });
-	await lookUp(common.flatMap((f) => [f.p, f.v]));
+	for (const [p, values] of things[0]?.items ?? []) for (const v of values) if (things.every((k) => k.items.get(p)?.has(v))) common.push({ kind: 'item', p, t: p, v });
+	return common;
+}
+
+/**
+ * Suggestions for a name being typed, in the order they were found, those that share a fact with the named things
+ * first. Each says up to three of the facts it shares.
+ */
+function suggestions(hits: (Hit & { id: ItemId })[], things: Map<string, Known>, common: ItemFact[], looks: Looks): Suggestion[] {
 	const name = namer(looks);
-	const out = fresh.map((h, rank) => {
-		const thing = theirs.get(h.id);
+	const out = hits.map((h, rank) => {
+		const thing = things.get(h.id);
 		const shared = common.filter((f) => thing?.items.get(f.p)?.has(f.v))
 			.sort((a, b) => Number(a.p === INSTANCE_OF) - Number(b.p === INSTANCE_OF) || (STATIC_WEIGHTS[b.p] ?? 0) - (STATIC_WEIGHTS[a.p] ?? 0))
 			.slice(0, 3).map((f) => factText(f, name));
@@ -411,5 +409,5 @@ function likelyThings(space: Space, state: Decision): string[] {
 	return out.sort((a, b) => (space.fame.get(b) ?? 0) - (space.fame.get(a) ?? 0)).slice(0, 1500);
 }
 
-export const present = { likelyThings, view, sharedFacts, sharedOrder, idsWanted, needs, offeredFrom, OFFERED, search, rowsOf, provisionalLists };
+export const present = { likelyThings, view, sharedFacts, sharedOrder, idsWanted, needs, offeredFrom, OFFERED, commonFacts, suggestions, rowsOf, provisionalLists };
 export { keyOf };

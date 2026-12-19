@@ -15,7 +15,7 @@ import type { DecideTools, FullDecision } from './decide.ts';
 import type { ClientOptions, Platform } from './net.ts';
 import type { Progress, Space, SpaceOptions } from './space.ts';
 import type { Loaded, Need, Offered, TitleOf, Wording } from './view.ts';
-import type { Filled, Given, Look, Path, TypedCell } from './wikidata.ts';
+import type { Filled, Given, Hit, Look, Path, TypedCell } from './wikidata.ts';
 import type { TheData } from './words.ts';
 
 interface SpaceEntry { progress: Progress; listeners: Set<() => void>; promise: Promise<Space | Error> | null; value?: Space | Error }
@@ -181,5 +181,18 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		yield last;
 	}
 
-	return { run: views, search: (text, named) => present.search(text, named, { read, looks, lookUp }) };
+	async function search(text: string, named: string[]): Promise<Suggestion[]> {
+		const hits = await read.searchNames(text, 8);
+		if (hits instanceof Error) return [];
+		const fresh = hits.filter((h) => !named.includes(h.id)) as (Hit & { id: ItemId })[];
+		const unranked = () => present.suggestions(fresh, new Map(), [], looks);
+		if (!named.length || !fresh.length) return unranked();
+		const [mine, theirs] = await Promise.all([read.things(named), read.things(fresh.map((h) => h.id))]);
+		if (mine instanceof Error || theirs instanceof Error) return unranked();
+		const common = present.commonFacts(named.flatMap((id) => mine.get(id) ?? []));
+		await lookUp(common.flatMap((f) => [f.p, f.v]));
+		return present.suggestions(fresh, theirs, common, looks);
+	}
+
+	return { run: views, search };
 }
