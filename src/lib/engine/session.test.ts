@@ -43,12 +43,13 @@ async function played<T>(scenario: (platform: Platform) => Promise<T>): Promise<
 				missed.push(key);
 				if (!RECORDING) throw new Error(`not in the recording: ${key.slice(0, 200)}`);
 				const live = await fetch(input, { ...init, headers: { ...init?.headers, 'User-Agent': 'list-guessing-site/0.1 (course project; engine tests)' } });
-				if (!live.ok) return live;
-				const json = await live.json();
-				answers[key] = { status: live.status, body: query === null ? json : pack(json) };
+				// A busy service is asked again, so only what it says in the end is kept. A refusal is an answer, and is kept.
+				if (live.status === 429 || live.status === 503) return live;
+				const json = live.ok ? await live.json() : null;
+				answers[key] = { status: live.status, body: json === null || query === null ? json : pack(json) };
 			}
 			const { status, body } = answers[key];
-			return { ok: true, status, headers: new Headers(), json: async () => (key.startsWith('POST') ? unpack(body as ReturnType<typeof pack>) : body) } as Response;
+			return { ok: status === 200, status, headers: new Headers(), json: async () => (key.startsWith('POST') ? unpack(body as ReturnType<typeof pack>) : body) } as Response;
 		};
 		const platform: Platform = {
 			fetch: (input, init) => {
@@ -102,6 +103,12 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 	it('makes its first guess while it is still loading the things to check', async () => {
 		const views = await played((platform) => viewsOf(engine(platform).run([io, europa])));
 		expect(views.find((view) => view.guess)?.status.read?.stage).toBe('loading');
+	});
+
+	it('finds the column a typed year belongs to, with no service refusing the question', async () => {
+		const views = await played((platform) => viewsOf(engine(platform).run([{ ...io, cells: ['1610'] }, { ...europa, cells: ['1610'] }])));
+		expect(views.at(-1)!.table.columns.filter((column) => column.from === 'typed').map((column) => column.label)).toEqual(['Year discovered']);
+		expect(views.flatMap((view) => view.status.slow ?? [])).toEqual([]);
 	});
 
 	it('grows surer of its guess after a No to a thing outside it, and does not ask about that thing again', async () => {

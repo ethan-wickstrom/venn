@@ -480,7 +480,7 @@ export function createReader(client: Client, given: Given = {}) {
 		out: { find: (es, vs) => `SELECT ?e ?p ?v WHERE { VALUES ?e { ${es} } VALUES ?v { ${vs} } ?e ?p ?v . FILTER(${direct('?p')}) }`, hop: (k, x, v) => `${x} wdt:${k[0]} ${v} .`, steps: 1, back: 0 },
 		in: { find: (es, vs) => `SELECT ?e ?p ?v WHERE { VALUES ?e { ${es} } VALUES ?v { ${vs} } ?v ?p ?e . FILTER(${direct('?p')}) }`, hop: (k, x, v) => `${v} wdt:${k[0]} ${x} .`, steps: 1, back: 1 },
 		out2: { find: (es, vs) => `SELECT ?e ?p ?q ?v WHERE { VALUES ?e { ${es} } VALUES ?v { ${vs} } ?e ?p ?m . ?m ?q ?v . FILTER(${direct('?p')} && ${direct('?q')}) }`, hop: (k, x, v) => `${x} wdt:${k[0]}/wdt:${k[1]} ${v} .`, steps: 2, back: 0 },
-		year: { find: (es, ys) => `SELECT ?e ?p ?v WHERE { VALUES ?e { ${es} } ?e ?p ?d . FILTER(${direct('?p')} && isLiteral(?d)) BIND(YEAR(?d) AS ?v) FILTER(?v IN (${ys})) }`, hop: (k, x, v) => `${x} wdt:${k[0]} ${v}date . BIND(YEAR(${v}date) AS ${v})`, steps: 1, back: 0 },
+		year: { find: (es, ys) => `SELECT ?e ?p ?v WHERE { VALUES ?e { ${es} } ?e ?p ?d . FILTER(${direct('?p')} && DATATYPE(?d) = <http://www.w3.org/2001/XMLSchema#dateTime>) BIND(YEAR(?d) AS ?v) FILTER(?v IN (${ys})) }`, hop: (k, x, v) => `${x} wdt:${k[0]} ${v}date . BIND(YEAR(${v}date) AS ${v})`, steps: 1, back: 0 },
 	};
 	const hop = (path: Path, x = '?x', v = '?v'): string => shapes[path.shape].hop(path.key, x, v);
 
