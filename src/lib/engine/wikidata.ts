@@ -2,10 +2,9 @@ import { chunk, groupsOf, idOf, keyOf, order, where, wd, yearOf } from './facts.
 import type { Fact, ItemFact, Known } from './facts.ts';
 import { empty, setBit } from './bits.ts';
 import type { Bits } from './bits.ts';
-import { API, bound } from './net.ts';
+import { API } from './net.ts';
 import type { Bound, createClient } from './net.ts';
-import { dict, list, number, object, optional, text, written } from './parse.ts';
-import type { Parser } from './parse.ts';
+import * as decode from './responses.ts';
 import { STATIC_WEIGHTS } from './weights.ts';
 import { HIERARCHY, RECORD_PROPS } from './static.ts';
 
@@ -26,6 +25,13 @@ export interface Hit extends Look { id: string }
 
 export type Ancestors = Map<string, Map<string, Set<string>>>;
 type Value = string | number;
+const itemId = (term: Bound<'v'>['v']) => term.type === 'uri' ? /^http:\/\/www\.wikidata\.org\/entity\/(Q\d+)$/.exec(term.value)?.[1] : undefined;
+function factValue(term: Bound<'v'>['v']): Value | null {
+	if (term.type === 'uri') return itemId(term) ?? null;
+	if (term.datatype && term.datatype !== 'http://www.w3.org/2001/XMLSchema#dateTime') return null;
+	return /^-?\d{4,}-\d\d-\d\dT/.test(term.value) ? yearOf(term.value) : null;
+}
+
 export interface Members { members: string[][]; fame: Map<string, number> }
 
 /**
@@ -55,19 +61,6 @@ export interface Common { p: string; n: number; kind: DetailKind }
 
 /** The parameters that ask for an answer's next page. */
 type Continue = Record<string, string>;
-// MediaWiki leaves out `query` when nothing matched, `continue` on the last page, and a page's optional parts when it has none.
-const pagesOf = <T>(page: Parser<T>) => optional(object({ pages: optional(list(page), []) }), { pages: [] });
-const CONTINUE = optional(dict(written), null);
-const CATEGORIES = object({ query: pagesOf(object({ title: text, categories: optional(list(object({ title: text })), []) })), continue: CONTINUE });
-const CATEGORY_MEMBERS = object({ query: pagesOf(object({ title: text, pageprops: optional(object({ wikibase_item: optional(text, null) }), { wikibase_item: null }) })), continue: CONTINUE });
-const PAGE_SEARCH = object({ query: pagesOf(object({
-	index: number, title: text, description: optional(text, ''),
-	// A disambiguation page has the page property `disambiguation`, whose value is empty.
-	pageprops: optional(object({ wikibase_item: optional(text, null), disambiguation: optional(text, null) }), { wikibase_item: null, disambiguation: null }),
-})) });
-const DISPLAYED = optional(object({ value: optional(text, null) }), { value: null });
-const PROPERTY_NAMES = object({ entities: dict(object({ labels: object({ en: DISPLAYED, mul: DISPLAYED }) })) });
-const ENTITY_SEARCH = object({ search: optional(list(object({ id: text, label: optional(text, null), description: optional(text, null), display: optional(object({ label: DISPLAYED, description: DISPLAYED }), { label: { value: null }, description: { value: null } }) })), []) });
 
 // Wikipedia names a category that holds a set of things with a plural ("Films directed by Ridley Scott", "Moons of
 // Jupiter") and a category about a subject with its name ("Cradle of civilization", "Ridley Scott", "Jupiter").
@@ -82,11 +75,9 @@ export function isSetCategory(title: string): boolean {
 }
 
 export function createReader(client: Client) {
-	const { sparql, api, get } = client;
+	const { sparql: select, api, get } = client;
 	const once = new Map<string, unknown>();
 	const memo = <T>(key: string, make: () => T): T => { if (!once.has(key)) once.set(key, make()); return once.get(key) as T; };
-	/** Rows that bind every variable in need, or an Error. */
-	const select = async <K extends string>(body: string, need: readonly K[], limitMs?: number, optional?: boolean): Promise<Bound<K>[] | Error> => { const r = await sparql(body, limitMs, optional); return r instanceof Error ? r : bound(r, need); };
 
 	// Tables that change slowly ship with the page, in static.ts, instead of being asked for.
 	const hierarchy = (): Promise<string[]> => memo('hierarchy', async () => HIERARCHY);
@@ -99,10 +90,10 @@ export function createReader(client: Client) {
 		const failed = parts.find((r) => r instanceof Error);
 		if (failed) return failed;
 		for (const r of parts.filter(answered).flat()) {
-			const thing = out.get(idOf(r.x))!, p = idOf(r.p), v = idOf(r.v);
+			const thing = out.get(idOf(r.x.value))!, p = idOf(r.p.value), v = factValue(r.v);
 			if (record.has(p)) continue;
-			if (/^Q\d+$/.test(v)) (thing.items.get(p) ?? thing.items.set(p, new Set()).get(p)!).add(v);
-			else if (/^-?\d{4,}-\d\d-\d\dT/.test(r.v) && !Number.isNaN(yearOf(r.v))) (thing.years.get(p) ?? thing.years.set(p, []).get(p)!).push(yearOf(r.v));
+			if (typeof v === 'string') (thing.items.get(p) ?? thing.items.set(p, new Set()).get(p)!).add(v);
+			else if (v !== null) (thing.years.get(p) ?? thing.years.set(p, []).get(p)!).push(v);
 		}
 		return out;
 	}
@@ -114,10 +105,10 @@ export function createReader(client: Client) {
 		if (ids.every((id) => id.startsWith('P'))) {
 			for (const group of chunk([...new Set(ids)].sort(), 50)) {
 				const params = new URLSearchParams({ action: 'wbgetentities', ids: group.join('|'), props: 'labels', languages: 'en|mul', format: 'json', formatversion: '2', origin: '*', maxlag: '5' });
-				const result = await get(`${API}?${params}`, PROPERTY_NAMES);
+				const result = await get(`${API}?${params}`, decode.propertyNames);
 				if (result instanceof Error) continue;
 				for (const [id, { labels }] of Object.entries(result.entities)) {
-					const label = labels.en.value ?? labels.mul.value ?? '';
+					const label = labels.en?.value ?? labels.mul?.value ?? '';
 					out.set(id, { label, named: !!label, description: '', title: null, fame: 0 });
 				}
 			}
@@ -127,9 +118,9 @@ export function createReader(client: Client) {
 			const found = await select(`SELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { ${wd(group)} } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = "en") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = "mul") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = "en") } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000`, ['x'], 20000);
 			if (found instanceof Error) return;
 			for (const r of found) {
-				const id = idOf(r.x);
-				const label = r.english ?? r.every ?? r.article ?? null;
-				out.set(id, { label: label ?? '', description: r.about ?? '', named: !!label, title: r.article ?? null, fame: Number(r.editions ?? 0) });
+				const id = idOf(r.x.value);
+				const label = r.english?.value ?? r.every?.value ?? r.article?.value ?? null;
+				out.set(id, { label: label ?? '', description: r.about?.value ?? '', named: !!label, title: r.article?.value ?? null, fame: Number(r.editions?.value ?? 0) });
 			}
 		}));
 		return out;
@@ -142,7 +133,7 @@ export function createReader(client: Client) {
 		const parts = await Promise.all(chunk([...values].sort(), 300).map((group) => select(`SELECT ?v ?t ?a WHERE { VALUES ?v { ${wd(group)} } ${props.map((t) => `{ ?v wdt:${t}+ ?a . BIND("${t}" AS ?t) }`).join(' UNION ')} } LIMIT 100000`, ['v', 't', 'a'], limitMs, true)));
 		const found = parts.filter(answered);
 		if (found.length < parts.length) return ancestorsOf(values);
-		for (const r of found.flat()) { const m = out.get(r.t), v = idOf(r.v); if (m) (m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(r.a)); }
+		for (const r of found.flat()) { const m = out.get(r.t.value), v = idOf(r.v.value); if (m) (m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(r.a.value)); }
 		return { got: out, gaps: [] };
 	}
 
@@ -158,7 +149,7 @@ export function createReader(client: Client) {
 			const branches = group.map((f, i) => `{ { SELECT (COUNT(*) AS ?n) WHERE { { SELECT ?x WHERE { ?x wdt:${f.p} wd:${f.v} . } LIMIT ${cap + 1} } } } BIND(${i} AS ?f) }`).join(' UNION ');
 			const r = await select(`SELECT ?f ?n WHERE { ${branches} }`, ['f', 'n'], 3500, true);
 			if (r instanceof Error) { gaps.push({ what: 'counts', of: group.map(keyOf) }); return; }
-			for (const row of r) { const n = Number(row.n); out.set(group[Number(row.f)], n > cap ? Infinity : n); }
+			for (const row of r) { const n = Number(row.n.value); out.set(group[Number(row.f.value)], n > cap ? Infinity : n); }
 		}));
 		return { got: out, gaps };
 	}
@@ -173,7 +164,7 @@ export function createReader(client: Client) {
 				await Promise.all(group.map(async ({ facts, i }) => { const m = await membersOf(facts, cap); if (m instanceof Error) gaps.push({ what: 'members', of: facts.map(keyOf) }); else members[i] = m; }));
 				return;
 			}
-			for (const row of r) { const id = idOf(row.x); if (!/^Q\d+$/.test(id)) continue; members[Number(row.f)].push(id); if (row.n) fame.set(id, Number(row.n)); }
+			for (const row of r) { const id = idOf(row.x.value); if (!/^Q\d+$/.test(id)) continue; members[Number(row.f.value)].push(id); if (row.n) fame.set(id, Number(row.n.value)); }
 		}));
 		return { got: { members, fame }, gaps };
 	}
@@ -188,9 +179,9 @@ export function createReader(client: Client) {
 		const found = parts.filter(answered);
 		if (found.length < parts.length) { for (const f of facts) failed.add(f); return { bits, span, failed }; }
 		for (const r of found.flat()) {
-			const p = idOf(r.p), x = idOf(r.x), m = held.get(p) ?? held.set(p, new Map()).get(p)!;
-			const v = /^http:\/\/www\.wikidata\.org\/entity\/Q\d+$/.test(r.v) ? idOf(r.v) : /^-?\d{4,}-\d\d-\d\dT/.test(r.v) ? yearOf(r.v) : null;
-			if (v !== null && !Number.isNaN(v)) (m.get(x) ?? m.set(x, []).get(x)!).push(v);
+			const p = idOf(r.p.value), x = idOf(r.x.value), m = held.get(p) ?? held.set(p, new Map()).get(p)!;
+			const v = factValue(r.v);
+			if (v !== null) (m.get(x) ?? m.set(x, []).get(x)!).push(v);
 		}
 		const under: Ancestors = new Map();
 		const byHierarchy = new Map<string, Set<string>>();
@@ -221,13 +212,13 @@ export function createReader(client: Client) {
 		const out: Ancestors = new Map(props.map((t) => [t, new Map()])), gaps: Gap[] = [];
 		await Promise.all(chunk([...values], 300).map(async (group) => {
 			const which = await select(`SELECT DISTINCT ?t WHERE { VALUES ?v { ${wd(group)} } VALUES ?t { ${props.map((t) => 'wdt:' + t).join(' ')} } ?v ?t ?o }`, ['t'], 10000, true);
-			const present = which instanceof Error ? props : which.map((r) => idOf(r.t));
+			const present = which instanceof Error ? props : which.map((r) => idOf(r.t.value));
 			await Promise.all(present.map(async (t) => {
 				const found = await select(`SELECT ?v ?a WHERE { VALUES ?v { ${wd(group)} } ?v wdt:${t}+ ?a }`, ['v', 'a'], 15000, true);
 				if (found instanceof Error) { gaps.push({ what: 'ancestors', of: [t, ...group] }); return; }
 				for (const r of found) {
-					const v = idOf(r.v), m = out.get(t)!;
-					(m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(r.a));
+					const v = idOf(r.v.value), m = out.get(t)!;
+					(m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(r.a.value));
 				}
 			}));
 		}));
@@ -236,7 +227,7 @@ export function createReader(client: Client) {
 
 	async function membersOf(facts: Fact[], cap: number, limitMs = 30000): Promise<string[] | Error> {
 		const r = await select(`SELECT DISTINCT ?x WHERE {\n${where(facts)}\n} LIMIT ${cap}`, ['x'], limitMs);
-		return r instanceof Error ? r : r.map((row) => idOf(row.x));
+		return r instanceof Error ? r : r.map((row) => idOf(row.x.value));
 	}
 
 	async function test(facts: Fact[], ids: string[], at: Map<string, number>, size = ids.length): Promise<Tested> {
@@ -253,27 +244,27 @@ export function createReader(client: Client) {
 					// first, and then which of those values lie under the wanted ones, is always quick.
 					const held = await select(`SELECT ?x ?m WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${p} ?m }`, ['x', 'm'], 20000);
 					if (held instanceof Error) { for (const f of group) failed.add(f); return; }
-					const values = [...new Set(held.map((r) => idOf(r.m)).filter((m) => /^Q\d+$/.test(m)))].sort(), under = new Map<string, string[]>();
+					const values = [...new Set(held.map((r) => idOf(r.m.value)).filter((m) => /^Q\d+$/.test(m)))].sort(), under = new Map<string, Bound<'a'>['a'][]>();
 					const within = group.map((f) => 'wd:' + (f as ItemFact).v).join(', ');
 					let broken = false;
 					await Promise.all(chunk(values, 500).map(async (some) => {
 						const r = await select(`SELECT ?m ?a WHERE { VALUES ?m { ${wd(some)} } ?m wdt:${t}* ?a . FILTER(?a IN (${within})) }`, ['m', 'a'], 20000);
 						if (r instanceof Error) { broken = true; return; }
-						for (const row of r) (under.get(idOf(row.m)) ?? under.set(idOf(row.m), []).get(idOf(row.m))!).push(row.a);
+						for (const row of r) (under.get(idOf(row.m.value)) ?? under.set(idOf(row.m.value), []).get(idOf(row.m.value))!).push(row.a);
 					}));
 					if (broken) { for (const f of group) failed.add(f); return; }
-					found = held.flatMap((r) => (under.get(idOf(r.m)) ?? []).map((a) => ({ x: r.x, a })));
+					found = held.flatMap((r) => (under.get(idOf(r.m.value)) ?? []).map((a) => ({ x: r.x, a })));
 				}
-				for (const r of found) setBit(byValue.get(idOf(r.a))!, at.get(idOf(r.x))!);
+				for (const r of found) setBit(byValue.get(idOf(r.a.value))!, at.get(idOf(r.x.value))!);
 			} else {
 				const f = group[0];
 				const r = await select(`SELECT ?x ?d WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${f.p} ?d }`, ['x', 'd']);
 				if (r instanceof Error) { failed.add(f); return; }
 				let [lo, hi] = span.get(f) ?? [f.lo, f.hi];
 				for (const row of r) {
-					const y = yearOf(row.d); if (Number.isNaN(y)) continue;
+					const y = yearOf(row.d.value); if (Number.isNaN(y)) continue;
 					lo = Math.min(lo, y); hi = Math.max(hi, y);
-					if (y >= f.lo && y <= f.hi) setBit(bits.get(f)!, at.get(idOf(row.x))!);
+					if (y >= f.lo && y <= f.hi) setBit(bits.get(f)!, at.get(idOf(row.x.value))!);
 				}
 				span.set(f, [lo, hi]);
 			}
@@ -286,7 +277,7 @@ export function createReader(client: Client) {
 		await Promise.all(chunk(ids, 3000).map(async (part) => {
 			const found = await select(`SELECT ?x ?n WHERE { VALUES ?x { ${wd(part)} } ?x wikibase:sitelinks ?n }`, ['x', 'n']);
 			if (found instanceof Error) { gaps.push({ what: 'fame', of: part }); return; }
-			for (const r of found) out.set(idOf(r.x), Number(r.n));
+			for (const r of found) out.set(idOf(r.x.value), Number(r.n.value));
 		}));
 		return { got: out, gaps };
 	}
@@ -300,9 +291,9 @@ export function createReader(client: Client) {
 			const found = await select(`SELECT ?item ?st ?kind ?q ?w ?l ?page WHERE { VALUES (?pq ?v) { ${group.map(({ p, v }) => `(pq:${p} wd:${v})`).join(' ')} } ?st ?pq ?v . { ?item p:P4224 ?st . ?st ps:P4224 ?kind } UNION { ?item p:P360 ?st . ?st ps:P360 ?kind } ?st ?qq ?w . ?q wikibase:qualifier ?qq . OPTIONAL { ?item rdfs:label ?l . FILTER(LANG(?l) = "en") } OPTIONAL { ?page schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> } } LIMIT 50000`, ['item', 'st', 'kind', 'q', 'w'], 8000, true);
 			if (found instanceof Error) { gaps.push({ what: 'rules', of: group.map(({ p, v }) => p + '=' + v) }); return; }
 			for (const r of found) {
-				const rule = out.get(r.st) ?? out.set(r.st, { item: idOf(r.item), label: r.l ?? '', url: r.page ?? null, kind: idOf(r.kind), conditions: [] }).get(r.st)!;
-				const p = idOf(r.q), v = idOf(r.w);
-				if (/^Q\d+$/.test(v) && !rule.conditions.some((c) => c.p === p && c.v === v)) rule.conditions.push({ p, v });
+				const rule = out.get(r.st.value) ?? out.set(r.st.value, { item: idOf(r.item.value), label: r.l?.value ?? '', url: r.page?.value ?? null, kind: idOf(r.kind.value), conditions: [] }).get(r.st.value)!;
+				const p = idOf(r.q.value), v = itemId(r.w);
+				if (v && !rule.conditions.some((c) => c.p === p && c.v === v)) rule.conditions.push({ p, v });
 			}
 		}));
 		return { got: [...out.values()].filter((r) => /^Q\d+$/.test(r.kind) && r.conditions.length), gaps };
@@ -314,9 +305,9 @@ export function createReader(client: Client) {
 		const per = new Map<string, Set<string>>(), gaps: Gap[] = [];
 		let next: Continue = {};
 		for (let page = 0; page < 5; page++) {
-			const j = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', prop: 'categories', clshow: '!hidden', cllimit: 'max', titles: [...titles.values()].join('|'), ...next }), CATEGORIES);
+			const j = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', prop: 'categories', clshow: '!hidden', cllimit: 'max', titles: [...titles.values()].join('|'), ...next }), decode.categories);
 			if (j instanceof Error) return { got: [], gaps: [{ what: 'categories', of: [...titles.values()] }] };
-			for (const pg of j.query.pages) for (const c of pg.categories) (per.get(pg.title) ?? per.set(pg.title, new Set()).get(pg.title)!).add(c.title);
+			for (const pg of j.query?.pages ?? []) for (const c of pg.categories ?? []) (per.get(pg.title) ?? per.set(pg.title, new Set()).get(pg.title)!).add(c.title);
 			if (!j.continue) break;
 			next = j.continue;
 		}
@@ -333,11 +324,11 @@ export function createReader(client: Client) {
 			const unmatched = new Set<string>();
 			let next: Continue = {};
 			for (let page = 0; page < Math.ceil(most / 500) + 1; page++) {
-				const j = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'categorymembers', gcmtitle: title, gcmnamespace: '0', gcmlimit: 'max', prop: 'pageprops', ppprop: 'wikibase_item', ...next }), CATEGORY_MEMBERS);
+				const j = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'categorymembers', gcmtitle: title, gcmnamespace: '0', gcmlimit: 'max', prop: 'pageprops', ppprop: 'wikibase_item', ...next }), decode.categoryMembers);
 				if (j instanceof Error) { gaps.push({ what: 'categories', of: [title] }); return null; }
-				for (const pg of j.query.pages) {
+				for (const pg of j.query?.pages ?? []) {
 					if (!member(pg.title, title)) continue;
-					const id = pg.pageprops.wikibase_item;
+					const id = pg.pageprops?.wikibase_item;
 					if (id && /^Q\d+$/.test(id)) members.add(id);
 					else unmatched.add(pg.title);
 				}
@@ -356,30 +347,30 @@ export function createReader(client: Client) {
 	async function searchNames(text: string, limit = 8, withWikipedia = true): Promise<Hit[] | Error> {
 		const get = client.search;
 		const [wiki, data] = await Promise.all([
-			!withWikipedia ? new Error('not asked') : get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'prefixsearch', gpssearch: text, gpslimit: String(limit), redirects: '1', prop: 'pageprops|description', ppprop: 'wikibase_item|disambiguation' }), PAGE_SEARCH),
-			api({ action: 'wbsearchentities', search: text, language: 'en', uselang: 'en', type: 'item', limit: String(limit) }, ENTITY_SEARCH),
+			!withWikipedia ? new Error('not asked') : get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'prefixsearch', gpssearch: text, gpslimit: String(limit), redirects: '1', prop: 'pageprops|description', ppprop: 'wikibase_item|disambiguation' }), decode.pageSearch),
+			api({ action: 'wbsearchentities', search: text, language: 'en', uselang: 'en', type: 'item', limit: String(limit) }, decode.entitySearch),
 		]);
 		if (wiki instanceof Error && data instanceof Error) return wiki;
 		const out: Hit[] = [];
-		const pages = wiki instanceof Error ? [] : [...wiki.query.pages].sort((a, b) => a.index - b.index);
+		const pages = wiki instanceof Error ? [] : [...(wiki.query?.pages ?? [])].sort((a, b) => a.index - b.index);
 		// When the exact name is a disambiguation page, as "Io" and "Mercury" are, prefix search ranks only by reading
 		// and leaves out the meanings named exactly that: "Io" brings iOS and Iowa but not the moon. Full-text search
 		// ranks "Io (moon)" and "Io (mythology)" near the top, so those meanings lead the list.
 		const bare = (title: string) => title.replace(/\s*\([^)]*\)$/, '').trim().toLowerCase();
 		const wanted = text.trim().toLowerCase();
-		if (withWikipedia && pages.some((page) => page.pageprops.disambiguation !== null && page.title.toLowerCase() === wanted)) {
-			const found = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'search', gsrsearch: text, gsrlimit: String(limit), redirects: '1', prop: 'pageprops|description', ppprop: 'wikibase_item|disambiguation' }), PAGE_SEARCH);
-			const meanings = found instanceof Error ? [] : [...found.query.pages].sort((a, b) => a.index - b.index).filter((page) => bare(page.title) === wanted);
+		if (withWikipedia && pages.some((page) => page.pageprops?.disambiguation !== undefined && page.title.toLowerCase() === wanted)) {
+			const found = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'search', gsrsearch: text, gsrlimit: String(limit), redirects: '1', prop: 'pageprops|description', ppprop: 'wikibase_item|disambiguation' }), decode.pageSearch);
+			const meanings = found instanceof Error ? [] : [...(found.query?.pages ?? [])].sort((a, b) => a.index - b.index).filter((page) => bare(page.title) === wanted);
 			pages.unshift(...meanings);
 		}
 		for (const page of pages) {
-			const id = page.pageprops.wikibase_item;
-			if (!id || page.pageprops.disambiguation !== null || /^disambiguation/i.test(page.description) || out.some((x) => x.id === id)) continue;
-			out.push({ id, label: page.title, description: page.description });
+			const id = page.pageprops?.wikibase_item;
+			if (!id || page.pageprops?.disambiguation !== undefined || /^disambiguation/i.test(page.description ?? '') || out.some((x) => x.id === id)) continue;
+			out.push({ id, label: page.title, description: page.description ?? '' });
 		}
 		for (const s of data instanceof Error ? [] : data.search) {
 			if (out.some((x) => x.id === s.id) || /disambiguation page/i.test(s.description ?? '')) continue;
-			out.push({ id: s.id, label: s.label ?? s.display.label.value ?? s.id, description: s.description ?? s.display.description.value ?? '' });
+			out.push({ id: s.id, label: s.label ?? s.display?.label?.value ?? s.id, description: s.description ?? s.display?.description?.value ?? '' });
 		}
 		return out.slice(0, limit + 2);
 	}
@@ -401,9 +392,9 @@ export function createReader(client: Client) {
 	async function columns(rows_: TypedRow[]): Promise<Column[] | Error> {
 		const width = Math.max(0, ...rows_.map((r) => r.cells.length)); if (!width) return [];
 		let failure: Error | null = null;
-		const fetched = async <K extends string>(body: string, need: readonly K[], limitMs?: number): Promise<Bound<K>[]> => { const r = await select(body, need, limitMs); if (!(r instanceof Error)) return r; failure ??= r; return []; };
+		const fetched = async <K extends keyof decode.Row>(body: string, need: readonly K[], limitMs?: number): Promise<Bound<K>[]> => { const r = await select(body, need, limitMs); if (!(r instanceof Error)) return r; failure ??= r; return []; };
 		const words = await fetched(`SELECT (COUNT(DISTINCT ?p) AS ?n) WHERE { VALUES ?e { ${wd(rows_.map((r) => r.id))} } ?e ?p ?o . FILTER(STRSTARTS(STR(?p), "${DIRECT}")) }`, ['n']);
-		const vocabulary = Number(words[0]?.n ?? 100);
+		const vocabulary = Number(words[0]?.n.value ?? 100);
 		const found = await Promise.all(Array.from({ length: width }, async (_, j): Promise<Column> => {
 			const filled = rows_.filter((r) => r.cells[j]); if (!filled.length) return { kind: null, candidates: [], constant: null };
 			const kind = filled[0].cells[j]!.kind, same = filled.filter((r) => r.cells[j]!.kind === kind), candidates: Candidate[] = [];
@@ -412,14 +403,14 @@ export function createReader(client: Client) {
 			await Promise.all(((kind === 'item' ? ['out', 'in', 'out2'] : ['year']) satisfies Path['shape'][]).map(async (shape) => {
 				const seen = new Map<string, { key: string[]; rows: Set<string> }>();
 				for (const r of await fetched(shapes[shape].find(es, vs), ['e', 'p', 'v'], 20000)) {
-					if (!wanted.has(idOf(r.e) + ' ' + idOf(r.v))) continue;
-					const key = [r.p, r.q].filter((k): k is string => !!k).map(idOf), k = key.join('/'); (seen.get(k) ?? seen.set(k, { key, rows: new Set() }).get(k)!).rows.add(idOf(r.e));
+					if ((kind === 'item') !== (r.v.type === 'uri') || !wanted.has(idOf(r.e.value) + ' ' + idOf(r.v.value))) continue;
+					const key = [r.p.value, r.q?.value].filter((k): k is string => !!k).map(idOf), k = key.join('/'); (seen.get(k) ?? seen.set(k, { key, rows: new Set() }).get(k)!).rows.add(idOf(r.e.value));
 				}
 				for (const { key, rows: held } of seen.values()) if (held.size === same.length) candidates.push({ shape, key } as Candidate);
 			}));
 			await Promise.all(candidates.map(async (c) => {
 				const fan = await fetched(`SELECT ?x (COUNT(DISTINCT ?v) AS ?n) WHERE { VALUES ?x { ${wd(same.map((r) => r.id))} } ${hop(c)} } GROUP BY ?x`, ['n'], 20000);
-				c.bits = shapes[c.shape].steps * Math.log2(Math.max(2, vocabulary)) + shapes[c.shape].back + fan.reduce((sum, r) => sum + Math.log2(Math.max(1, Number(r.n))), 0);
+				c.bits = shapes[c.shape].steps * Math.log2(Math.max(2, vocabulary)) + shapes[c.shape].back + fan.reduce((sum, r) => sum + Math.log2(Math.max(1, Number(r.n.value))), 0);
 			}));
 			const use = (c: Candidate) => STATIC_WEIGHTS[c.key[c.key.length - 1]] ?? 0;
 			const age = (c: Candidate) => c.key.reduce((sum, p) => sum + Number(p.slice(1)), 0);
@@ -441,13 +432,13 @@ export function createReader(client: Client) {
 			? (part: string[]) => `SELECT ?x ?v ?m WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${path.key[0]} ?m . ?m wdt:${path.key[1]} ?v . }`
 			: (part: string[]) => `SELECT ?x ?v WHERE { VALUES ?x { ${wd(part)} } ${hop(path)} }`;
 		await Promise.all(chunk([...new Set(ids)].sort(), 400).map(async (part) => {
-			const found = await select(query(part), ['x'], 20000);
+			const found = path.shape === 'out2' ? await select(query(part), ['x', 'v', 'm'], 20000) : await select(query(part), ['x', 'v'], 20000);
 			if (found instanceof Error) return;
 			for (const id of part) out.set(id, []);
 			for (const r of found) {
-				const id = idOf(r.x), v = path.shape === 'year' ? r.v ?? '' : idOf(r.v ?? '');
+				const id = idOf(r.x.value), item = itemId(r.v), v = item ?? r.v.value;
 				const list = out.get(id) ?? out.set(id, []).get(id)!;
-				if (!list.some((c) => c.value === v)) list.push({ value: v, item: path.shape !== 'year' && /^Q\d+$/.test(v), holder: holderOf(id, v, r.m ? idOf(r.m) : id), property: path.key[path.key.length - 1] });
+				if (!list.some((c) => c.value === v && c.item === !!item)) list.push({ value: v, item: !!item, holder: holderOf(id, v, r.m ? idOf(r.m.value) : id), property: path.key[path.key.length - 1] });
 			}
 		}));
 		return out;
@@ -459,7 +450,7 @@ export function createReader(client: Client) {
 		const found = await select(`SELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { ${wd(ids)} } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (${Object.keys(DETAIL_KINDS).map((name) => 'wikibase:' + name).join(', ')})) } GROUP BY ?p ?type HAVING (SUM(IF(isIRI(?v) && ?x = ?v, 0, 1)) > 0)`, ['p', 'type', 'n'], 15000);
 		if (found instanceof Error) return found;
 		const record = await recordProps(), kinds: Record<string, DetailKind | undefined> = DETAIL_KINDS;
-		return found.flatMap((r) => { const p = idOf(r.p), kind = kinds[r.type.slice(r.type.lastIndexOf('#') + 1)]; return kind && !record.has(p) ? [{ p, n: Number(r.n), kind }] : []; });
+		return found.flatMap((r) => { const p = idOf(r.p.value), kind = kinds[r.type.value.slice(r.type.value.lastIndexOf('#') + 1)]; return kind && !record.has(p) ? [{ p, n: Number(r.n.value), kind }] : []; });
 	}
 
 	return { things, looks, test, fameOf, keptLists, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, commonProperties };

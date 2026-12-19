@@ -33,7 +33,7 @@ The test reproduces the observed message sequence with recorded Io and Europa re
 
 The platform is required: `fetch` sends every request, and `wait` is the pause before a busy service is asked again and before a list is read again. A test gives a `fetch` that answers from a recording and a `wait` that returns at once, or one that returns when the test says so.
 
-Every answer from the network is parsed where it arrives, in `net.ts`, with the small parsers in `parse.ts`. A request names the shape it needs, and a SPARQL query names the variables every row must bind. An answer of another shape is an `Error` that says where it was wrong, e.g. `query.pages[2].title is not text`, and the rest of the engine reads only parsed values.
+`net.ts` decodes the JSON body once using the Effect schemas in `responses.ts`. The schemas describe the fields the reader uses, not the entire protocol. An unbound variable is absent. A null binding, blank node in an identity slot, or missing required variable fails the read before caching. Keep term types until the reader knows whether a value is an item, date or text. A literal containing `Q5` is not a link to a human.
 
 The page may set two options.
 
@@ -104,7 +104,7 @@ The next question is the one expected to do the most to tell apart lists that wo
 
 - `index.ts` is the entry point.
 - `session.ts` carries out every read, keeps what was read, and emits Views. `cache.ts` is what it keeps them in: each key is read once. What could not be read is not kept: the thing goes by its id or the cell stays empty in that View, and the next run asks again. The candidate lists say what they lack themselves, in `gaps`, and a read that lacks something is read again behind the next run. The client keeps every answer it got, so the new read asks only for what is missing, and it takes the old one's place unless it lacks the very same things. After such a read the lists are left alone for ten seconds, then twenty, and so on, so a query that no service will ever answer is not asked with every run. What the session worked out from the old read goes with it.
-- `parse.ts` reads a network answer into a type the engine owns.
+- `responses.ts` defines the Action API and SELECT response contracts. Add any new projected variable there and name required bindings at the query site.
 - `fold.ts` folds the commands into the named things, the answers and the columns.
 - `space.ts` builds the candidate lists for one set of named things, with their priors.
 - `belief.ts` turns answers into chances.
@@ -116,6 +116,6 @@ The next question is the one expected to do the most to tell apart lists that wo
 - `facts.ts` and `bits.ts` are small pure helpers. Labels supply the same initial in the diagram and the table. The offline label answers are projections of the original recording with the image column removed.
 - `weights.ts` and `static.ts` are tables written by a benchmark, `bench/`, that is not in this project. They cannot be regenerated here.
 
-`session.test.ts` runs the engine on Wikidata's recorded answers in `session.recorded.json`. A request is found by its exact text, so after a change to a query those tests reach, `bun run record` asks the live services again and rewrites the recording.
+`session.test.ts` looks up each request by exact text in `session.recorded.json`. The original compact fixture kept values but discarded RDF term types. Its restored bindings use synthetic types (HTTP(S) strings as IRIs, other strings as literals). They test replay, not live RDF metadata. New recordings retain the response JSON including language and datatype. `bun run record` makes live requests for missing keys only.
 
 A benchmark or a test measures the engine from outside: it gives the platform, so it can count and time every request, and it can time each `run` itself.

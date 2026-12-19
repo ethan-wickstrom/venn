@@ -14,6 +14,8 @@ export default defineConfig({
 		})
 	],
 	worker: { format: 'es' },
+	// The lazy worker can otherwise trigger a second optimization and reload an in-progress session.
+	optimizeDeps: { include: ['effect/Effect', 'effect/Schema'] },
 	build: { license: { fileName: 'notices.json' } },
 	server: { watch: { ignored: ['**/.amp/**'] } },
 	test: {

@@ -26,13 +26,13 @@ it.each([500, 501])('checks question membership across the enumeration budget (t
 		const query = init?.body instanceof URLSearchParams ? init.body.get('query') : '';
 		const items = query?.match(/VALUES \?x \{ ([^}]+) \}/)?.[1].match(/Q\d+/g) ?? [];
 		const path = query?.includes('?x wdt:P31/wdt:P279* ?a');
-		const entity = (id: string) => ({ value: `http://www.wikidata.org/entity/${id}` });
+		const entity = (id: string) => ({ type: 'uri', value: `http://www.wikidata.org/entity/${id}` });
 		const bindings = items.flatMap((id) => {
 			if (path) targeted.push(id);
 			else if (query?.includes('VALUES ?p { wdt:P31 }')) checked.add(id);
 			return [...groups].filter(([, members]) => members.includes(id)).map(([v]) => path
 				? { x: entity(id), a: entity(v) }
-				: { x: entity(id), p: { value: 'http://www.wikidata.org/prop/direct/P31' }, v: entity(v) });
+				: { x: entity(id), p: { type: 'uri', value: 'http://www.wikidata.org/prop/direct/P31' }, v: entity(v) });
 		});
 		return Response.json({ results: { bindings } });
 	} }));

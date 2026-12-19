@@ -1,6 +1,5 @@
 import * as Effect from 'effect/Effect';
-import { dict, list, object, text } from './parse.ts';
-import type { Parser } from './parse.ts';
+import { selectResults, type Row } from './responses.ts';
 import { SPARQL as endpoint } from './wdqs.ts';
 
 export const PREFIXES = [
@@ -17,19 +16,19 @@ export const PREFIXES = [
 
 export const API = 'https://www.wikidata.org/w/api.php';
 
-/** One solution of a SELECT. A variable bound inside OPTIONAL, by SAMPLE or in one branch of a UNION may be absent. */
-export type Row = Readonly<Partial<Record<string, string>>>;
 /** A solution that binds every variable in K. */
-export type Bound<K extends string> = Readonly<Record<K, string>> & Row;
+export type Bound<K extends keyof Row> = Row & Required<Pick<Row, K>>;
 
 /** The rows, if every one binds every variable in need, else an Error that names the first one missing. */
-export function bound<K extends string>(rows: readonly Row[], need: readonly K[]): Bound<K>[] | Error {
+function bound<K extends keyof Row>(rows: readonly Row[], need: readonly K[]): Bound<K>[] | Error {
 	const has = (row: Row): row is Bound<K> => need.every((k) => row[k] !== undefined);
-	for (const [i, row] of rows.entries()) { const k = need.find((k) => row[k] === undefined); if (k !== undefined) return new Error(`row ${i} of the answer does not bind ?${k}`); }
-	return rows.filter(has);
+	const out: Bound<K>[] = [];
+	for (const row of rows) {
+		if (!has(row)) return new Error(`row ${out.length} of the answer does not bind ?${need.find(k => row[k] === undefined)}`);
+		out.push(row);
+	}
+	return out;
 }
-
-const SPARQL = object({ results: object({ bindings: list(dict(object({ value: text }))) }) });
 
 type Thrown = { name?: unknown } | null | undefined;
 
@@ -78,10 +77,10 @@ export function createClient({ fetch, wait, beforeQuery }: Platform, { headers =
 		try { return await job(); } finally { active--; waiting.shift()?.(); }
 	};
 
-	function sparql(body: string, limitMs = 30000, optional = false): Promise<Row[] | Error> {
-		const key = 'sparql ' + body;
-		if (memo.has(key)) return memo.get(key) as Promise<Row[] | Error>;
-		const answer = slot(async (): Promise<Row[] | Error> => {
+	function sparql<K extends keyof Row>(body: string, need: readonly K[], limitMs = 30000, optional = false): Promise<Bound<K>[] | Error> {
+		const key = `sparql ${need.join(',')} ${body}`;
+		if (memo.has(key)) return memo.get(key) as Promise<Bound<K>[] | Error>;
+		const answer = slot(async (): Promise<Bound<K>[] | Error> => {
 			const host = new URL(endpoint).host;
 			for (let attempt = 0; attempt < 2; attempt++) {
 				if (cooling.has(host)) break;
@@ -102,10 +101,10 @@ export function createClient({ fetch, wait, beforeQuery }: Platform, { headers =
 					}
 					if (r.status === 504) throw new TooSlow();
 					if (!r.ok) throw new Error(`${host} answered ${r.status}`);
-					const json = SPARQL(await r.json());
-					if (json instanceof Error) throw json;
+					const rows = bound(selectResults(await r.json()).results.bindings, need);
+					if (rows instanceof Error) return rows;
 					if (attempt) onSlow('Wikidata’s query service is answering again.', true);
-					return json.results.bindings.map((row): Row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v.value])));
+					return rows;
 				} catch (e) {
 					if (e instanceof TooSlow || late(e as Thrown)) {
 						if (!optional) onSlow('One lookup took too long. I’m continuing with the answers I have.');
@@ -123,7 +122,7 @@ export function createClient({ fetch, wait, beforeQuery }: Platform, { headers =
 	}
 
 	// Interactive requests must not queue behind inference or its retry delays.
-	function search<T>(url: string, parse: Parser<T>): Promise<T | Error> {
+	function search<T>(url: string, parse: (value: unknown) => T): Promise<T | Error> {
 		if (cooling.has(new URL(url).host)) return Promise.resolve(new Error('Search paused'));
 		return Effect.runPromise(Effect.tryPromise({
 			try: async (signal) => {
@@ -140,10 +139,10 @@ export function createClient({ fetch, wait, beforeQuery }: Platform, { headers =
 			catch: (cause) => new Error('Search failed', { cause })
 		}).pipe(Effect.timeout('5 seconds'), Effect.catch((error) => Effect.succeed(error))));
 	}
-	const api = <T>(params: Record<string, string>, parse: Parser<T>) => search(API + '?' + new URLSearchParams({ format: 'json', origin: '*', ...params }), parse);
+	const api = <T>(params: Record<string, string>, parse: (value: unknown) => T) => search(API + '?' + new URLSearchParams({ format: 'json', origin: '*', ...params }), parse);
 
 	/** The parsed answer, or an Error. An answer that does not parse is not asked for again. */
-	function get<T>(url: string, parse: Parser<T>): Promise<T | Error> {
+	function get<T>(url: string, parse: (value: unknown) => T): Promise<T | Error> {
 		const key = 'get ' + url;
 		if (memo.has(key)) return memo.get(key) as Promise<T | Error>;
 		const answer = slot(async (): Promise<T | Error> => {

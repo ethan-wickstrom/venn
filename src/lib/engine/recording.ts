@@ -8,18 +8,7 @@ export function request(input: RequestInfo | URL, init?: RequestInit) {
 	return { query, key: query === null ? `GET ${String(input)}` : `SPARQL\n${query}` };
 }
 
-// A SELECT's answer is kept as its variables and one array per row, about a third of the size Wikidata sends.
-type Binding = Record<string, { value: string }>;
-export const pack = (json: { head: { vars: string[] }; results: { bindings: Binding[] } }) => ({
-	vars: json.head.vars,
-	rows: json.results.bindings.map((row) => json.head.vars.map((name) => row[name]?.value ?? null))
-});
-const unpack = ({ vars, rows }: ReturnType<typeof pack>) => ({
-	head: { vars },
-	results: { bindings: rows.map((row) => Object.fromEntries(row.flatMap((value, at) => (value === null ? [] : [[vars[at]!, { value }]])))) }
-});
-
-export function replay(key: string, { status, body }: Answer) {
+export function replay({ status, body }: Answer) {
 	if (body === null) return new Response(null, { status });
-	return Response.json(key.startsWith('SPARQL\n') ? unpack(body as ReturnType<typeof pack>) : body, { status });
+	return Response.json(body, { status });
 }

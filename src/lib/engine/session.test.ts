@@ -9,7 +9,7 @@ import { theData, titleOf } from '../data/titles.ts';
 import { tableText, toCsv, toTsv } from '../export.ts';
 import { accepted } from '../view.ts';
 import { createSession, type Platform } from './index.ts';
-import { pack, replay, request, type Answer } from './recording.ts';
+import { replay, request, type Answer } from './recording.ts';
 import { queryPacer, SITE_AGENT, SPARQL } from './wdqs.ts';
 
 const FILE = new URL('./session.recorded.json', import.meta.url);
@@ -25,7 +25,7 @@ async function played<T>(scenario: (platform: Platform) => Promise<T>): Promise<
 		const flying = new Set<Promise<unknown>>();
 		const missed: string[] = [];
 		const ask = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-			const { query, key } = request(input, init);
+			const { key } = request(input, init);
 			used.add(key);
 			if (!answers[key]) {
 				missed.push(key);
@@ -33,13 +33,12 @@ async function played<T>(scenario: (platform: Platform) => Promise<T>): Promise<
 				const live = await fetch(input, { ...init, headers: { ...init?.headers, 'User-Agent': SITE_AGENT } });
 				// A busy service is asked again, so only what it says in the end is kept. A refusal is an answer, and is kept.
 				if (live.status === 429 || live.status === 503) return live;
-				const json = live.ok ? await live.json() : null;
-				answers[key] = { status: live.status, body: json === null || query === null ? json : pack(json) };
+				answers[key] = { status: live.status, body: live.ok ? await live.json() : null };
 			}
 			// A recorded answer comes in a turn of its own, as an answer from the network does. Without that the engine's
 			// awaits would run in an order no network gives, and the order would change with every await added or removed.
 			await new Promise((resolve) => setImmediate(resolve));
-			return replay(key, answers[key]);
+			return replay(answers[key]);
 		};
 		const platform: Platform = {
 			beforeQuery: RECORDING ? queryPacer() : undefined,

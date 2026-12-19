@@ -22,7 +22,7 @@ const handle = serve(createSession({
 			throw new Error(key);
 		}
 		await new Promise((resolve) => setTimeout(resolve, 0));
-		return replay(key, answer);
+		return replay(answer);
 	}
 }, { titleOf, theData }));
 
