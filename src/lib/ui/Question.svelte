@@ -214,12 +214,12 @@
 	const notice = new Notice(() => outside);
 
 	function copyTable() {
-		const { header, rows } = tableText(page.view.table, withLinks);
+		const { header, rows } = tableText(page.view, withLinks);
 		notice.copy(toTsv(header, rows), 'Copied the table. It pastes into a spreadsheet as cells.');
 	}
 
 	function download() {
-		const { header, rows } = tableText(page.view.table, withLinks);
+		const { header, rows } = tableText(page.view, withLinks);
 		outside.save(fileName(page.guess?.title ?? 'list'), toCsv(header, rows));
 		notice.tell('Downloaded the table as a CSV file.');
 	}
@@ -304,7 +304,7 @@
 			</div>
 			<p class="ways">
 				<button type="button" class="press" onclick={download}>Download CSV</button>
-				<button type="button" class="press" onclick={() => notice.copy(page.link(), 'Copied the link. It opens this list as it is now.')}
+				<button type="button" class="press" onclick={() => notice.copy(page.link(), 'Link copied. It restores your answers and checks the list again.')}
 					>Copy link</button
 				>
 			</p>

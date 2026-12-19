@@ -9,7 +9,7 @@ import type { Fact } from './engine/facts.ts';
 import { fold } from './engine/fold.ts';
 import { createClient, TooSlow, type Platform } from './engine/net.ts';
 import { createReader } from './engine/wikidata.ts';
-import { tableText, toCsv } from './export.ts';
+import { tableText, toCsv, toTsv } from './export.ts';
 import { scenes, sceneView } from './fixtures/scenes.ts';
 import { createSession, viewOf } from './fixtures/session.ts';
 import { serve, type Session } from './serve.ts';
@@ -458,19 +458,27 @@ describe('the export', () => {
 		expect(toCsv(['a', 'b'], [['=1+2";=1+2', 'x, y']])).toBe('a,b\r\n"\'=1+2"";=1+2","x, y"');
 	});
 	it('gives one line per row with the Wikidata address last', () => {
-		const { header, rows } = tableText(sceneView(scenes.small!).table);
+		const { header, rows } = tableText(sceneView(scenes.small!));
 		expect(header).toEqual(['Film', 'Director', 'Release year', 'Group', 'Wikidata item']);
 		expect(rows[0]).toEqual(['Alien', 'Ridley Scott', '1979', 'On your list', 'https://www.wikidata.org/wiki/Q103569']);
-		expect(tableText(sceneView(scenes.asking!).table).rows.map((row) => row[3])).toEqual([
+		expect(tableText(sceneView(scenes.asking!)).rows.map((row) => row[3])).toEqual([
 			'On your list',
 			'On your list',
 			'Sure',
 			...Array<string>(36).fill('Maybe')
 		]);
 		expect(rows.length).toBe(3);
-		const linked = tableText(sceneView(scenes.small!).table, true);
+		const linked = tableText(sceneView(scenes.small!), true);
 		expect(linked.header).toEqual(['Film', 'Director', 'Director source', 'Release year', 'Release year source', 'Group', 'Wikidata item']);
 		expect(linked.rows[0]![2]).toMatch(/^https:\/\/www\.wikidata\.org\/wiki\/Q103569#/);
+	});
+	it.each([false, true])('keeps uncertainty with each exported row (sources: %s)', (links) => {
+		const view = sceneView(scenes.asking!);
+		const { header, rows } = tableText({ ...view, status: { ...view.status, partial: 'list' } }, links);
+		expect(header.at(-2)).toBe('List status');
+		expect(rows.every((r) => r.length === header.length && r.at(-2)?.includes('may be missing'))).toBe(true);
+		expect(rows[2]?.at(-3)).toBe('Likely matches');
+		for (const encode of [toCsv, toTsv]) expect(encode(header, rows).match(/may be missing/g)).toHaveLength(rows.length);
 	});
 });
 

@@ -44,8 +44,8 @@ export function consequence(outcome: Outcome, current: List | undefined): string
 }
 
 export const uncertainty = {
-	list: 'Some Wikidata lookups failed. The list may be incomplete.',
-	membership: 'I couldn’t verify which lists some of your answers belong to.'
+	list: 'Some entries may be missing. I couldn’t check every source.',
+	membership: 'I couldn’t check whether every example fits this list.'
 };
 
 export function announcement(view: View): string {
@@ -69,7 +69,7 @@ export function announcement(view: View): string {
 }
 
 const GROUP: Record<Zone, string> = { yours: 'On your list', sure: 'Sure', doubt: 'Maybe', out: 'Removed' };
-export const groupLabel = (zone: Zone): string => GROUP[zone];
+export const groupLabel = (zone: Zone, partial?: View['status']['partial']): string => partial && zone === 'sure' ? 'Likely matches' : GROUP[zone];
 
 export const gotIt = (asked: number): string =>
 	asked === 0 ? 'Got it from your examples alone.' : asked === 1 ? 'Got it in one question.' : `Got it in ${asked} questions.`;
