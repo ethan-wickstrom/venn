@@ -15,7 +15,7 @@ export interface ListClass { lead: number; members: number[]; mass: number }
 export const TUNING = {
 	epsilon: 0.05, // the chance that an answer about a well-known thing is wrong; 0 removes contradicted lists outright
 	obscureEpsilon: 0.15, // added to epsilon for a thing nobody knows, scaled by how unknown it is
-	other: true, // keep a chance for "something else"
+	// "Something else" always keeps a chance beside the lists.
 	otherBits: 5, // the prior odds against "something else", in bits: 5 bits is about a 1 in 33 share, as the lists' priors sum to one
 	otherSize: 1000, // the size of a typical list the space does not hold, for the named things' likelihood
 	otherSeedBits: 3, // when set, the bits each named thing costs under "something else", in place of log2(otherSize)
@@ -80,10 +80,9 @@ export function believe(space: Space, evidence: Evidence, extra: Map<string, Map
 	for (const x of w) if (x > top) top = x;
 	const p = new Float64Array(lists.length);
 	let total = 0;
-	if (top === -Infinity) return { p, other: lists.length ? 0 : 1, chance: new Float64Array(space.index.length), order: [], empty: true, eps };
 	const visible = [];
 	for (let k = 0; k < lists.length; k++) if (w[k] > top - 40) { p[k] = 2 ** (w[k] - top); total += p[k]; visible.push(k); }
-	const o = otherW === -Infinity ? 0 : 2 ** (otherW - top);
+	const o = 2 ** (otherW - top);
 	total += o;
 	for (let k = 0; k < lists.length; k++) p[k] /= total;
 	const other = o / total;
@@ -93,7 +92,6 @@ export function believe(space: Space, evidence: Evidence, extra: Map<string, Map
 }
 
 function otherWeight(t: typeof TUNING, n: number, evidence: Evidence, ruleLists: RuleList[], picked: ListDef | null) {
-	if (!t.other) return -Infinity;
 	let w = -t.otherBits - n * (t.otherSeedBits ?? log2(t.otherSize));
 	for (const [, a] of evidence.answers) if (a.value !== 'unsure') w -= 1;
 	for (const r of ruleLists) w += r.v === 'yes' ? log2(t.epsilon || 1e-9) : log2(1 - t.epsilon);
