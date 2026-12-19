@@ -49,7 +49,7 @@ interface PairSize { facts: Fact[]; n: number }
 interface KeptBy { rule: KeptList; leads: Fact[]; set: Bits; conditionLeads: Fact[]; conditionFacts: ItemFact[] }
 
 export interface SpaceOptions {
-	factCap: number; universeCap: number; readingCap: number; pairs: boolean; loadOrder: 'rare' | 'natural'; prior: 'lists' | 'kept';
+	factCap: number; universeCap: number; readingCap: number; pairs: boolean; loadOrder: 'rare' | 'natural';
 	keptBits: number; mixedBits: number; alpha: number; generalized: number; generalizedAlways: boolean; vagueBits: number; keptBonus: number;
 	uniformShare: number; dropTiny: boolean; categories: false | 'api' | 'mwapi';
 	fast: boolean; deepTest: boolean; categoryBits: number; tinyBits: number; obscureBits: number; unkeptBits: number; ratingBits: number; shelfKeep: number;
@@ -61,8 +61,7 @@ export const DEFAULTS: SpaceOptions = {
 	readingCap: 3000, // at most this many candidate lists are kept
 	pairs: true, // also load each shared class joined with one other large fact
 	loadOrder: 'natural', // 'rare': rarest facts first (the first engine); 'natural': the most natural facts first
-	prior: 'kept', // 'lists': the first engine's prior; 'kept': favor lists people keep on Wikipedia
-	// The 'kept' prior. A list costs what it takes to state it (its kind, how many conditions, and each condition), less
+	// The prior favors lists people keep on Wikipedia. A list costs what it takes to state it (its kind, how many conditions, and each condition), less
 	// a bonus when people made such a list: keptBits when a Wikipedia list or category states its rule, mixedBits when each
 	// of its conditions appears in some such rule (an intersection of two categories, as in QUEST). The costs are then
 	// made into chances that sum to one over all lists, so "something else" has a fixed share beside them.
@@ -111,12 +110,12 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 
 	const outrightly = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
 	const notableValues = o.obscureBits ? read.notable(shared.filter((f) => f.kind === 'item').map((f) => f.v)) : Promise.resolve(new Set<string>());
-	const [single, listed, early] = await Promise.all([
+	const listed = new Map(Object.entries(STATIC_WEIGHTS));
+	const [single, early] = await Promise.all([
 		o.fast ? read.cappedCounts(shared, o.factCap, outrightly, false) : read.singleCounts(shared),
-		o.prior === 'lists' ? read.listWeights() : Promise.resolve(new Map(Object.entries(STATIC_WEIGHTS))),
-		o.prior === 'kept' && !o.fast ? read.keptLists([...new Set(shared.filter((f) => f.kind === 'item').map((f) => f.v))], kindsOf(shared)) : Promise.resolve(null),
+		!o.fast ? read.keptLists([...new Set(shared.filter((f) => f.kind === 'item').map((f) => f.v))], kindsOf(shared)) : Promise.resolve(null),
 	]);
-	const rulesLater = o.prior === 'kept' && o.fast
+	const rulesLater = o.fast
 		? read.keptLists([], [], shared.filter((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outrightly(f) || Number.isFinite(single.get(f)))).map((f) => ({ p: f.p, v: (f as ItemFact).v })))
 		: null;
 	let rules = early ?? [];
@@ -151,9 +150,7 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 		return { props: Math.log2(conditionUses / (uses + 1)), rest };
 	};
 	const conditionCost = (f: Fact) => { const c = conditionParts(f); return o.alpha * c.props + c.rest; };
-	const natural = o.prior === 'kept'
-		? (f: Fact) => (f.kind === 'item' && f.p === INSTANCE_OF ? kindCost : conditionCost(f) - (isKeptValue(f) ? o.keptBonus : 0))
-		: (f: Fact) => cost(f);
+	const natural = (f: Fact) => (f.kind === 'item' && f.p === INSTANCE_OF ? kindCost : conditionCost(f) - (isKeptValue(f) ? o.keptBonus : 0));
 
 	const sizeOfFact = (f: Fact) => single.get(f) ?? Infinity;
 	const loadFirst = o.loadOrder === 'rare'
@@ -264,7 +261,6 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 	const classesOf = (set: Bits) => sharedClasses.filter((k) => subset(set, has.get(k)!));
 	const ofOneKind = (set: Bits) => sharedClasses.length === 0 || classesOf(set).length > 0;
 	const kindOf = (r: Extent) => r.facts.find((f) => f.kind === 'item' && f.p === INSTANCE_OF) ?? classesOf(r.set)[0] ?? null;
-	const kindBits = (r: Extent) => (sharedClasses.length === 0 || r.facts.some((f) => f.kind === 'item' && f.p === INSTANCE_OF) ? 0 : Math.min(...classesOf(r.set).map(cost)));
 
 	const factFor = (p: string, v: string) => (usable.find((f) => f.kind === 'item' && f.p === p && f.v === v)
 		?? shared.find((f) => f.kind === 'item' && f.p === p && f.v === v && leadOf.has(f))) as ItemFact | undefined;
@@ -306,12 +302,11 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 	const statedConditions = (r: { facts: Fact[] }) => { const kinds = r.facts.filter((f) => f.kind === 'item' && f.p === INSTANCE_OF); return r.facts.filter((f) => f !== kinds[0]); };
 	const seen = new Set<string>();
 	const lists: ListDef[] = [...exact, ...coarse].filter((r) => r.size >= enough && ofOneKind(r.set)).map((r): ListDef => {
-		const kept = o.prior === 'kept' ? keptFor(r) : null;
+		const kept = keptFor(r);
 		const conditions = r.facts.filter((f) => !(f.kind === 'item' && f.p === INSTANCE_OF));
 		const group = kept ? 'kept' : conditions.length && conditions.every(isKeptValue) ? 'mixed' : 'other';
 		const parts = partsOf(kept ? kept.conditions : statedConditions(r));
-		const prior = o.prior !== 'kept' ? r.facts.reduce((s, f) => s + cost(f), 0) + kindBits(r) : 0;
-		return { key: keyOfList(r.facts), facts: r.facts, implied: r.implied, set: r.set, size: r.size, loaded: r.loaded, prior, sampling: 0, ranks: ranksOf(r), parts, kept, kind: kindOf(r), group };
+		return { key: keyOfList(r.facts), facts: r.facts, implied: r.implied, set: r.set, size: r.size, loaded: r.loaded, prior: 0, sampling: 0, ranks: ranksOf(r), parts, kept, kind: kindOf(r), group };
 	}).filter((l) => !seen.has(l.key) && seen.add(l.key));
 	const narrowest = [...sharedClasses].sort((a, b) => sizeOfFact(a) - sizeOfFact(b))[0] ?? null;
 	for (const c of shelves) {
@@ -395,7 +390,7 @@ export async function membershipOf(read: Reader, space: Space, id: string): Prom
 }
 
 export function price(lists: ListDef[], o: SpaceOptions) {
-	if (o.prior === 'kept' && lists.length) {
+	if (lists.length) {
 		const n = lists[0]?.ranks?.length ?? 2;
 		for (const l of lists) {
 			l.prior = l.parts.base + o.alpha * l.parts.props + (l.parts.category ? o.categoryBits : 0) + o.obscureBits * (l.parts.obscure ?? 0) + o.unkeptBits * (l.parts.unkept ?? 0) - (l.group === 'kept' ? o.keptBits : l.group === 'mixed' ? o.mixedBits : 0);

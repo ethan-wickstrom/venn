@@ -1,4 +1,4 @@
-import { chunk, groupsOf, idOf, INSTANCE_OF, keyOf, order, patternOf, where, wd, yearOf } from './facts.ts';
+import { chunk, groupsOf, idOf, keyOf, order, patternOf, where, wd, yearOf } from './facts.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
 import { empty, setBit } from './bits.ts';
 import type { Bits } from './bits.ts';
@@ -18,7 +18,7 @@ const WIKIPEDIA_API = 'https://en.wikipedia.org/w/api.php';
 type Client = ReturnType<typeof createClient>;
 const answered = <T>(r: T | Error): r is T => !(r instanceof Error);
 /** tables that change slowly and can ship with the page instead of being asked for */
-export interface Given { hierarchy?: string[]; recordProps?: string[]; propertyWeights?: Record<string, number>; internalClasses?: string[] }
+export interface Given { hierarchy?: string[]; recordProps?: string[]; internalClasses?: string[] }
 
 export type Path = { shape: 'out' | 'in' | 'out2' | 'year'; key: string[] };
 export type Candidate = Path & { bits: number };
@@ -107,14 +107,6 @@ export function createReader(client: Client, given: Given = {}) {
 		const only = new Set(citingClasses.map((r) => idOf(r.c))), classes = new Map<string, string[]>();
 		for (const r of citing) (classes.get(idOf(r.p)) ?? classes.set(idOf(r.p), []).get(idOf(r.p))!).push(idOf(r.c));
 		return new Set([...wikimedia.map((r) => idOf(r.p)), ...[...classes].filter(([, list]) => list.every((c) => only.has(c))).map(([p]) => p)]);
-	});
-
-	const listWeights = (): Promise<Map<string, number>> => memo('lists', async () => {
-		if (given.propertyWeights) return new Map(Object.entries(given.propertyWeights));
-		const [byProperty, all] = await Promise.all([
-			rows(`SELECT ?p (COUNT(DISTINCT ?list) AS ?n) WHERE { ?list p:P360 ?st . ?st ?pq ?qv . ?p wikibase:qualifier ?pq } GROUP BY ?p`, ['p', 'n'], 30000),
-			rows(`SELECT (COUNT(DISTINCT ?list) AS ?n) WHERE { ?list p:P360 ?st }`, ['n'], 30000)]);
-		return new Map([...byProperty.map((r): [string, number] => [idOf(r.p), Number(r.n)]), [INSTANCE_OF, Number(all[0]?.n ?? 0)]]);
 	});
 
 	const internal = (): Promise<Set<string>> => memo('internal', async () => new Set(given.internalClasses ?? (await rows(`SELECT ?c WHERE { ?c wdt:P279* wd:${INTERNAL_CLASS} }`, ['c'])).map((r) => idOf(r.c))));
@@ -558,7 +550,7 @@ export function createReader(client: Client, given: Given = {}) {
 		return found.map((r) => ({ p: idOf(r.p), n: Number(r.n) })).sort((a, b) => b.n - a.n || order(a.p, b.p));
 	}
 
-	return { hierarchy, recordProps, listWeights, internal, things, labels, looks, ancestorsOf, count, sizesOf, singleCounts, membersOf, famous, test, fameOf, keptLists, notable, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, hop, linked, commonProperties };
+	return { hierarchy, recordProps, internal, things, labels, looks, ancestorsOf, count, sizesOf, singleCounts, membersOf, famous, test, fameOf, keptLists, notable, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, hop, linked, commonProperties };
 }
 
 export type Reader = ReturnType<typeof createReader>;
