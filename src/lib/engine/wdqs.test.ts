@@ -2,6 +2,30 @@ import { expect, it, vi } from 'vitest';
 import { createClient, TooSlow } from './net.ts';
 import { queryPacer } from './wdqs.ts';
 import { createReader } from './wikidata.ts';
+import { getBit } from './bits.ts';
+import { where, type YearFact } from './facts.ts';
+
+it('includes the last second of the final year in both membership paths and exports', async () => {
+	const fact: YearFact = { kind: 'year', p: 'P575', lo: 1609, hi: 1610 };
+	const dates = ['1608-12-31T23:59:59Z', '1609-01-01T00:00:00Z', '1610-12-31T23:59:59Z', '1611-01-01T00:00:00Z', '1610-01-01T00:00:00Z'];
+	const ids = dates.map((_, i) => `Q${i + 1}`);
+	const at = new Map(ids.map((id, i) => [id, i]));
+	const reader = createReader(createClient({ wait: async () => {}, fetch: async (_, init) => {
+		const query = (init?.body as URLSearchParams).get('query')!;
+		const bindings = dates.map((value, i) => {
+			const x = { type: 'uri', value: `http://www.wikidata.org/entity/${ids[i]}` };
+			const d = { type: 'literal', value, datatype: `http://www.w3.org/2001/XMLSchema#${i === 4 ? 'string' : 'dateTime'}` };
+			return query.includes('SELECT ?x ?d') ? { x, d } : { x, p: { type: 'uri', value: 'http://www.wikidata.org/prop/direct/P575' }, v: d };
+		});
+		return Response.json({ results: { bindings } });
+	} }));
+	for (const result of [await reader.test([fact], ids, at), await reader.testFromThings([fact], ids, at)]) {
+		expect(ids.map((_, i) => getBit(result.bits.get(fact)!, i))).toEqual([0, 1, 1, 0, 0]);
+	}
+	for (const subject of ['?x', '?item']) {
+		expect(where([fact], subject)).toBe(`${subject} wdt:P575 ?dP575 . FILTER(YEAR(?dP575) >= 1609 && YEAR(?dP575) <= 1610)`);
+	}
+});
 
 it('paces distinct starts including retries, rechecks cooldown and shares duplicate reads', async () => {
 	vi.useFakeTimers({ toFake: ['performance', 'setTimeout'] });

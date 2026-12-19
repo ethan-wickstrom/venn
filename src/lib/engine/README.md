@@ -116,6 +116,6 @@ The next question is the one expected to do the most to tell apart lists that wo
 - `facts.ts` and `bits.ts` are small pure helpers. Labels supply the same initial in the diagram and the table. The offline label answers are projections of the original recording with the image column removed.
 - `weights.ts` and `static.ts` are tables written by a benchmark, `bench/`, that is not in this project. They cannot be regenerated here.
 
-`session.test.ts` looks up each request by exact text in `session.recorded.json`. The original compact fixture kept values but discarded RDF term types. Its restored bindings use synthetic types (HTTP(S) strings as IRIs, other strings as literals). They test replay, not live RDF metadata. New recordings retain the response JSON including language and datatype. `bun run record` makes live requests for missing keys only.
+`session.test.ts` looks up each request by exact text in `session.recorded.json`. The original compact fixture kept values but discarded RDF term types. Its restored bindings use synthetic types (HTTP(S) strings as IRIs, other strings as literals, with xsd:dateTime inferred for full UTC timestamps in ?d and ?v). They test replay, not live RDF metadata. New recordings retain the response JSON including language and datatype. `bun run record` makes live requests for missing keys only.
 
 A benchmark or a test measures the engine from outside: it gives the platform, so it can count and time every request, and it can time each `run` itself.

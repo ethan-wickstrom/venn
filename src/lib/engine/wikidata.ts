@@ -28,7 +28,7 @@ type Value = string | number;
 const itemId = (term: Bound<'v'>['v']) => term.type === 'uri' ? /^http:\/\/www\.wikidata\.org\/entity\/(Q\d+)$/.exec(term.value)?.[1] : undefined;
 function factValue(term: Bound<'v'>['v']): Value | null {
 	if (term.type === 'uri') return itemId(term) ?? null;
-	if (term.datatype && term.datatype !== 'http://www.w3.org/2001/XMLSchema#dateTime') return null;
+	if (term.datatype !== 'http://www.w3.org/2001/XMLSchema#dateTime') return null;
 	return /^-?\d{4,}-\d\d-\d\dT/.test(term.value) ? yearOf(term.value) : null;
 }
 
@@ -262,7 +262,8 @@ export function createReader(client: Client) {
 				if (r instanceof Error) { failed.add(f); return; }
 				let [lo, hi] = span.get(f) ?? [f.lo, f.hi];
 				for (const row of r) {
-					const y = yearOf(row.d.value); if (Number.isNaN(y)) continue;
+					const y = factValue(row.d);
+					if (typeof y !== 'number') continue;
 					lo = Math.min(lo, y); hi = Math.max(hi, y);
 					if (y >= f.lo && y <= f.hi) setBit(bits.get(f)!, at.get(idOf(row.x.value))!);
 				}

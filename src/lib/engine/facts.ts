@@ -14,11 +14,10 @@ export const yearOf = (time: string) => parseInt(time.slice(0, time.indexOf('-',
 
 export const keyOf = (f: Fact) => (f.kind === 'item' ? `${f.p}/${f.t}*=${f.v}` : `${f.p}:${f.lo}..${f.hi}`);
 
-export const patternOf = (f: Fact) => (f.kind === 'item'
-	? `?x wdt:${f.p}/wdt:${f.t}* wd:${f.v} .`
-	: `?x wdt:${f.p} ?d${f.p} . FILTER(YEAR(?d${f.p}) >= ${f.lo} && YEAR(?d${f.p}) <= ${f.hi})`);
-
-export const where = (facts: Fact[]) => facts.map(patternOf).join('\n');
+// Both bounds are whole years, not instants at midnight on January 1.
+export const where = (facts: Fact[], subject = '?x') => facts.map((f) => f.kind === 'item'
+	? `${subject} wdt:${f.p}/wdt:${f.t}* wd:${f.v} .`
+	: `${subject} wdt:${f.p} ?d${f.p} . FILTER(YEAR(?d${f.p}) >= ${f.lo} && YEAR(?d${f.p}) <= ${f.hi})`).join('\n');
 
 export const keyOfList = (facts: Fact[]) => facts.map(keyOf).sort().join(' & ');
 

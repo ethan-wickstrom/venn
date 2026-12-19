@@ -1,7 +1,7 @@
 import { membershipText } from '../words.ts';
 import { WDQS } from './wdqs.ts';
 import { getBit } from './bits.ts';
-import { INSTANCE_OF, keyOf, wd } from './facts.ts';
+import { INSTANCE_OF, keyOf, wd, where } from './facts.ts';
 import { difference, DOUBT, SURE, tableOf } from './decide.ts';
 import { factText, keptTitle, lowerFirst, predicateText, titleOf as fallbackTitle } from './words.ts';
 import { STATIC_WEIGHTS } from './weights.ts';
@@ -208,11 +208,14 @@ function queryOf(space: Space, folded: Folded, state: Decision, columns: ColumnP
 	const mine = [...space.named, ...[...answers].filter(([, a]) => a.value === 'yes').map(([id]) => id)];
 	const removed = [...answers].filter(([, a]) => a.value === 'no').map(([id]) => id);
 	const named = (x: string, n: number) => `OPTIONAL { ${x} rdfs:label ?en${n} . FILTER(LANG(?en${n}) = "en") } OPTIONAL { ${x} rdfs:label ?mul${n} . FILTER(LANG(?mul${n}) = "mul") } BIND(COALESCE(?en${n}, ?mul${n}, STRAFTER(STR(${x}), "/entity/")) AS ?value${n})`;
-	const taken = new Set(['item', 'name']);
+	const taken = new Set(['item', 'name', ...list.facts.map(f => `d${f.p}`)]);
+	for (let i = 1; i <= columns.length + 1; i++) {
+		for (const variable of [`en${i}`, `mul${i}`, `value${i}`, `value${i}date`, `thing${i}`]) taken.add(variable);
+	}
 	const varName = (text: string) => { let v = text.normalize('NFKD').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'column'; if (/^\d/.test(v)) v = 'c' + v; while (taken.has(v)) v += '_'; taken.add(v); return v; };
 	const pattern = list.memberIds
 		? `VALUES ?item { ${wd(space.index.filter((_, i) => getBit(list.set, i)))} }`
-		: list.facts.map((f) => (f.kind === 'item' ? `?item wdt:${f.p}/wdt:${f.t}* wd:${f.v} .` : `?item wdt:${f.p} ?d${f.p} . FILTER(YEAR(?d${f.p}) >= ${f.lo} && YEAR(?d${f.p}) <= ${f.hi})`)).join(' ');
+		: where(list.facts, '?item');
 	const hop = (path: Path, x: string, v: string) => (path.shape === 'in' ? `${v} wdt:${path.key[0]} ${x} .` : path.shape === 'out2' ? `${x} wdt:${path.key[0]}/wdt:${path.key[1]} ${v} .` : path.shape === 'year' ? `${x} wdt:${path.key[0]} ${v}date . BIND(YEAR(${v}date) AS ${v})` : `${x} wdt:${path.key[0]} ${v} .`);
 	const cols = columns.map((c, j) => ({ c, j: j + 2, name: varName(headerOf(c, looks).label) }));
 	const sparql = [
