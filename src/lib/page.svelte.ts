@@ -187,7 +187,13 @@ export class Page {
 	answer(question: Question | null, value: Answer): void {
 		if (!question || question !== this.view.question || this.pending) return;
 		const command = answerTo(question, value);
-		if (command) this.#do(command, question.kind === 'thing' ? question.thing.label : this.#titleOf(question.list));
+		if (!command) return;
+		const label = Match.value(question).pipe(
+			Match.discriminator('kind')('thing', ({ thing }) => thing.label),
+			Match.discriminator('kind')('rule', 'closing', ({ list }) => this.#titleOf(list)),
+			Match.exhaustive
+		);
+		this.#do(command, label);
 	}
 	/** "This is my list." */
 	pick(list: ListKey): void {

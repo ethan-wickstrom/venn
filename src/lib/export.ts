@@ -1,3 +1,4 @@
+import * as Match from 'effect/Match';
 import type { View } from './contract.ts';
 import { kept } from './view.ts';
 import { groupLabel, sentenceCase, uncertainty } from './words.ts';
@@ -20,8 +21,11 @@ export function tableText({ table, status }: View, links = false): { header: str
 	const { limit } = status;
 	const notes = [
 		table.more > 0 && `Omitted: ${table.more} rows`,
-		limit?.kind === 'sample' && `Sample: ${limit.loaded}/${limit.total}`,
-		limit?.kind === 'unmatched' && `Unmatched: ${limit.articles}`,
+		limit && Match.value(limit).pipe(
+			Match.discriminator('kind')('sample', ({ loaded, total }) => `Sample: ${loaded}/${total}`),
+			Match.discriminator('kind')('unmatched', ({ articles }) => `Unmatched: ${articles}`),
+			Match.exhaustive
+		),
 		uncertainty(status)
 	].filter(Boolean).join('; ');
 	const data = table.columns.slice(1);

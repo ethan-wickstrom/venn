@@ -140,20 +140,25 @@
 	const choices = $derived.by((): Choice[] => {
 		const question = shown;
 		if (!question) return [];
-		if (question.kind === 'closing') {
-			const alternatives = page.view.lists.some((list) => list.key !== question.list);
-			return [
-				{ label: 'Yes, that’s it', will: 'Ends the questions, and you can take the table with you.', press: () => answer('yes') },
-				{ label: 'Something’s missing', will: 'Lets you name what’s missing.', press: onmissing },
-				{ label: 'Not quite', will: alternatives ? 'Shows the other lists I considered.' : 'I found no other lists. You can add an example or remove a row.', press: onnotquite }
-			];
-		}
-		const entry = (value: Answer, label: string): Choice => ({
-			label,
-			will: consequence(question.outcomes[value], page.guess),
-			press: () => answer(value)
-		});
-		return [entry('yes', 'Yes'), entry('no', 'No'), entry('unsure', 'Not sure')];
+		return Match.value(question).pipe(
+			Match.discriminator('kind')('closing', ({ list }) => {
+				const alternatives = page.view.lists.some((other) => other.key !== list);
+				return [
+					{ label: 'Yes, that’s it', will: 'Ends the questions, and you can take the table with you.', press: () => answer('yes') },
+					{ label: 'Something’s missing', will: 'Lets you name what’s missing.', press: onmissing },
+					{ label: 'Not quite', will: alternatives ? 'Shows the other lists I considered.' : 'I found no other lists. You can add an example or remove a row.', press: onnotquite }
+				];
+			}),
+			Match.discriminator('kind')('thing', 'rule', ({ outcomes }) => {
+				const entry = (value: Answer, label: string): Choice => ({
+					label,
+					will: consequence(outcomes[value], page.guess),
+					press: () => answer(value)
+				});
+				return [entry('yes', 'Yes'), entry('no', 'No'), entry('unsure', 'Not sure')];
+			}),
+			Match.exhaustive
+		);
 	});
 
 	$effect(() => {

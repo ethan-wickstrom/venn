@@ -1,47 +1,32 @@
+import * as Match from 'effect/Match';
 import type { Answer, Command, ItemId, ListKey, Question } from './contract.ts';
 
 /** The named things, in the order they were first named. */
 export function namedIn(commands: readonly Command[]): ItemId[] {
 	const ids: ItemId[] = [];
 	for (const command of commands) {
-		switch (command.t) {
-			case 'name':
+		Match.value(command).pipe(
+			Match.discriminator('t')('name', (command) => {
 				if (!ids.includes(command.id)) ids.push(command.id);
-				break;
-			case 'unname':
+			}),
+			Match.discriminator('t')('unname', (command) => {
 				if (ids.includes(command.id)) ids.splice(ids.indexOf(command.id), 1);
-				break;
-			case 'answer':
-			case 'rule':
-			case 'pick':
-			case 'missing':
-			case 'drop':
-			case 'column':
-			case 'uncolumn':
-				break;
-			default:
-				command satisfies never;
-		}
+			}),
+			Match.discriminator('t')('answer', 'rule', 'pick', 'missing', 'drop', 'column', 'uncolumn', () => {}),
+			Match.exhaustive
+		);
 	}
 	return ids;
 }
 
 export function subjectOf(command: Command): ItemId | ListKey | null {
-	switch (command.t) {
-		case 'name':
-		case 'unname':
-		case 'missing':
-		case 'drop':
-			return command.id;
-		case 'answer':
-			return command.thing;
-		case 'rule':
-		case 'pick':
-			return command.list;
-		case 'column':
-		case 'uncolumn':
-			return null;
-	}
+	return Match.value(command).pipe(
+		Match.discriminator('t')('name', 'unname', 'missing', 'drop', (command) => command.id),
+		Match.discriminator('t')('answer', (command) => command.thing),
+		Match.discriminator('t')('rule', 'pick', (command) => command.list),
+		Match.discriminator('t')('column', 'uncolumn', () => null),
+		Match.exhaustive
+	);
 }
 
 export type PastCommand = Extract<Command, { t: 'answer' | 'rule' | 'pick' | 'missing' | 'drop' }>;
@@ -53,32 +38,20 @@ export interface Past {
 }
 
 function isPast(command: Command): command is PastCommand {
-	switch (command.t) {
-		case 'answer':
-		case 'rule':
-		case 'pick':
-		case 'missing':
-		case 'drop':
-			return true;
-		case 'name':
-		case 'unname':
-		case 'column':
-		case 'uncolumn':
-			return false;
-	}
+	return Match.value(command).pipe(
+		Match.discriminator('t')('answer', 'rule', 'pick', 'missing', 'drop', () => true),
+		Match.discriminator('t')('name', 'unname', 'column', 'uncolumn', () => false),
+		Match.exhaustive
+	);
 }
 
 function pastLabel(command: PastCommand, labels: Readonly<Record<string, string>>): string {
-	switch (command.t) {
-		case 'answer':
-			return labels[command.thing] ?? command.thing;
-		case 'rule':
-		case 'pick':
-			return labels[command.list] ?? 'that list';
-		case 'missing':
-		case 'drop':
-			return labels[command.id] ?? command.id;
-	}
+	return Match.value(command).pipe(
+		Match.discriminator('t')('answer', (command) => labels[command.thing] ?? command.thing),
+		Match.discriminator('t')('rule', 'pick', (command) => labels[command.list] ?? 'that list'),
+		Match.discriminator('t')('missing', 'drop', (command) => labels[command.id] ?? command.id),
+		Match.exhaustive
+	);
 }
 
 export const pastOf = (commands: readonly Command[], labels: Readonly<Record<string, string>>): Past[] =>
@@ -88,15 +61,20 @@ export const askedIn = (commands: readonly Command[]): number =>
 	commands.filter((command) => command.t === 'answer' || command.t === 'rule').length;
 
 export function answerTo(question: Question, value: Answer): Command | null {
-	switch (question.kind) {
-		case 'thing':
+	return Match.value(question).pipe(
+		Match.withReturnType<Command | null>(),
+		Match.discriminator('kind')('thing', (question) => {
 			return { t: 'answer', thing: question.thing.id, value };
-		case 'rule':
+		}),
+		Match.discriminator('kind')('rule', (question) => {
 			return { t: 'rule', list: question.list, value };
-		case 'closing':
+		}),
+		Match.discriminator('kind')('closing', (question) => {
 			if (value === 'yes') return { t: 'pick', list: question.list };
 			return value === 'no' ? { t: 'rule', list: question.list, value: 'no' } : null;
-	}
+		}),
+		Match.exhaustive
+	);
 }
 
 export const naming = (id: ItemId, cells: string[]): Command => (cells.length > 0 ? { t: 'name', id, cells } : { t: 'name', id });

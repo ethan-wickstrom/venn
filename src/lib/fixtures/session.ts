@@ -1,3 +1,4 @@
+import * as Match from 'effect/Match';
 import { WDQS } from '../engine/wdqs.ts';
 import type {
 	Answer,
@@ -116,47 +117,48 @@ function fold(commands: Command[]): Folded {
 		removed: new Set()
 	};
 	for (const command of commands) {
-		switch (command.t) {
-			case 'name':
+		Match.value(command).pipe(
+			Match.discriminator('t')('name', (command) => {
 				if (!folded.named.some((named) => named.id === command.id))
 					folded.named.push({ id: command.id, cells: command.cells ?? [] });
-				break;
-			case 'unname':
+			}),
+			Match.discriminator('t')('unname', (command) => {
 				folded.named = folded.named.filter((named) => named.id !== command.id);
-				break;
-			case 'answer':
+			}),
+			Match.discriminator('t')('answer', (command) => {
 				folded.answers = folded.answers.filter((answer) => answer.thing !== command.thing);
 				folded.answers.push({ thing: command.thing, value: command.value });
-				break;
-			case 'rule':
+			}),
+			Match.discriminator('t')('rule', (command) => {
 				if (command.value === 'yes') folded.forced = command.list;
 				else if (command.value === 'no') {
 					folded.excluded.add(command.list);
 					if (folded.forced === command.list) folded.forced = null;
 					if (folded.picked === command.list) folded.picked = null;
 				}
-				break;
-			case 'pick':
+			}),
+			Match.discriminator('t')('pick', (command) => {
 				folded.picked = command.list;
 				folded.excluded.delete(command.list);
-				break;
-			case 'missing':
+			}),
+			Match.discriminator('t')('missing', (command) => {
 				if (!folded.missing.includes(command.id)) folded.missing.push(command.id);
 				folded.dropped.delete(command.id);
-				break;
-			case 'drop':
+			}),
+			Match.discriminator('t')('drop', (command) => {
 				folded.dropped.add(command.id);
 				folded.missing = folded.missing.filter((id) => id !== command.id);
-				break;
-			case 'column':
+			}),
+			Match.discriminator('t')('column', (command) => {
 				folded.columns.add(command.property);
 				folded.removed.delete(command.property);
-				break;
-			case 'uncolumn':
+			}),
+			Match.discriminator('t')('uncolumn', (command) => {
 				folded.columns.delete(command.property);
 				folded.removed.add(command.property);
-				break;
-		}
+			}),
+			Match.exhaustive
+		);
 	}
 	return folded;
 }
@@ -448,32 +450,19 @@ function changeOf(commands: Command[], view: View): View['change'] {
 	const guess = view.lists.find((list) => list.key === view.guess);
 	const guessBefore = before.lists.find((list) => list.key === before.guess);
 
-	let lead: string;
-	switch (last.t) {
-		case 'answer':
-			lead = `${WORD[last.value]} to ${label(last.thing)}.`;
-			break;
-		case 'rule':
-			lead = `${WORD[last.value]} to the rule.`;
-			break;
-		case 'pick':
-			return { text: 'You said this is your list. The rows I was unsure of are settled.', joined, left };
-		case 'missing':
-			lead = `You added ${label(last.id)}.`;
-			break;
-		case 'drop':
-			lead = `You removed ${label(last.id)}.`;
-			break;
-		case 'name':
-			lead = `You named ${label(last.id)}.`;
-			break;
-		case 'unname':
-			lead = `You took back ${label(last.id)}.`;
-			break;
-		case 'column':
-		case 'uncolumn':
-			return { text: last.t === 'column' ? 'You added a column.' : 'You removed a column.', joined: [], left: [] };
-	}
+	const lead = Match.value(last).pipe(
+		Match.discriminator('t')('answer', (last) => `${WORD[last.value]} to ${label(last.thing)}.`),
+		Match.discriminator('t')('rule', (last) => `${WORD[last.value]} to the rule.`),
+		Match.discriminator('t')('pick', () => ({ text: 'You said this is your list. The rows I was unsure of are settled.', joined, left })),
+		Match.discriminator('t')('missing', (last) => `You added ${label(last.id)}.`),
+		Match.discriminator('t')('drop', (last) => `You removed ${label(last.id)}.`),
+		Match.discriminator('t')('name', (last) => `You named ${label(last.id)}.`),
+		Match.discriminator('t')('unname', (last) => `You took back ${label(last.id)}.`),
+		Match.discriminator('t')('column', () => ({ text: 'You added a column.', joined: [], left: [] })),
+		Match.discriminator('t')('uncolumn', () => ({ text: 'You removed a column.', joined: [], left: [] })),
+		Match.exhaustive
+	);
+	if (typeof lead !== 'string') return lead;
 	const parts: string[] = [];
 	if (guess && guessBefore && guess.key !== guessBefore.key) parts.push(`my guess changed to ${phrase(guess.title)}`);
 	else if (guess && guessBefore) {

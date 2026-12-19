@@ -1,3 +1,4 @@
+import * as Match from 'effect/Match';
 import type { GapKind, List, Outcome, View, Zone } from './contract.ts';
 import { lowerFirst } from './engine/words.ts';
 import { accepted, guessOf } from './view.ts';
@@ -66,8 +67,11 @@ export function uncertainty({ partial, gaps }: View['status']): string {
 export function coverage(status: View['status']): string {
 	const { limit } = status;
 	const warnings = status.partial ? [uncertainty(status)] : [];
-	if (limit?.kind === 'sample') warnings.push(`I could check only ${limit.loaded} of ${limit.total} matches.`);
-	if (limit?.kind === 'unmatched') warnings.push(`I couldn’t match ${limit.articles} Wikipedia ${limit.articles === 1 ? 'article' : 'articles'} to a Wikidata entry.`);
+	if (limit) warnings.push(Match.value(limit).pipe(
+		Match.discriminator('kind')('sample', ({ loaded, total }) => `I could check only ${loaded} of ${total} matches.`),
+		Match.discriminator('kind')('unmatched', ({ articles }) => `I couldn’t match ${articles} Wikipedia ${articles === 1 ? 'article' : 'articles'} to a Wikidata entry.`),
+		Match.exhaustive
+	));
 	return warnings.join(' ');
 }
 
@@ -87,8 +91,11 @@ export function announcement(view: View): string {
 	} else if (view.status.phase === 'nothing' || view.status.phase === 'error') {
 		parts.push(view.status.note);
 	}
-	if (view.question?.kind === 'thing') parts.push(`Is ${view.question.thing.label} on your list?`);
-	else if (view.question) parts.push(view.question.text);
+	if (view.question) parts.push(Match.value(view.question).pipe(
+		Match.discriminator('kind')('thing', ({ thing }) => `Is ${thing.label} on your list?`),
+		Match.discriminator('kind')('rule', 'closing', ({ text }) => text),
+		Match.exhaustive
+	));
 	return parts.join(' ');
 }
 

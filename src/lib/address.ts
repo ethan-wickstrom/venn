@@ -1,3 +1,4 @@
+import * as Match from 'effect/Match';
 import type { Answer, Command, ItemId, ListKey, PropertyId, View } from './contract.ts';
 
 export interface Session {
@@ -16,26 +17,18 @@ const ANSWER: Record<string, Answer> = { y: 'yes', n: 'no', u: 'unsure' };
 const pack = (...fields: string[]): string => fields.map(encodeURIComponent).join(':');
 
 function encodeCommand(command: Command): string {
-	switch (command.t) {
-		case 'name':
-			return pack('n', command.id, ...(command.cells ?? []));
-		case 'unname':
-			return pack('u', command.id);
-		case 'answer':
-			return pack('a', command.thing, ANSWER_CODE[command.value]);
-		case 'rule':
-			return pack('r', command.list, ANSWER_CODE[command.value]);
-		case 'pick':
-			return pack('p', command.list);
-		case 'missing':
-			return pack('m', command.id);
-		case 'drop':
-			return pack('d', command.id);
-		case 'column':
-			return pack('c', command.property);
-		case 'uncolumn':
-			return pack('x', command.property);
-	}
+	return Match.value(command).pipe(
+		Match.discriminator('t')('name', (command) => pack('n', command.id, ...(command.cells ?? []))),
+		Match.discriminator('t')('unname', (command) => pack('u', command.id)),
+		Match.discriminator('t')('answer', (command) => pack('a', command.thing, ANSWER_CODE[command.value])),
+		Match.discriminator('t')('rule', (command) => pack('r', command.list, ANSWER_CODE[command.value])),
+		Match.discriminator('t')('pick', (command) => pack('p', command.list)),
+		Match.discriminator('t')('missing', (command) => pack('m', command.id)),
+		Match.discriminator('t')('drop', (command) => pack('d', command.id)),
+		Match.discriminator('t')('column', (command) => pack('c', command.property)),
+		Match.discriminator('t')('uncolumn', (command) => pack('x', command.property)),
+		Match.exhaustive
+	);
 }
 
 const isItem = (text: string | undefined): text is ItemId => text !== undefined && /^Q[1-9]\d*$/.test(text);
@@ -51,35 +44,30 @@ function decodeCommand(text: string): Command | Error {
 	}
 	const [code, first, second, ...rest] = fields;
 	const bad = new Error(`The command "${text}" is not one I know.`);
-	switch (code) {
-		case 'n': {
+	return Match.value(code).pipe(
+		Match.withReturnType<Command | Error>(),
+		Match.when('n', () => {
 			if (!isItem(first)) return bad;
 			const cells = second === undefined ? [] : [second, ...rest];
 			return cells.length > 0 ? { t: 'name', id: first, cells } : { t: 'name', id: first };
-		}
-		case 'u':
-			return isItem(first) ? { t: 'unname', id: first } : bad;
-		case 'a': {
+		}),
+		Match.when('u', () => isItem(first) ? { t: 'unname', id: first } : bad),
+		Match.when('a', () => {
 			const value = ANSWER[second ?? ''];
 			return isItem(first) && value ? { t: 'answer', thing: first, value } : bad;
-		}
-		case 'r': {
+		}),
+		Match.when('r', () => {
 			const value = ANSWER[second ?? ''];
 			return first && value ? { t: 'rule', list: first as ListKey, value } : bad;
-		}
-		case 'p':
-			return first ? { t: 'pick', list: first as ListKey } : bad;
-		case 'm':
-			return isItem(first) ? { t: 'missing', id: first } : bad;
-		case 'd':
-			return isItem(first) ? { t: 'drop', id: first } : bad;
-		case 'c':
-			return isProperty(first) ? { t: 'column', property: first } : bad;
-		case 'x':
-			return isProperty(first) ? { t: 'uncolumn', property: first } : bad;
-		default:
-			return bad;
-	}
+		}),
+		Match.when('p', () => first ? { t: 'pick', list: first as ListKey } : bad),
+		Match.when('m', () => isItem(first) ? { t: 'missing', id: first } : bad),
+		Match.when('d', () => isItem(first) ? { t: 'drop', id: first } : bad),
+		Match.when('c', () => isProperty(first) ? { t: 'column', property: first } : bad),
+		Match.when('x', () => isProperty(first) ? { t: 'uncolumn', property: first } : bad),
+		Match.when(Match.any, () => bad),
+		Match.exhaustive
+	);
 }
 
 export function encodeSession(session: Session): string {
