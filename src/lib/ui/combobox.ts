@@ -50,10 +50,10 @@ export function shown<Item>(box: State<Item>): Answer<Item> | null {
 	);
 }
 
-export function arrowStep({ key, isComposing }: Pick<KeyboardEvent, 'key' | 'isComposing'>, open: boolean) {
+export function arrowStep({ key, isComposing }: Pick<KeyboardEvent, 'key' | 'isComposing'>, open: boolean): { by: 1 | -1; cancel: boolean } | null {
 	if (isComposing) return null;
-	if (key === 'ArrowDown') return { by: 1, cancel: open } as const;
-	if (key === 'ArrowUp') return { by: -1, cancel: open } as const;
+	if (key === 'ArrowDown') return { by: 1, cancel: open };
+	if (key === 'ArrowUp') return { by: -1, cancel: open };
 	return null;
 }
 

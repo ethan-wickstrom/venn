@@ -198,6 +198,7 @@
 		press(index);
 	}
 
+	const answers: Answer[] = ['yes', 'no', 'unsure'];
 	const WORD: Record<Answer, string> = { yes: 'yes', no: 'no', unsure: 'not sure' };
 	function words({ command, label }: Past): string {
 		return Match.value(command).pipe(
@@ -350,7 +351,7 @@
 					<p class="edit gray" transition:unfold>
 						{#if entry.command._tag === 'answer' || entry.command._tag === 'rule'}
 							Change it to
-							{#each ['yes', 'no', 'unsure'] as const as value (value)}
+							{#each answers as value (value)}
 								{#if value !== entry.command.value}
 									<button type="button" class="press" onclick={() => revise(entry, value)}>{WORD[value]}</button>
 								{/if}

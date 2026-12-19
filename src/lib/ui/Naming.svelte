@@ -77,8 +77,8 @@
 		box?.focus();
 	}
 
-	function refold(event: FocusEvent) {
-		const field = event.currentTarget as HTMLElement;
+	function refold(event: FocusEvent & { currentTarget: HTMLElement }) {
+		const field = event.currentTarget;
 		setTimeout(() => {
 			if (!field.contains(document.activeElement) && box?.isEmpty()) open = false;
 		}, 0);

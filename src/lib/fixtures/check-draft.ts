@@ -67,23 +67,23 @@ export async function verifyFilmExports(partial: boolean) {
 
 export async function checkDraft(page: Page) {
 	const { requests, reply, restore } = control();
-	const session = () => requests.findLast((message) => message.type === 'session')!;
+	const session = () => requests.findLast((message) => message._tag === 'session')!;
 	const key = (key: string) => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 	try {
 		for (const timing of ['before', 'after']) {
 			page.start({ _tag: 'session', commands: scenes.asking.commands, labels: {} });
 			const first = session().id;
-			reply({ type: 'view', id: first, view: sceneView(scenes.reading), done: false });
+			reply({ _tag: 'view', id: first, view: sceneView(scenes.reading), done: false });
 			await until(() => visible('.work') && !visible('table'), 'Reading two films');
 			const input = document.querySelector<HTMLInputElement>('.naming [role=combobox]')!;
 			input.focus();
 			const draft = 'The Martian, 2015';
 			input.value = draft;
 			input.dispatchEvent(new InputEvent('input', { bubbles: true }));
-			await until(() => requests.some((m) => m.type === 'search' && m.id > first), 'Search for third film');
-			const search = requests.findLast((m) => m.type === 'search')!;
+			await until(() => requests.some((m) => m._tag === 'search' && m.id > first), 'Search for third film');
+			const search = requests.findLast((m) => m._tag === 'search')!;
 			if (search.text !== 'The Martian' || search.named.join() !== 'Q103569,Q184843') throw new Error('Wrong search context');
-			reply({ type: 'suggestions', id: search.id, items: [
+			reply({ _tag: 'suggestions', id: search.id, items: [
 				{ id: 'Q1', label: 'The Martian', description: 'novel', shared: [] },
 				{ id: 'Q18547944', label: 'The Martian', description: '2015 film', shared: [] }
 			] });
@@ -95,7 +95,7 @@ export async function checkDraft(page: Page) {
 					&& !!option?.checkVisibility() && option.id === input.getAttribute('aria-activedescendant') && !!option.textContent?.includes('2015 film');
 			};
 			await until(highlighted, 'Film highlighted');
-			const finish = () => reply({ type: 'view', id: first, view: sceneView(scenes.asking), done: true });
+			const finish = () => reply({ _tag: 'view', id: first, view: sceneView(scenes.asking), done: true });
 			if (timing === 'after') {
 				finish();
 				await until(() => visible('.ask .answers button') && visible('table'), 'Two-film result');
@@ -111,7 +111,7 @@ export async function checkDraft(page: Page) {
 				&& document.querySelectorAll('.chips li').length === 3 && !input.value, `Pending after Enter ${timing} completion`);
 			if (document.querySelector('.diagram .ring') || document.querySelector('main > [role=status]')?.textContent)
 				throw new Error('The previous result still labels the new examples');
-			reply({ type: 'view', id: next.id, view: sceneView(next), done: true });
+			reply({ _tag: 'view', id: next.id, view: sceneView(next), done: true });
 			await until(() => !page.pending && !visible('.work') && visible('.asked') && visible('tr.yours[data-id="Q18547944"]')
 				&& document.querySelectorAll('tr.yours').length === 3, `Corrected result after Enter ${timing} completion`);
 		}

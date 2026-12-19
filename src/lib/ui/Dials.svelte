@@ -46,11 +46,11 @@
 	);
 
 	$effect(() => {
-		const values = dial.values;
-		for (const group of Object.keys(values) as (keyof typeof TUNE)[]) Object.assign(TUNE[group], values[group]);
+		const values: Record<string, unknown> = dial.values;
+		for (const [group, settings] of Object.entries(TUNE)) Object.assign(settings, values[group]);
 	});
 
-	(window as unknown as { dial: typeof dial }).dial = dial;
+	Object.assign(window, { dial });
 </script>
 
 <!-- @ts-expect-error dialkit 3.0.1 declares DialRoot's props with `$props<T>()`, which Svelte 5 removed, so the

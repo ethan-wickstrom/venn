@@ -1,4 +1,5 @@
 import * as Match from 'effect/Match';
+import * as S from 'effect/Schema';
 import { WDQS } from '../engine/wdqs.ts';
 import type {
 	Answer,
@@ -23,51 +24,41 @@ import { emptyView } from '../view.ts';
 import { inTen, phrase, series } from '../words.ts';
 import recorded from './recorded.json' with { type: 'json' };
 
-interface RecordedThing extends Thing {
-	fame: number;
-	cells: string[];
-	has: string[];
-	statements?: Record<string, Record<string, string>>;
-}
-interface RecordedList {
-	key: ListKey;
-	title: string;
-	size: number;
-	whole: boolean;
-	chance: number;
-	facts: string[];
-	source?: { label: string; url: string; size?: number };
-	members?: ItemId[];
-}
-interface RecordedState {
-	lists: RecordedList[];
-	other: number;
-	ask: ItemId | null;
-	note: string;
-	more: number;
-	facts: string[];
-	rows: { id: ItemId; zone: Zone; chance: number; in: number[] }[];
-}
-interface RecordedColumn {
-	label: string;
-	property?: PropertyId;
-	from: 'typed' | 'offered';
-	source: string;
-	record?: string;
-}
-interface Example {
-	name: string;
-	classes: string[];
-	start: ItemId[];
-	columns: RecordedColumn[];
-	offered: { label: string; property: PropertyId }[];
-	shared: Record<string, string>;
-	extras: Record<ListKey, Thing[]>;
-	things: RecordedThing[];
-	states: Record<string, RecordedState>;
-}
+const item = S.TemplateLiteral(['Q', S.Number]);
+const property = S.TemplateLiteral(['P', S.Number]);
+const thingFields = { id: item, label: S.String, description: S.String };
+const strings = S.Array(S.String);
+const labels = S.Record(S.String, S.String);
+const RecordedThing = S.Struct({
+	...thingFields, fame: S.Number, cells: strings, has: strings,
+	statements: S.optionalKey(S.Record(S.String, labels))
+});
+const RecordedList = S.Struct({
+	key: S.String, title: S.String, size: S.Number, whole: S.Boolean, chance: S.Number, facts: strings,
+	source: S.optionalKey(S.Struct({ label: S.String, url: S.String, size: S.optionalKey(S.Number) })),
+	members: S.optionalKey(S.Array(item))
+});
+const RecordedState = S.Struct({
+	lists: S.Array(RecordedList), other: S.Number, ask: S.NullOr(item), note: S.String, more: S.Number, facts: strings,
+	rows: S.Array(S.Struct({ id: item, zone: S.Literals(['yours', 'sure', 'doubt', 'out']), chance: S.Number, in: S.Array(S.Number) }))
+});
+const RecordedColumn = S.Struct({
+	label: S.String, property: S.optionalKey(property), from: S.Literals(['typed', 'offered']),
+	source: S.String, record: S.optionalKey(S.String)
+});
+const Example = S.Struct({
+	name: S.String, classes: strings, start: S.Array(item), columns: S.Array(RecordedColumn),
+	offered: S.Array(S.Struct({ label: S.String, property })), shared: labels,
+	extras: S.Record(S.String, S.Array(S.Struct(thingFields))),
+	things: S.Array(RecordedThing), states: S.Record(S.String, RecordedState)
+});
+type RecordedThing = typeof RecordedThing.Type;
+type RecordedList = typeof RecordedList.Type;
+type RecordedState = typeof RecordedState.Type;
+type RecordedColumn = typeof RecordedColumn.Type;
+type Example = typeof Example.Type;
 
-const examples = (recorded as unknown as { examples: Example[] }).examples;
+const examples = S.decodeUnknownSync(S.Array(Example))(recorded.examples);
 const things = new Map<ItemId, { example: Example; thing: RecordedThing }>();
 for (const example of examples)
 	for (const thing of example.things) if (!things.has(thing.id)) things.set(thing.id, { example, thing });
@@ -322,7 +313,7 @@ function still(commands: Command[]): View {
 				: moved || row.zone === 'yours' || confirmed.has(row.id)
 					? 'sure'
 					: row.zone;
-			const only = top.members && !top.members.includes(row.id) ? { only: 'wikidata' as const } : {};
+			const only: Pick<Row, 'only'> = top.members && !top.members.includes(row.id) ? { only: 'wikidata' } : {};
 			return { ...asThing(thing), chance: zone === 'doubt' ? row.chance : 1, zone, ...only, cells: cells(thing) };
 		});
 	const settledNow = folded.picked !== null || moved || !state.ask;

@@ -2,13 +2,13 @@ import { engine } from '../browser.ts';
 import type { Command, ItemId, Suggestion, View } from '../contract.ts';
 
 type Call =
-	| { type: 'session'; id: number; commands: Command[]; retry?: boolean }
-	| { type: 'search'; id: number; text: string; named: ItemId[] }
-	| { type: 'cancel'; id: number };
+	| { _tag: 'session'; id: number; commands: Command[]; retry?: boolean }
+	| { _tag: 'search'; id: number; text: string; named: ItemId[] }
+	| { _tag: 'cancel'; id: number };
 type Reply =
-	| { type: 'view'; id: number; view: View; done: boolean }
-	| { type: 'suggestions'; id: number; items: Suggestion[] }
-	| { type: 'error'; id: number; message: string };
+	| { _tag: 'view'; id: number; view: View; done: boolean }
+	| { _tag: 'suggestions'; id: number; items: Suggestion[] }
+	| { _tag: 'error'; id: number; message: string };
 
 export function control() {
 	const connect = engine.connect;
@@ -19,20 +19,20 @@ export function control() {
 	let fail: (message: string) => void;
 	engine.connect = () => ({
 		session(commands, receive, error, retry) {
-			if (active) requests.push({ type: 'cancel', id: active });
+			if (active) requests.push({ _tag: 'cancel', id: active });
 			active = requests.length + 1;
-			requests.push({ type: 'session', id: active, commands, retry });
+			requests.push({ _tag: 'session', id: active, commands, retry });
 			show = receive;
 			fail = error;
 		},
 		search(text, named, receive) {
 			search = requests.length + 1;
-			requests.push({ type: 'search', id: search, text, named });
+			requests.push({ _tag: 'search', id: search, text, named });
 			suggest = receive;
 		},
 		cancel(slot) {
 			if (slot === 'session' && active) {
-				requests.push({ type: 'cancel', id: active });
+				requests.push({ _tag: 'cancel', id: active });
 				active = 0;
 			}
 		},
@@ -40,11 +40,11 @@ export function control() {
 		close() { active = search = 0; }
 	});
 	return { requests, restore() { engine.connect = connect; }, reply(data: Reply) {
-		if (data.type === 'suggestions') {
+		if (data._tag === 'suggestions') {
 			if (search === data.id) suggest(data.items);
 		} else if (active === data.id) {
-			if (data.type === 'error' || data.done) active = 0;
-			if (data.type === 'error') fail(data.message);
+			if (data._tag === 'error' || data.done) active = 0;
+			if (data._tag === 'error') fail(data.message);
 			else show(data.view, data.done);
 		}
 	} };

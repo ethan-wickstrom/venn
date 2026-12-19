@@ -64,7 +64,7 @@ describe('the machines', () => {
 
 	it('know no other machine, and nothing that performs an effect', () => {
 		const lib = new URL('./', import.meta.url);
-		const imports = (readdirSync(lib, { recursive: true }) as string[])
+		const imports = readdirSync(lib, { recursive: true, encoding: 'utf8' })
 			.filter((file) => /(?<!\.svelte|\.test)\.ts$/.test(file))
 			.map((file) => ({ file, from: [...readFileSync(new URL(file, lib), 'utf8').matchAll(/\b(?:from\s+|import\s*(?:\(\s*)?)["']([^"']+)["']/g)].map((match) => match[1]!) }))
 			.filter(({ from }) => from.some((path) => path.endsWith('/machine.ts')));

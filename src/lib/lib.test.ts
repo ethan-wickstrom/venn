@@ -125,13 +125,13 @@ describe('the engine’s requests', () => {
 		const asked: string[] = [];
 		const waited: number[] = [];
 		const platform: Platform = {
-			fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+			fetch: async (input, init) => {
 				const url = String(input);
 				asked.push(url);
 				const answer = reply(url, asked.length - 1, init?.body instanceof URLSearchParams ? (init.body.get('query') ?? '') : '');
 				if (answer instanceof Error) throw answer;
-				return { ok: answer.status === 200, status: answer.status, headers: new Headers(answer.retryAfter ? { 'retry-after': answer.retryAfter } : {}), json: async () => answer.json };
-			}) as typeof fetch,
+				return new Response(JSON.stringify(answer.json), { status: answer.status, headers: answer.retryAfter ? { 'retry-after': answer.retryAfter } : {} });
+			},
 			wait: async (ms) => void waited.push(ms)
 		};
 		return { platform, asked, waited };
@@ -515,7 +515,7 @@ describe('the combobox', () => {
 	const typed = (text: string): Event<string> => ({ _tag: 'typed', text });
 	const found = (query: string, ...items: string[]): Event<string> => ({ _tag: 'found', query, items });
 
-	it.each([['ArrowDown', 1], ['ArrowUp', -1]] as const)('leaves %s to the input method during composition', (key, by) => {
+	it.each([['ArrowDown', 1], ['ArrowUp', -1]] satisfies [string, number][])('leaves %s to the input method during composition', (key, by) => {
 		expect(arrowStep({ key, isComposing: true }, true)).toBeNull();
 		const ordinary = { key, isComposing: false };
 		const withProcessCode = { ...ordinary, keyCode: 229 };

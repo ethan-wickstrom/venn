@@ -105,7 +105,7 @@
 
 	$effect(() => {
 		void page.beat;
-		const fresh = untrack(() => page.fresh);
+		const fresh: ReadonlySet<string> = untrack(() => page.fresh);
 		if (!moving) {
 			untrack(() => page.sweep());
 			return;
@@ -115,7 +115,7 @@
 			if (cancelled || !body) return;
 			const wash = getComputedStyle(body).getPropertyValue('--wash-strong');
 			for (const row of body.rows) {
-				if (!fresh.has(row.dataset.id as never)) continue;
+				if (!row.dataset.id || !fresh.has(row.dataset.id)) continue;
 				row.animate([{ backgroundColor: wash }, { backgroundColor: 'transparent' }], {
 					duration: ROW.flash,
 					delay: TIMING.flash,
@@ -138,7 +138,7 @@
 		body?.querySelector<HTMLAnchorElement>(`tr[data-id="${first}"] th a`)?.focus();
 	}
 
-	// A later worker reply can remove both openers after the last column is added.
+	// A later view can remove both openers after the last column is added.
 	$effect.pre(() => {
 		if (!offered.length && (narrow?.matches(':focus') || plus?.matches(':focus'))) count.focus();
 	});
