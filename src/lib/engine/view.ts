@@ -101,7 +101,7 @@ function sharedOrder(shared: Fact[], single: Map<Fact, number>, natural: Natural
 
 const onList = (space: Space, extra: Map<string, Map<string, boolean>> | null, list: ListDef, id: string) => (space.at.has(id) ? !!getBit(list.set, space.at.get(id)!) : !!extra?.get(id)?.get(list.key));
 
-function rowsOf(space: Space, folded: Folded, state: Decision, looks: Looks) {
+function rowsOf(space: Space, folded: Folded, state: Decision) {
 	const { answers } = folded.evidence;
 	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
 	const fame = (id: string) => space.fame.get(id) ?? 0;
@@ -243,7 +243,7 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 		question = { kind: 'closing', list: guess.key, text: 'Is this your whole list?' };
 	}
 
-	const { shown, more, chanceOf } = rowsOf(space, folded, state, looks);
+	const { shown, more, chanceOf } = rowsOf(space, folded, state);
 	const columns = columnsOf(space, folded, tools);
 	const typedText = (id: string, column: ColumnPath) => (column.from === 'typed' ? folded.cellsOf.get(id as ItemId)?.[Number(column.key.split(':')[1])] : undefined);
 	const rows = shown.map((r): Row => ({
@@ -300,7 +300,7 @@ const countBits = (bits: Bits) => { let n = 0; for (let w of bits) { while (w) {
 
 function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, tools: Tools): string[] {
 	const ids = new Set<string>(folded.named);
-	const { shown } = rowsOf(space, folded, state, new Map());
+	const { shown } = rowsOf(space, folded, state);
 	for (const r of shown) ids.add(r.id);
 	for (const column of columnsOf(space, folded, tools)) {
 		for (const p of column.path.key) ids.add(p);
@@ -340,7 +340,7 @@ function prepareColumns(space: Space, folded: Folded, state: Decision, tools: To
 	}
 	const typed = tools.typedPaths.get(key);
 	if (typed && !typed.value) waits.push(typed.promise);
-	const { shown } = rowsOf(space, folded, state, new Map());
+	const { shown } = rowsOf(space, folded, state);
 	const ids = shown.map((r) => r.id);
 	for (const column of columnsOf(space, folded, tools)) {
 		const k = pathKey(column.path), have = tools.cells.get(k) ?? tools.cells.set(k, new Map()).get(k)!;
