@@ -11,7 +11,11 @@ Use [Actions artifacts](https://docs.github.com/en/pages/getting-started-with-gi
 3. Test live separately. Search for Io and Europa. Check the item links (Q3123 and Q3143), answer for the Galilean moons, and verify the four result IDs: Q3123, Q3143, Q3169, Q3134. Inspect partial results before accepting. Reload the link and compare the CSV with the displayed rows. Check keyboard replay, reduced motion, and a narrow screen. Record unexpected questions, failed requests, and console errors with the revision. Avoid repeated live retries.
 4. Review `notices.json` against bundled packages and fonts and `NOTICE.txt` against Paper Shaders. Check rights for generated text and course materials before making them public. The repository has no project-wide license. Third-party notices do not grant rights to the project. The owner must decide what others may reuse.
 
-The site links to [Wikidata](https://www.wikidata.org/wiki/Wikidata:Copyright) and [Wikipedia](https://en.wikipedia.org/wiki/Wikipedia:Copyrights). Wikidata structured data uses CC0. Do not assume that covers article text or [Commons files](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia). The app and fixtures use initials. Any future photo feature needs file-specific author, license, source and modification notices.
+**Known partial result:** Io and Europa can yield the four expected rows while “I couldn’t check Wikipedia list criteria” remains visible. The engine asks WDQS for qualifiers on category and list statements (P4224 and P360). Each batch has an eight-second deadline after queueing. A timeout leaves a gap without an immediate retry. A later answer can start a background repair while keeping the current list. The warning means coverage is incomplete, even when the rows match. The offline recording has a successful empty response and no timing data.
+
+For offline input checks with an existing `agent-browser`, start `VITE_FIXTURES=1 bun run dev` in an isolated checkout and run `bun scripts/check-arrival.ts <local-url>` against it. Stop the server afterward. Check focus through the transition, including when the user moves to another control, and the next question after pointer, Enter and Space input.
+
+The title generator uses [Wikidata structured data](https://www.wikidata.org/wiki/Wikidata:Copyright) (CC0) for statements, labels and lexemes. It also checks [English Wikipedia text](https://en.wikipedia.org/wiki/Wikipedia:Copyrights) (CC BY-SA) to classify which names take “the”. Review the derived ID sets and wording in `src/lib/data/titles.json` separately from software licenses. The build bundles these data, not the generator's article extracts. The app and fixtures use initials. Any future [Commons photos](https://commons.wikimedia.org/wiki/Commons:Reusing_content_outside_Wikimedia) need file-specific author, license, source and modification checks.
 
 ## First launch: keep the repository private
 
@@ -44,7 +48,7 @@ jj --ignore-working-copy git push --remote origin --bookmark main --dry-run
 Require a single resolved root tree, no `main@origin` and **only creation** of `main` in the preview. An absent destination supplies an empty [jj lease](https://github.com/jj-vcs/jj/blob/v0.48.0/lib/src/git.rs#L352-L360). Never proceed with an update, deletion or conflict. With approval, push once and verify both Git object IDs:
 
 ```bash
-prior=$(jj --ignore-working-copy bookmark list --remote origin main)
+prior=$(jj --ignore-working-copy log --no-graph -r 'remote_bookmarks(exact:"main", exact:"origin")' -T commit_id)
 test -z "$prior"
 test "$(jj --ignore-working-copy log -r main --no-graph -T commit_id)" = "$SHA"
 api "$r/branches?per_page=1" | jq -e 'length == 0'
