@@ -68,7 +68,7 @@ server.listen(0, '127.0.0.1');
 await once(server, 'listening');
 const address = server.address();
 assert(address && typeof address !== 'string');
-const browser = spawn(chrome, ['--headless', '--no-first-run', '--disable-background-networking', `--user-data-dir=${profile}`, `http://127.0.0.1:${address.port}/test`], { stdio: 'ignore' });
+const browser = spawn(chrome, ['--headless', '--no-first-run', '--disable-background-networking', '--use-mock-keychain', '--password-store=basic', `--user-data-dir=${profile}`, `http://127.0.0.1:${address.port}/test`], { stdio: 'ignore' });
 const closed = once(browser, 'close');
 const timeout = setTimeout(() => result.reject(new Error(`Chrome timed out. Missing: ${[...missing]}. Loaded: ${[...loaded]}`)), 20000);
 try {
