@@ -39,8 +39,12 @@
 				entered = ready;
 				await tick();
 			};
-			if (next && document.startViewTransition && !still()) document.startViewTransition(swap);
-			else void swap();
+			if (!next || !document.startViewTransition || still() || document.hidden) return void swap();
+			// The tab can become hidden between starting the transition and taking its snapshots.
+			void document.startViewTransition(swap).ready.catch((error: unknown) => {
+				if (document.hidden && error instanceof DOMException && error.name === 'InvalidStateError') return;
+				throw error;
+			});
 		});
 	});
 	const blank = $derived(page.named.length === 0 && !started);
