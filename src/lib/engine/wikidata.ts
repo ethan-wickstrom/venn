@@ -199,7 +199,7 @@ export function createReader(client: Client, given: Given = {}) {
 		return { members, fame };
 	}
 
-	async function testFromThings(facts: Fact[], ids: string[], at: Map<string, number>, known: Ancestors = new Map(), size = ids.length, most = 150): Promise<Tested> {
+	async function testFromThings(facts: Fact[], ids: string[], at: Map<string, number>, known: Ancestors = new Map(), size = ids.length): Promise<Tested> {
 		const bits = new Map<Fact, Bits>(facts.map((f) => [f, empty(size)]));
 		const span = new Map<Fact, [number, number]>(), failed = new Set<Fact>();
 		const props = [...new Set(facts.map((f) => f.p))].sort();
@@ -215,19 +215,12 @@ export function createReader(client: Client, given: Given = {}) {
 		const under: Ancestors = new Map();
 		const byHierarchy = new Map<string, Set<string>>();
 		for (const f of facts) if (f.kind === 'item' && f.t) (byHierarchy.get(f.t) ?? byHierarchy.set(f.t, new Set()).get(f.t)!).add(f.v);
-		await Promise.all([...byHierarchy].map(async ([t, wanted]) => {
+		for (const [t, wanted] of byHierarchy) {
 			const m = new Map<string, Set<string>>(); under.set(t, m);
 			const values = new Set<string>();
 			for (const f of facts) if (f.kind === 'item' && f.t === t) for (const vs of (held.get(f.p) ?? new Map<string, Value[]>()).values()) for (const v of vs) if (typeof v === 'string') values.add(v);
-			const unknown = new Map<string, number>();
-			for (const f of facts) if (f.kind === 'item' && f.t === t) for (const vs of (held.get(f.p) ?? new Map<string, Value[]>()).values()) for (const v of vs) if (typeof v === 'string' && !wanted.has(v) && !known.get(t)?.has(v)) unknown.set(v, (unknown.get(v) ?? 0) + 1);
 			for (const v of values) { const a = known.get(t)?.get(v); if (a) m.set(v, new Set([...a].filter((x) => wanted.has(x)))); }
-			const common = most ? [...unknown].sort((a, b) => b[1] - a[1] || order(a[0], b[0])).slice(0, most).map(([v]) => v).sort() : [];
-			if (!common.length) return;
-			const r = await select(`SELECT ?m ?a WHERE { VALUES ?m { ${wd(common)} } VALUES ?a { ${wd([...wanted])} } ?m wdt:${t}+ ?a . } LIMIT 100000`, ['m', 'a'], 1200, true);
-			if (r instanceof Error) return;
-			for (const row of r) { const v = idOf(row.m); (m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(row.a)); }
-		}));
+		}
 		for (const f of facts) {
 			if (failed.has(f)) continue;
 			const m = held.get(f.p) ?? new Map<string, Value[]>(), b = bits.get(f)!;

@@ -52,7 +52,7 @@ export interface SpaceOptions {
 	factCap: number; universeCap: number; readingCap: number; pairs: boolean;
 	keptBits: number; mixedBits: number; alpha: number; generalized: number; generalizedAlways: boolean; vagueBits: number; keptBonus: number;
 	uniformShare: number; dropTiny: boolean; categories: false | 'api' | 'mwapi';
-	fast: boolean; deepTest: boolean; categoryBits: number; tinyBits: number; obscureBits: number; unkeptBits: number; ratingBits: number; shelfKeep: number;
+	fast: boolean; categoryBits: number; tinyBits: number; obscureBits: number; unkeptBits: number; ratingBits: number; shelfKeep: number;
 }
 
 export const DEFAULTS: SpaceOptions = {
@@ -80,7 +80,6 @@ export const DEFAULTS: SpaceOptions = {
 	// The quick way to read a space: about six round trips of batched, bounded queries. Facts with more than factCap
 	// members are never counted or loaded, since a list that large is never the one a person names two things from.
 	fast: true,
-	deepTest: false, // with fast: also ask which values of the loaded things lie under the shared ones (one more round trip)
 	categoryBits: 2, // the cost of stating a category's rule, beyond its kind and one condition
 	tinyBits: 3, // charged to a list with only one member beyond the named things
 	obscureBits: 0, // charged for each condition whose value has no Wikipedia category and that no kept rule names
@@ -185,7 +184,7 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 
 	const namedLooks = await looked;
 	const [{ bits: has, span: spans, failed }, fame] = await Promise.all([
-		read.testFromThings(shared, index, at, anc, index.length, o.deepTest ? 150 : 0),
+		read.testFromThings(shared, index, at, anc, index.length),
 		read.fameOf(index.filter((id) => !quickFame.has(id) && !namedLooks.has(id))).then((rest) => new Map([...rest, ...quickFame, ...[...namedLooks].map(([id, l]): [string, number] => [id, l.fame ?? 0])])),
 	]);
 	span = spans;
