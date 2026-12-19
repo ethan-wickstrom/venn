@@ -213,6 +213,8 @@
 				{:else if row.zone === 'yours'}
 					<input
 						type="text"
+						id="{id}-detail-{row.id}"
+						name="detail-{row.id}"
 						class="detail"
 						placeholder="Add a detail"
 				autocorrect="off"

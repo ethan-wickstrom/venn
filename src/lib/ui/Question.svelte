@@ -320,7 +320,7 @@
 					>Copy link</button
 				>
 			</p>
-			<label class="links"><input type="checkbox" bind:checked={withLinks} /> Include Wikidata links for details</label>
+			<label class="links"><input type="checkbox" name="with-links" bind:checked={withLinks} /> Include Wikidata links for details</label>
 			<p class="will">
 				{#if notice.text}<span aria-hidden="true">{notice.text}</span>{:else if picked}Not done? <button
 						type="button"
