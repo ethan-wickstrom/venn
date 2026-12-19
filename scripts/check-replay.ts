@@ -1,4 +1,4 @@
-// Run against a local dev server: node scripts/check-replay.ts http://localhost:5173
+// Run against a local dev server: bun scripts/check-replay.ts http://localhost:5173
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';

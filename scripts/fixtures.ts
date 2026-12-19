@@ -1,22 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
+import * as S from 'effect/Schema';
+import { keys } from 'effect/Struct';
 import { SITE_AGENT as AGENT, SPARQL } from '../src/lib/engine/wdqs.ts';
-
-interface Recording {
-	made: string;
-	examples: {
-		name: keyof typeof KIND;
-		columns: { header: string; property?: string; offered?: boolean; source: string; record?: string }[];
-		states: Record<string, {
-			lists: { facts: string[]; count: number; loaded: boolean; share: number }[];
-			things: { id: string; name: string; about?: string; fame?: number; cells: string[][]; has: number[]; mark: string; chance: number; in: number[] }[];
-			facts: { text: string }[];
-			elsewhere: number;
-			ask: string | null;
-			notes: string[];
-			counts: { unsure: number };
-		}>;
-	}[];
-}
 
 interface Kind {
 	noun: string;
@@ -24,9 +9,16 @@ interface Kind {
 	classes: string[];
 }
 
-interface Term {
-	value: string;
-}
+const term = S.Struct({ value: S.String });
+const label = S.optionalKey(term);
+const statement = S.Struct({ item: term, property: term, statement: term, label });
+const member = S.Struct({ item: S.optionalKey(term), label, description: S.optionalKey(term) });
+const decodeCategory = S.decodeUnknownSync(S.Struct({
+	query: S.optionalKey(S.Struct({ pages: S.Array(S.Struct({
+		pageprops: S.optionalKey(S.Struct({ wikibase_item: S.optionalKey(S.String) }))
+	})) })),
+	continue: S.optionalKey(S.Unknown), error: S.optionalKey(S.Unknown)
+}));
 
 type Anchors = Record<string, Record<string, string>>;
 
@@ -136,6 +128,24 @@ const KIND = {
 	'Two countries': { noun: 'Sovereign states', who: 'that', classes: ['sovereign state'] }
 } satisfies Record<string, Kind>;
 
+const text = S.optionalKey(S.String);
+const decodeRecording = S.decodeUnknownSync(S.Struct({
+	made: S.String,
+	examples: S.Array(S.Struct({
+		name: S.Literals(keys(KIND)),
+		columns: S.Array(S.Struct({ header: S.String, property: text, offered: S.optionalKey(S.Boolean), source: S.String, record: text })),
+		states: S.Record(S.String, S.Struct({
+			lists: S.Array(S.Struct({ facts: S.mutable(S.Array(S.String)), count: S.Number, loaded: S.Boolean, share: S.Number })),
+			things: S.Array(S.Struct({
+				id: S.String, name: S.String, about: text, fame: S.optionalKey(S.Number), cells: S.Array(S.Array(S.String)),
+				has: S.Array(S.Number), mark: S.String, chance: S.Number, in: S.mutable(S.Array(S.Number))
+			})),
+			facts: S.Array(S.Struct({ text: S.String })), elsewhere: S.Number, ask: S.NullOr(S.String),
+			notes: S.Array(S.String), counts: S.Struct({ unsure: S.Number })
+		}))
+	}))
+}));
+
 const CATEGORIES: Record<string, string> = {
 	'director: Ridley Scott|film': 'Films directed by Ridley Scott',
 	'moon of Jupiter': 'Moons of Jupiter'
@@ -202,25 +212,26 @@ function shared(fact: string) {
 	return article(template ? template.replace('$', parts.value) : `${parts.property} ${parts.value}`);
 }
 
-async function sparql<B>(query: string): Promise<B[]> {
+async function sparql<B extends S.ConstraintDecoder<unknown>>(binding: B, query: string) {
 	const response = await request(SPARQL, {
 		method: 'POST',
 		headers: { accept: 'application/sparql-results+json', 'content-type': 'application/x-www-form-urlencoded' },
 		body: new URLSearchParams({ query, timeout: '20s' })
 	});
 	if (!response.ok) throw new Error(`HTTP ${response.status}`);
-	return ((await response.json()) as { results: { bindings: B[] } }).results.bindings;
+	const decode = S.decodeUnknownSync(S.Struct({ results: S.Struct({ bindings: S.Array(binding) }) }));
+	return decode(await response.json()).results.bindings;
 }
 
 const values = (ids: string[]) => ids.map((id) => `wd:${id}`).join(' ');
-const tail = (iri: string) => iri.split('/').pop()!;
+const tail = (iri: string) => iri.slice(iri.lastIndexOf('/') + 1);
 
 async function statements(ids: string[], properties: string[]) {
 	const found = new Map<string, Anchors>();
 	if (OFFLINE || ids.length === 0 || properties.length === 0) return found;
 	const pairs = properties.map((property) => `(p:${property} ps:${property} "${property}")`).join(' ');
 	try {
-		const bindings = await sparql<{ item: Term; property: Term; statement: Term; label?: Term }>(
+		const bindings = await sparql(statement,
 			`SELECT ?item ?property ?statement ?label WHERE { VALUES ?item { ${values(ids)} } VALUES (?p ?ps ?property) { ${pairs} } ?item ?p ?statement . ?statement ?ps ?value . OPTIONAL { ?value rdfs:label ?label . FILTER(LANG(?label) = "en") } }`
 		);
 		for (const binding of bindings) {
@@ -233,7 +244,7 @@ async function statements(ids: string[], properties: string[]) {
 			found.set(id, byProperty);
 		}
 	} catch (error) {
-		console.error(`No statement IDs for this example: ${(error as Error).message}`);
+		console.error(`No statement IDs for this example: ${error instanceof Error ? error.message : String(error)}`);
 	}
 	return found;
 }
@@ -244,12 +255,12 @@ async function category(name: string) {
 		const params = new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', maxlag: '5', generator: 'categorymembers', gcmtitle: `Category:${name}`, gcmnamespace: '0', gcmlimit: 'max', prop: 'pageprops', ppprop: 'wikibase_item' });
 		const response = await request(`https://en.wikipedia.org/w/api.php?${params}`);
 		if (!response.ok) throw new Error(`HTTP ${response.status}`);
-		const page = await response.json() as { query?: { pages: { pageprops?: { wikibase_item?: string } }[] }; continue?: unknown; error?: unknown };
+		const page = decodeCategory(await response.json());
 		// These two small fixture categories must fit in one page. Never publish a prefix as a whole category.
 		if (page.error || page.continue || !page.query) throw new Error('Incomplete category');
 		const ids = page.query.pages.map(p => p.pageprops?.wikibase_item).filter((id): id is string => !!id && /^Q\d+$/.test(id));
 		if (!ids.length) return null;
-		const bindings = await sparql<{ item: Term; label?: Term; description?: Term }>(
+		const bindings = await sparql(member,
 			`SELECT ?item ?label ?description WHERE { VALUES ?item { ${values(ids)} } OPTIONAL { ?item rdfs:label ?label . FILTER(LANG(?label) = "en") } OPTIONAL { ?item schema:description ?description . FILTER(LANG(?description) = "en") } }`
 		);
 		const members = new Map<string, Member>();
@@ -260,12 +271,12 @@ async function category(name: string) {
 		}
 		return members;
 	} catch (error) {
-		console.error(`No category members for ${name}: ${(error as Error).message}`);
+		console.error(`No category members for ${name}: ${error instanceof Error ? error.message : String(error)}`);
 		return null;
 	}
 }
 
-const data = JSON.parse(await readFile(SOURCE, 'utf8')) as Recording;
+const data = decodeRecording(JSON.parse(await readFile(SOURCE, 'utf8')));
 const examples: Example[] = [];
 const categories: Record<string, Map<string, Member> | null> = {};
 
@@ -314,8 +325,9 @@ for (const example of data.examples) {
 		};
 	}
 
-	const offered = ([...new Set(example.states[''].facts.map((fact) => split(fact.text)?.property))]
-		.filter((property) => property && PROPERTY[property] && property !== 'diplomatic relation') as string[])
+	const offered = [...new Set(example.states[''].facts.map((fact) => split(fact.text)?.property))]
+		.filter((property) => property !== undefined)
+		.filter((property) => property && PROPERTY[property] && property !== 'diplomatic relation')
 		.filter((property) => !example.columns.some((column) => column.header === property))
 		.map((property) => ({ label: property, property: PROPERTY[property] }));
 	const properties = [

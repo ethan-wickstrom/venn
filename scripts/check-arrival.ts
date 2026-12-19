@@ -1,4 +1,4 @@
-// With bun run dev running: node scripts/check-arrival.ts http://localhost:5173
+// With bun run dev running: bun scripts/check-arrival.ts http://localhost:5173
 import { execFileSync } from 'node:child_process';
 
 const run = (...args: string[]) => execFileSync('agent-browser', ['--session', `arrival-${process.pid}`, ...args], { encoding: 'utf8' });

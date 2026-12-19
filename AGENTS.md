@@ -5,6 +5,11 @@
 
 ## Engineering rules
 
+- Use Bun for the runtime, package manager and script runner. Check [Bun’s current resources](https://bun.com/llms.txt) before changing the toolchain. Keep Vite and Vitest. Run `bun run test`, never `bun test`. Do not add dotenv.
+- Keep the Node shebangs for Kit sync, Svelte Check, Vite and Vitest. Forcing Bun breaks [TypeScript 7’s sync channel](https://github.com/microsoft/TypeScript/issues/66006) at `stdout._handle.fd`. Retest each command separately before removing Node.
+- Model real types in application code, scripts and tests. Never use `any`. Narrow external data instead of asserting its type with `as`.
+- Target modern browsers. Keep Vite’s preload defaults and require a demonstrated browser need before adding polyfills. Use Effect v4 or newer.
+
 Adapted from [TigerStyle](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md):
 
 - Bound work, retries and waits. Assert arguments, return values, preconditions, postconditions and invariants.

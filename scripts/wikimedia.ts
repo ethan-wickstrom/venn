@@ -1,9 +1,8 @@
 import { createReadStream, createWriteStream } from 'node:fs';
 import { access, mkdir, rename, rm, open, readFile, writeFile } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
-import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { ReadableStream as WebStream } from 'node:stream/web';
+import * as S from 'effect/Schema';
 
 import { queryPacer, SITE_AGENT as USER_AGENT, SPARQL } from '../src/lib/engine/wdqs.ts';
 
@@ -30,15 +29,15 @@ type Posted =
 	| { wait: number | null; why?: undefined; fatal?: undefined }
 	| { why: string; fatal?: boolean; wait?: undefined };
 
-interface Thrown {
-	name: string;
-	message: string;
-	cause?: { code?: string };
-}
-
-interface ActionError {
-	error?: { code: string; info: string };
-}
+const link = S.Struct({ from: S.String, to: S.String });
+const decodeLead = S.decodeUnknownSync(S.Struct({
+	error: S.optionalKey(S.Struct({ code: S.String, info: S.String })),
+	query: S.optionalKey(S.Struct({
+		pages: S.optionalKey(S.Array(S.Struct({ title: S.String, extract: S.optionalKey(S.String) }))),
+		normalized: S.optionalKey(S.Array(link)), redirects: S.optionalKey(S.Array(link))
+	})),
+	continue: S.optionalKey(S.Record(S.String, S.Union([S.String, S.flip(S.FiniteFromString)])))
+}));
 
 let active = 0;
 const queue: (() => void)[] = [];
@@ -73,15 +72,26 @@ async function post(query: string, file: string): Promise<Posted> {
 			method: 'POST', body, signal: AbortSignal.timeout(DEADLINE_MS),
 			headers: { 'User-Agent': USER_AGENT, Accept: 'text/tab-separated-values' },
 		});
-	} catch (error) { return { why: (error as Thrown).name === 'TimeoutError' ? 'timeout' : String((error as Thrown).cause?.code ?? (error as Thrown).message) }; }
+	} catch (error) {
+		if (!(error instanceof Error)) return { why: String(error) };
+		if (error.name === 'TimeoutError') return { why: 'timeout' };
+		const { cause } = error;
+		const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
+		return { why: String(code ?? error.message) };
+	}
 	if (res.status === 429 || res.status === 503) { await res.body?.cancel(); return { wait: retryAfter(res.headers.get('retry-after')) }; }
 	if (res.status !== 200) {
 		const text = (await res.text().catch(() => '')).slice(0, 300).replace(/\s+/g, ' ');
 		return { why: `${res.status} ${text}`, fatal: res.status < 500 || res.status === 504 };
 	}
 	const part = file + '.part';
-	try { await pipeline(Readable.fromWeb(res.body as WebStream), createWriteStream(part)); }
-	catch (error) { await rm(part, { force: true }); return { why: 'cut off: ' + (error as Thrown).message }; }
+	try {
+		if (!res.body) throw new Error('missing body');
+		await pipeline(res.body, createWriteStream(part));
+	} catch (error) {
+		await rm(part, { force: true });
+		return { why: 'cut off: ' + (error instanceof Error ? error.message : String(error)) };
+	}
 	if (!(await complete(part))) { await rm(part, { force: true }); return { why: 'answer cut off' }; }
 	await rename(part, file);
 	return 'ok';
@@ -104,17 +114,18 @@ export async function fetchTsv(dir: string, name: string, query: string): Promis
 	} finally { release(); }
 }
 
+const escapes: Record<string, string | undefined> = { t: '\t', n: '\n', r: '\r' };
 const term = (cell: string | undefined) => {
 	if (cell === undefined || cell === '') return undefined;
 	if (cell[0] === '<') return cell.slice(cell.lastIndexOf('/') + 1, -1);
 	if (cell[0] === '"') {
 		const end = cell.lastIndexOf('"');
-		return cell.slice(1, end).replace(/\\(.)/g, (_: string, c: string) => ({ t: '\t', n: '\n', r: '\r' } as Record<string, string | undefined>)[c] ?? c);
+		return cell.slice(1, end).replace(/\\(.)/g, (_: string, c: string) => escapes[c] ?? c);
 	}
 	return cell;
 };
 
-export async function* rows<R>(file: string): AsyncGenerator<R> {
+export async function* rows(file: string): AsyncGenerator<Row> {
 	const lines = createInterface({ input: createReadStream(file, 'utf8'), crlfDelay: Infinity });
 	let head: string[] | null = null;
 	for await (const line of lines) {
@@ -123,7 +134,7 @@ export async function* rows<R>(file: string): AsyncGenerator<R> {
 		if (!head) { head = cells.map((h) => h.replace(/^\?/, '')); continue; }
 		const row: Row = {};
 		for (let i = 0; i < head.length; i++) row[head[i]] = term(cells[i]);
-		yield row as R;
+		yield row;
 	}
 }
 
@@ -136,17 +147,21 @@ export async function labelsOf(dir: string, ids: string[], tag = 'labels'): Prom
   OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = "en") }
   OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = "mul") }
 }`)));
-	const failed = files.find((f) => f instanceof Error);
-	if (failed) return failed;
-	for (const file of files) for await (const r of rows<{ x: string; en?: string; mul?: string }>(file as string)) { const l = r.en ?? r.mul; if (l && !out.get(r.x)) out.set(r.x, l); }
+	for (const file of files) {
+		if (file instanceof Error) return file;
+		for await (const r of rows(file)) {
+			const label = r.en ?? r.mul;
+			if (r.x && label && !out.get(r.x)) out.set(r.x, label);
+		}
+	}
 	return out;
 }
 
 let lastAction = 0;
 
-export async function fetchWikipedia<T>(dir: string, name: string, params: Record<string, string>): Promise<T | Error> {
+export async function fetchWikipedia(dir: string, name: string, params: Record<string, string>) {
 	const file = `${dir}/${name}.json`;
-	if (await exists(file)) return JSON.parse(await readFile(file, 'utf8')) as T;
+	if (await exists(file)) return decodeLead(JSON.parse(await readFile(file, 'utf8')));
 	await mkdir(dir, { recursive: true });
 	const url = 'https://en.wikipedia.org/w/api.php?' + new URLSearchParams({ ...params, format: 'json', formatversion: '2', maxlag: '5' });
 	await acquire();
@@ -161,7 +176,7 @@ export async function fetchWikipedia<T>(dir: string, name: string, params: Recor
 			if (res.status === 429 || res.status >= 500) { await res.body?.cancel(); await sleep(1000 * (retryAfter(res.headers.get('retry-after')) ?? 5 * 2 ** attempt)); continue; }
 			const body = await res.text();
 			if (res.status !== 200) return new Error(`${name}: ${res.status} ${body.slice(0, 200)}`);
-			const json = JSON.parse(body) as T & ActionError;
+			const json = decodeLead(JSON.parse(body));
 			if (json.error?.code === 'maxlag') { await sleep(5000); continue; }
 			if (json.error) return new Error(`${name}: ${json.error.code} ${json.error.info}`);
 			await writeFile(file, body);

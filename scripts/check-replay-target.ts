@@ -1,4 +1,4 @@
-// node scripts/check-replay-target.ts http://localhost:5173
+// bun scripts/check-replay-target.ts http://localhost:5173
 import { execFileSync } from 'node:child_process';
 
 const run = (...args: string[]) => execFileSync('agent-browser', ['--session', `target-${process.pid}`, ...args], { encoding: 'utf8' });

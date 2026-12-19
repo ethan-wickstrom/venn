@@ -22,7 +22,7 @@ for (const name of readdirSync('build', { recursive: true, encoding: 'utf8' })) 
 assert(bytes < 1_000_000_000);
 const notices: { name: string; text: string }[] = JSON.parse(readFileSync('build/notices.json', 'utf8'));
 const fonts = Object.keys(JSON.parse(readFileSync('package.json', 'utf8')).dependencies).filter(name => name.startsWith('@fontsource-variable/'));
-for (const name of ['effect', 'svelte', '@paper-design/shaders', ...fonts]) {
+for (const name of ['effect', '@effect/platform-browser', 'svelte', '@paper-design/shaders', ...fonts]) {
 	assert(notices.some(entry => entry.name === name), `No license for ${name}`);
 }
 for (const entry of notices) assert(entry.text?.trim(), `Empty license for ${entry.name}`);

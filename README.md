@@ -4,7 +4,7 @@ Name two things and answer questions about what belongs with them. The page comp
 
 ## Run it
 
-Use the Bun version pinned by `packageManager` in `package.json` and the Node version in `.node-version`. Bun installs dependencies and runs scripts. The app tools run on Node. Verification also needs Python 3 (standard library only) and Chrome. Set `CHROME_BIN` if Chrome is outside the macOS default location or Linux `PATH`.
+Use the Bun version pinned by `packageManager` in `package.json` and the Node version in `.node-version`. Bun installs dependencies and runs scripts. Let Vite, Vitest, SvelteKit and Svelte Check use their Node shebangs. Forcing `--bun` breaks [TypeScript 7’s synchronous API](https://github.com/microsoft/TypeScript/issues/66006). Verification also needs Python 3 (standard library only) and Chrome. Set `CHROME_BIN` if Chrome is outside the macOS default location or Linux `PATH`.
 
 ```sh
 bun install --frozen-lockfile

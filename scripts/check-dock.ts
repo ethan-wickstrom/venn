@@ -1,4 +1,4 @@
-// With bun run dev running: node scripts/check-dock.ts http://localhost:5173
+// With bun run dev running: bun scripts/check-dock.ts http://localhost:5173
 import { execFileSync } from 'node:child_process';
 
 const origin = new URL(process.argv[2] ?? 'http://localhost:5173');

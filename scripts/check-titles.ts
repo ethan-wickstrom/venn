@@ -1,4 +1,5 @@
 import { readFile, writeFile, rm } from 'node:fs/promises';
+import * as S from 'effect/Schema';
 import { labelsOf } from './wikimedia.ts';
 import { titleOf } from '../src/lib/data/titles.ts';
 
@@ -13,21 +14,13 @@ interface Listed extends Parsed {
 	size: number;
 }
 
-interface Hidden {
-	id: string;
-	where: string;
-	tags: string[];
-	count: number;
-}
-
-interface Reading {
-	facts?: string[];
-	size: number;
-}
-
-interface Baseline {
-	results: { id: string; final?: Reading | null; closestCandidate?: Reading | null }[];
-}
+const decodeHidden = S.decodeUnknownSync(S.Array(S.Struct({
+	id: S.String, where: S.String, tags: S.Array(S.String), count: S.Number
+})));
+const reading = S.optionalKey(S.NullOr(S.Struct({ facts: S.optionalKey(S.Array(S.String)), size: S.Number })));
+const decodeBaseline = S.decodeUnknownSync(S.Struct({
+	results: S.Array(S.Struct({ id: S.String, final: reading, closestCandidate: reading }))
+}));
 
 const BENCH = new URL('../../bench/', import.meta.url);
 const TARGET = new URL('../../research/titles-check.md', import.meta.url);
@@ -107,7 +100,7 @@ function parseWhere(where: string): Parsed | null {
 	return facts.length || cls ? { cls, facts } : null;
 }
 
-function parseFacts(keys: string[]): Parsed {
+function parseFacts(keys: readonly string[]): Parsed {
 	let cls: string | null = null;
 	const facts: Parsed['facts'] = [];
 	for (const key of keys) {
@@ -129,21 +122,25 @@ const LIVE: Listed[] = [
 const keyOf = (c: Parsed) => [c.cls ?? '-', ...c.facts.map((f) => `${f.property}=${f.value}`).sort()].join(' ');
 
 function roundRobin<T>(groups: Map<string, T[]>, n: number): T[] {
-	const out: T[] = [], queues = [...groups.values()].map((g) => [...g]);
-	while (out.length < n && queues.some((q) => q.length)) for (const q of queues) if (q.length && out.length < n) out.push(q.shift()!);
+	const out: T[] = [];
+	for (let i = 0; out.length < n; i++) {
+		const before = out.length;
+		for (const group of groups.values()) if (i < group.length && out.length < n) out.push(group[i]);
+		if (out.length === before) break;
+	}
 	return out;
 }
 
 async function main() {
-	const hidden = JSON.parse(await readFile(new URL('hidden-lists.json', BENCH), 'utf8')) as Hidden[];
-	const baseline = JSON.parse(await readFile(new URL('results-baseline.json', BENCH), 'utf8')) as Baseline;
+	const hidden = decodeHidden(JSON.parse(await readFile(new URL('hidden-lists.json', BENCH), 'utf8')));
+	const baseline = decodeBaseline(JSON.parse(await readFile(new URL('results-baseline.json', BENCH), 'utf8')));
 
 	const byTag = new Map<string, Listed[]>();
 	for (const h of hidden) {
 		const parsed = parseWhere(h.where);
 		if (!parsed) continue;
 		const tag = h.tags[0];
-		(byTag.get(tag) ?? byTag.set(tag, []).get(tag)!).push({ source: 'hidden', id: h.id, ...parsed, size: h.count });
+		byTag.getOrInsertComputed(tag, () => []).push({ source: 'hidden', id: h.id, ...parsed, size: h.count });
 	}
 	const fromHidden = roundRobin(byTag, 30);
 	const seen = new Set(fromHidden.map(keyOf));
