@@ -12,6 +12,45 @@ from unittest.mock import patch
 
 
 class PagesGate(unittest.TestCase):
+    def test_deployment_request(self):
+        workflow = Path('.github/workflows/pages.yml').read_text()
+        block = workflow.split('\n  audit:')[1].split('run: |\n')[1]
+        audit = compile(dedent(block), 'pages.yml', 'exec')
+        job = dict(name='Publish Pages', id=6, run_id=4, conclusion='success')
+        payload = json.dumps(dict(artifact_id=123, pages_build_version='c' * 64, oidc_token='masked'), indent='\t')
+        log = 'Creating Pages deployment with payload:\n' + payload + '\n'
+        timestamped = ''.join('2026-10-07T13:43:59.7518839Z ' + line for line in log.splitlines(True))
+
+        def check(text=log, jobs=(job,), attempt='1', expected='123', valid=False):
+            env = dict(GITHUB_RUN_ID='4', GITHUB_RUN_ATTEMPT=attempt, GITHUB_REPOSITORY='a/b', EXPECTED_ID=expected)
+            def api(command, timeout):
+                if command[2] == 'repos/a/b/actions/jobs/6/logs':
+                    if text is None:
+                        raise subprocess.CalledProcessError(1, 'gh')
+                    return text.encode()
+                self.assertEqual(command, ['gh', 'api', 'repos/a/b/actions/runs/4/attempts/1/jobs?per_page=100',
+                                           '--paginate', '--slurp'])
+                return json.dumps([dict(jobs=jobs)])
+            output = io.StringIO()
+            with patch.dict(os.environ, env), patch('subprocess.check_output', side_effect=api), patch('sys.stdout', output):
+                if valid:
+                    exec(audit, {})
+                    self.assertIn('staged ID 123, Pages request ID 123', output.getvalue())
+                else:
+                    with self.assertRaises((SystemExit, subprocess.CalledProcessError)):
+                        exec(audit, {})
+            self.assertNotIn('masked', output.getvalue())
+
+        check(valid=True)
+        check(timestamped, valid=True)
+        for text in (None, '', payload, log + log, log.replace('123', '124'), log.replace('123', '***'),
+                     log.replace('123,', '123,\n"artifact_id": 124,')):
+            check(text)
+        for jobs in ([], [job, job], [dict(job, run_id=5)], [dict(job, conclusion='failure')]):
+            check(jobs=jobs)
+        check(attempt='2')
+        check(expected='')
+
     def test_run_listing(self):
         workflow = Path('.github/workflows/pages.yml').read_text()
         self.assertEqual(workflow.count('run: *check_archive'), 2)
@@ -41,7 +80,8 @@ class PagesGate(unittest.TestCase):
 
         def check(listing, valid=False, error=None, jobs=('verify', 'stage', 'publish'),
                   review=receipt, origin=source, head=sha, data=None, prior=original, attempt='1',
-                  packaged=tar, copy_id='1', copy_zip=digest[7:], dispatch=sha, revision=sha):
+                  packaged=tar, copy_id='1', copy_zip=digest[7:], dispatch=sha, revision=sha,
+                  initial=(), waits=(), diagnostic=None):
             for job in jobs:
                 with self.subTest(job=job, listing=listing, error=error), TemporaryDirectory() as folder:
                     publish = job == 'publish'
@@ -63,12 +103,16 @@ class PagesGate(unittest.TestCase):
                         'actions/artifacts/9': json.dumps(prior),
                         'git/ref/heads/main': json.dumps(dict(object=dict(sha=head)))
                     }
+                    pending = list(initial)
                     def api(command, timeout):
                         if error:
                             raise error
                         self.assertEqual(command[:2], ['gh', 'api'])
                         if '?' in command[2]:
                             self.assertEqual(command[3:], ['--paginate', '--slurp'])
+                            if pending:
+                                self.assertEqual(command[2], 'repos/a/b/actions/runs/4/artifacts?per_page=100')
+                                return json.dumps(pending.pop(0))
                         return responses[command[2].removeprefix('repos/a/b/')]
                     summary = Path(folder, 'summary')
                     if job == 'verify':
@@ -78,7 +122,10 @@ class PagesGate(unittest.TestCase):
                                RUNNER_TEMP=folder, REVIEW=review,
                                GITHUB_STEP_SUMMARY=str(summary), EXPECTED_ID=copy_id if publish else '9',
                                EXPECTED_ZIP=copy_zip)
-                    with patch.dict(os.environ, env), patch('subprocess.check_output', side_effect=api):
+                    delays = []
+                    log = io.StringIO()
+                    with patch.dict(os.environ, env), patch('subprocess.check_output', side_effect=api), \
+                            patch('time.sleep', side_effect=delays.append), patch('sys.stdout', log):
                         if valid:
                             exec(gate, {})
                             if job == 'verify':
@@ -91,9 +138,22 @@ class PagesGate(unittest.TestCase):
                             self.assertFalse(summary.exists())
                             if job == 'stage':
                                 self.assertFalse(Path(folder, 'artifact.tar').exists())
+                    self.assertEqual(delays, list(waits))
+                    self.assertFalse(pending)
+                    if diagnostic:
+                        self.assertIn(diagnostic, log.getvalue())
 
         one = [dict(total_count=1, artifacts=[site])]
         check(one, valid=True)
+        empty = [dict(total_count=0, artifacts=[])]
+        unrelated = [dict(total_count=1, artifacts=[other])]
+        check(one, valid=True, jobs=('publish',), initial=(empty, unrelated), waits=(2, 5))
+        check(empty, jobs=('publish',), waits=(2, 5, 10),
+              diagnostic='Run 4: expected github-pages ID 1, matching IDs [], listed IDs []')
+        check(unrelated, jobs=('publish',), waits=(2, 5, 10), diagnostic='matching IDs [], listed IDs [2]')
+        check([dict(total_count=2, artifacts=[item]) for item in (site, dict(site, id=5))],
+              jobs=('publish',), initial=(empty,), waits=(2,), diagnostic='Run 4: expected github-pages ID 1, matching IDs [1, 5]')
+        check([dict(total_count=1, artifacts=[])])
         check([dict(total_count=2, artifacts=[item]) for item in (other, site)], valid=True)
         check(one, error=subprocess.CalledProcessError(1, 'gh'))
         for total in (True, 1.0, '1', 2):
@@ -104,7 +164,8 @@ class PagesGate(unittest.TestCase):
             check([dict(total_count=2, artifacts=[site, item])])
         check([None])
         check([dict(total_count=1, artifacts={})])
-        for item in (other, dict(site, expired=True), dict(site, id=2), dict(site, digest=None)):
+        check(unrelated, jobs=('verify', 'stage'))
+        for item in (dict(site, expired=True), dict(site, id=2), dict(site, digest=None)):
             check([dict(total_count=1, artifacts=[item])])
         check([dict(total_count=1, artifacts=[dict(site, digest='sha256:' + 'b' * 64)])], jobs=('publish',))
         check([dict(total_count=1, artifacts=[dict(id=1, name='github-pages', expired=False)])])

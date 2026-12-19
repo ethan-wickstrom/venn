@@ -55,7 +55,7 @@ jobs:
           EXPECTED_ID: ${{ steps.upload.outputs.artifact_id }}
         shell: python
         run: &check_archive |
-          import hashlib, io, json, os, re, subprocess, zipfile
+          import hashlib, io, json, os, re, subprocess, time, zipfile
           from pathlib import Path
 
           env = os.environ
@@ -82,24 +82,30 @@ jobs:
           else:
               expected_id = env['EXPECTED_ID']
           path = f'{base}/runs/{run}/artifacts?per_page=100'
-          pages = json.loads(subprocess.check_output(['gh', 'api', path, '--paginate', '--slurp'], timeout=60))
-          for page in pages:
-              if not isinstance(page, dict) or type(page.get('total_count')) is not int or not isinstance(page.get('artifacts'), list):
-                  raise SystemExit('Invalid artifact page')
-          artifacts = [item for page in pages for item in page['artifacts']]
-          for item in artifacts:
-              if not isinstance(item, dict) or type(item.get('id')) is not int or item['id'] <= 0:
-                  raise SystemExit('Invalid artifact identity')
-              if type(item.get('name')) is not str or not item['name'].strip():
-                  raise SystemExit('Invalid artifact name')
-          ids = {item['id'] for item in artifacts}
-          if not pages or len(ids) != len(artifacts) or any(
-              page['total_count'] != len(ids) or not page['artifacts'] for page in pages
-          ):
-              raise SystemExit('Incomplete or inconsistent artifact listing')
-
           name = 'github-pages' if job == 'publish' else 'pages-review'
-          matches = [item for item in artifacts if item['name'] == name]
+          for delay in ((0, 2, 5, 10) if job == 'publish' else (0,)):
+              if delay:
+                  time.sleep(delay)
+              pages = json.loads(subprocess.check_output(['gh', 'api', path, '--paginate', '--slurp'], timeout=60))
+              for page in pages:
+                  if not isinstance(page, dict) or type(page.get('total_count')) is not int or not isinstance(page.get('artifacts'), list):
+                      raise SystemExit('Invalid artifact page')
+              artifacts = [item for page in pages for item in page['artifacts']]
+              for item in artifacts:
+                  if not isinstance(item, dict) or type(item.get('id')) is not int or item['id'] <= 0:
+                      raise SystemExit('Invalid artifact identity')
+                  if type(item.get('name')) is not str or not item['name'].strip():
+                      raise SystemExit('Invalid artifact name')
+              ids = [item['id'] for item in artifacts]
+              matches = [item for item in artifacts if item['name'] == name]
+              matching_ids = [item['id'] for item in matches]
+              print(f'Run {run}: expected {name} ID {expected_id}, matching IDs {matching_ids}, listed IDs {ids}', flush=True)
+              if not pages or len(set(ids)) != len(ids) or any(
+                  page['total_count'] != len(ids) or (len(pages) > 1 and not page['artifacts']) for page in pages
+              ):
+                  raise SystemExit('Incomplete or inconsistent artifact listing')
+              if matches:
+                  break
           if len(matches) != 1:
               raise SystemExit(f'Expected exactly one {name} archive')
           archive = matches[0]
@@ -167,6 +173,7 @@ jobs:
           retention-days: 1
 
   publish:
+    name: Publish Pages
     needs: stage
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -190,3 +197,42 @@ jobs:
         run: *check_archive
       - id: release
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  audit:
+    needs: [stage, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      actions: read
+    steps:
+      - name: Compare the logged deployment request with the staged ID
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_ID: ${{ needs.stage.outputs.artifact_id }}
+        shell: python
+        run: |
+          import json, os, re, subprocess
+
+          env = os.environ
+          run = env['GITHUB_RUN_ID']
+          expected = env['EXPECTED_ID']
+          if env['GITHUB_RUN_ATTEMPT'] != '1' or not re.fullmatch(r'[1-9][0-9]*', expected):
+              raise SystemExit('Require the first attempt and a staged artifact ID')
+          base = f"repos/{env['GITHUB_REPOSITORY']}/actions"
+          path = f'{base}/runs/{run}/attempts/1/jobs?per_page=100'
+          pages = json.loads(subprocess.check_output(['gh', 'api', path, '--paginate', '--slurp'], timeout=60))
+          jobs = [job for page in pages for job in page['jobs'] if job['name'] == 'Publish Pages']
+          if len(jobs) != 1 or str(jobs[0]['run_id']) != run or jobs[0]['conclusion'] != 'success':
+              raise SystemExit(f'Run {run}: cannot identify the successful publish job')
+          path = f"{base}/jobs/{jobs[0]['id']}/logs"
+          log = subprocess.check_output(['gh', 'api', path], timeout=60).decode('utf-8-sig')
+          lines = [re.sub(r'^\d{4}-\d\d-\d\dT[\d:.]+Z ', '', line).strip() for line in log.splitlines()]
+          markers = [i for i, line in enumerate(lines) if line == 'Creating Pages deployment with payload:']
+          fields = [i for i, line in enumerate(lines) if line.startswith('"artifact_id"')]
+          if len(markers) != 1 or fields != [markers[0] + 2] or lines[markers[0] + 1] != '{':
+              raise SystemExit(f'Run {run}: no unique readable Pages request; site may already be live')
+          posted = re.fullmatch(r'"artifact_id":\s*([1-9][0-9]*),', lines[markers[0] + 2])
+          actual = posted[1] if posted else 'unreadable'
+          print(f'Run {run}: staged ID {expected}, Pages request ID {actual}')
+          if actual != expected:
+              raise SystemExit('Cannot confirm reviewed artifact; site may already be live')
