@@ -86,7 +86,7 @@ The next question is the one expected to do the most to tell apart lists that wo
 ## Files
 
 - `index.ts` is the entry point.
-- `session.ts` carries out every read, keeps what was read, and emits Views. `cache.ts` is what it keeps them in: each key is read once.
+- `session.ts` carries out every read, keeps what was read, and emits Views. `cache.ts` is what it keeps them in: each key is read once. What could not be read is not kept: the thing goes by its id or the cell stays empty in that View, and the next run asks again.
 - `parse.ts` reads a network answer into a type the engine owns.
 - `fold.ts` folds the commands into the named things, the answers and the columns.
 - `space.ts` builds the candidate lists for one set of named things, with their priors.

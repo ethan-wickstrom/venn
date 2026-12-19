@@ -8,7 +8,7 @@ import { dict, list, number, object, optional, text, written } from './parse.ts'
 import type { Parser } from './parse.ts';
 import { thumbnail } from './md5.ts';
 import { STATIC_WEIGHTS } from './weights.ts';
-import { HIERARCHY, INTERNAL_CLASSES, RECORD_PROPS } from './static.ts';
+import { HIERARCHY, RECORD_PROPS } from './static.ts';
 
 const DIRECT = 'http://www.wikidata.org/prop/direct/';
 const WIKIPEDIA_API = 'https://en.wikipedia.org/w/api.php';
@@ -81,7 +81,6 @@ export function createReader(client: Client) {
 	// Tables that change slowly ship with the page, in static.ts, instead of being asked for.
 	const hierarchy = (): Promise<string[]> => memo('hierarchy', async () => HIERARCHY);
 	const recordProps = (): Promise<Set<string>> => memo('record', async () => new Set(RECORD_PROPS));
-	const internal = (): Promise<Set<string>> => memo('internal', async () => new Set(INTERNAL_CLASSES));
 
 	async function things(ids: string[]): Promise<Map<string, Known> | Error> {
 		const record = await recordProps();
@@ -95,14 +94,6 @@ export function createReader(client: Client) {
 			if (/^Q\d+$/.test(v)) (thing.items.get(p) ?? thing.items.set(p, new Set()).get(p)!).add(v);
 			else if (/^-?\d{4,}-\d\d-\d\dT/.test(r.v) && !Number.isNaN(yearOf(r.v))) (thing.years.get(p) ?? thing.years.set(p, []).get(p)!).push(yearOf(r.v));
 		}
-		return out;
-	}
-
-	async function labels(ids: string[]): Promise<Map<string, Name>> {
-		const out = new Map<string, Name>();
-		await Promise.all(chunk([...new Set(ids)].sort(), 400).map(async (group) => {
-			for (const r of await rows(`SELECT ?x ?l ?d WHERE { VALUES ?x { ${wd(group)} } ?x rdfs:label ?l . FILTER(LANG(?l) = "en" || LANG(?l) = "mul") OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = "en") } } ORDER BY ?x DESC(LANG(?l))`, ['x', 'l'])) out.set(idOf(r.x), { label: r.l, description: r.d ?? '' });
-		}));
 		return out;
 	}
 
@@ -425,17 +416,6 @@ export function createReader(client: Client) {
 		return out;
 	}
 
-	async function linked(pairs: [string, TypedCell][]): Promise<Set<string>> {
-		const out = new Set<string>(), items = pairs.filter(([, c]) => c.kind === 'item'), years = pairs.filter(([, c]) => c.kind === 'year');
-		const groups = (list: [string, TypedCell][]) => chunk([...new Set(list.map(([x]) => x))].sort(), 300);
-		const values = wd([...new Set(items.map(([, c]) => (c as ItemCell).id))].sort()), wantedYears = [...new Set(years.map(([, c]) => (c as YearCell).year))].sort().join(', ');
-		await Promise.all([
-			...groups(items).flatMap((part) => ['?x ?p ?v', '?v ?p ?x'].map(async (triple) => { for (const r of await rows(`SELECT DISTINCT ?x ?v WHERE { VALUES ?x { ${wd(part)} } VALUES ?v { ${values} } ${triple} . FILTER(${direct('?p')}) }`, ['x', 'v'], 15000)) out.add(idOf(r.x) + ' ' + idOf(r.v)); })),
-			...groups(years).map(async (part) => { for (const r of await rows(`SELECT DISTINCT ?x ?y WHERE { VALUES ?x { ${wd(part)} } ?x ?p ?d . FILTER(${direct('?p')} && isLiteral(?d)) BIND(YEAR(?d) AS ?y) FILTER(?y IN (${wantedYears})) }`, ['x', 'y'], 15000)) out.add(idOf(r.x) + ' ' + r.y); }),
-		]);
-		return out;
-	}
-
 	async function commonProperties(ids: string[]): Promise<Common[] | Error> {
 		if (!ids.length) return [];
 		const found = await select(`SELECT ?p (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { ${wd(ids)} } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (wikibase:WikibaseItem, wikibase:Time, wikibase:Quantity)) } GROUP BY ?p`, ['p', 'n'], 15000);
@@ -443,7 +423,7 @@ export function createReader(client: Client) {
 		return found.map((r) => ({ p: idOf(r.p), n: Number(r.n) })).sort((a, b) => b.n - a.n || order(a.p, b.p));
 	}
 
-	return { hierarchy, recordProps, internal, things, labels, looks, ancestorsOf, membersOf, test, fameOf, keptLists, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, hop, linked, commonProperties };
+	return { things, looks, test, fameOf, keptLists, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, commonProperties };
 }
 
 export type Reader = ReturnType<typeof createReader>;

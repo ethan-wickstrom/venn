@@ -1,7 +1,7 @@
 import { getBit } from './bits.ts';
 import { INSTANCE_OF, keyOf, wd } from './facts.ts';
 import { difference, DOUBT, SURE, tableOf } from './decide.ts';
-import { factText, keptTitle, lowerFirst, plural, predicateText, titleOf as fallbackTitle } from './words.ts';
+import { factText, keptTitle, lowerFirst, predicateText, titleOf as fallbackTitle } from './words.ts';
 import { STATIC_WEIGHTS } from './weights.ts';
 import type { Cell, Change, Column, Command, ItemId, List, Outcome, PropertyId, Question, Row, Suggestion, Table, Thing, View, Zone } from '../contract.ts';
 import type { Choice } from './ask.ts';
@@ -60,7 +60,6 @@ export type Need =
 	| { t: 'looks'; ids: string[] };
 
 const tenths = (p: number) => Math.round(p * 10);
-const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const statementUrl = (item: string, property: string) => `https://www.wikidata.org/wiki/${item}#${property}`;
 
 /** A thing or property whose look has not been read goes by its id. */

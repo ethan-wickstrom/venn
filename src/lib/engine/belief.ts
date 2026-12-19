@@ -1,4 +1,4 @@
-import { getBit, members } from './bits.ts';
+import { members } from './bits.ts';
 import type { Space, ListDef } from './space.ts';
 import type { Answer } from '../contract.ts';
 
