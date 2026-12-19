@@ -6,6 +6,8 @@ import { lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
+import * as S from 'effect/Schema';
+import { decodeNotices } from './runtime-notices.ts';
 
 const types: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.html': 'text/html', '.json': 'application/json', '.txt': 'text/plain' };
 const files = new Set<string>();
@@ -20,14 +22,16 @@ for (const name of readdirSync('build', { recursive: true, encoding: 'utf8' })) 
 	bytes += stat.size;
 }
 assert(bytes < 1_000_000_000);
-const notices: { name: string; text: string }[] = JSON.parse(readFileSync('build/notices.json', 'utf8'));
-const fonts = Object.keys(JSON.parse(readFileSync('package.json', 'utf8')).dependencies).filter(name => name.startsWith('@fontsource-variable/'));
+const notices = decodeNotices(readFileSync('build/notices.json', 'utf8'));
+const manifest = S.Struct({ dependencies: S.Record(S.String, S.NonEmptyString) });
+const { dependencies } = S.decodeSync(S.fromJsonString(manifest))(readFileSync('package.json', 'utf8'));
+const fonts = Object.keys(dependencies).filter(name => name.startsWith('@fontsource-variable/'));
 for (const name of ['effect', '@effect/platform-browser', 'svelte', '@paper-design/shaders', 'vite', 'rolldown', ...fonts]) {
 	assert(notices.some(entry => entry.name === name), `No license for ${name}`);
 }
-for (const entry of notices) assert(entry.text?.trim(), `Empty license for ${entry.name}`);
 assert.deepEqual(readFileSync('build/NOTICE.txt'), readFileSync('node_modules/@paper-design/shaders/NOTICE'));
-const { version } = JSON.parse(readFileSync('build/_app/version.json', 'utf8'));
+const revision = S.Struct({ version: S.NonEmptyString.check(S.isTrimmed()) });
+const { version } = S.decodeSync(S.fromJsonString(revision))(readFileSync('build/_app/version.json', 'utf8'));
 if (process.env.SITE_REVISION) assert.equal(version, process.env.SITE_REVISION);
 console.log(`${version}: ${files.size} files, ${bytes} bytes, ${notices.length} licenses + Paper NOTICE`);
 
