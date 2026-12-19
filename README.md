@@ -4,12 +4,12 @@ Name two things and answer questions about what belongs with them. A worker comp
 
 ## Run it
 
-Use the Bun version pinned by `packageManager` in `package.json` and the Node version in `.node-version`. Bun installs dependencies and runs scripts. The tools keep their Node runtime. The release check uses an existing Chrome installation. Set `CHROME_BIN` if Chrome is outside the macOS default location or Linux `PATH`.
+Use the Bun version pinned by `packageManager` in `package.json` and the Node version in `.node-version`. Bun installs dependencies and runs scripts. The app tools run on Node. Verification also needs Python 3 (standard library only) and Chrome. Set `CHROME_BIN` if Chrome is outside the macOS default location or Linux `PATH`.
 
 ```sh
 bun install --frozen-lockfile
 bun run dev        # the page with hot reload
-bun run verify     # type check, offline tests, static build, and Chrome under /project/
+bun run verify     # type check, Vitest, offline Pages gate, static build, Chrome under /project/
 ```
 
 Use `bun run test` for Vitest. `bun test` selects Bun's own runner. Run `bun run build` to include the Paper Shaders notice through `postbuild`.

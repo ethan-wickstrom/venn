@@ -18,7 +18,8 @@ Adapted from [TigerStyle](https://github.com/tigerbeetle/tigerbeetle/blob/main/d
 
 ## Verify
 
-- Run `bun run verify`. Report what it leaves untested, including live data, hosted routing and release protections. Never refresh recordings to make an assertion pass.
+- Run `bun run verify`. For workflow edits, also run `actionlint .github/workflows/pages.yml`. The offline gate test exercises both jobs with simulated listings, not hosted approval or deployment. Never refresh recordings to make an assertion pass.
+- Keep search, row details and column lookup in separate one-input forms without submit buttons. Let the browser distinguish an IME commit from submission. A synthetic key event cannot verify that distinction.
 - For visual changes, use [fixtures](README.md#fixtures) and inspect desktop and narrow screenshots of the affected states.
 
 ## Effect
