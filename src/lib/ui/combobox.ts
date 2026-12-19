@@ -6,17 +6,18 @@ export interface Answer<Item> {
 	items: Item[];
 }
 
+type Result<Item> = ({ _tag: 'found' } & Answer<Item>) | { _tag: 'failed'; query: string };
+
 export interface State<Item> {
 	text: string;
 	closed: boolean;
-	answer: Answer<Item> | { query: string; failed: true } | null;
+	answer: Result<Item> | null;
 	markedAt: number;
 }
 
 export type Event<Item> =
 	| { _tag: 'typed'; text: string }
-	| { _tag: 'found'; query: string; items: Item[] }
-	| { _tag: 'failed'; query: string }
+	| Result<Item>
 	| { _tag: 'retry' }
 	| { _tag: 'focused' }
 	| { _tag: 'blurred' }
@@ -40,8 +41,14 @@ export const cellsOf = (text: string): string[] =>
 		.map((part) => part.trim())
 		.filter((part) => part !== '');
 
-export const shown = <Item>(box: State<Item>): Answer<Item> | null =>
-	box.closed || !box.answer || 'failed' in box.answer ? null : box.answer;
+export function shown<Item>(box: State<Item>): Answer<Item> | null {
+	if (box.closed || !box.answer) return null;
+	return Match.value(box.answer).pipe(
+		Match.tag('found', ({ query, items }) => ({ query, items })),
+		Match.tag('failed', () => null),
+		Match.exhaustive
+	);
+}
 
 export function arrowStep({ key, isComposing }: Pick<KeyboardEvent, 'key' | 'isComposing'>, open: boolean) {
 	if (isComposing) return null;
@@ -62,15 +69,15 @@ function step<Item>(box: State<Item>, event: Event<Item>): [State<Item>, Effect<
 		}),
 		Match.tag('failed', (event) => {
 			if (event.query !== queryOf(box.text)) return [box, []];
-			return [{ ...box, answer: { query: event.query, failed: true } }, []];
+			return [{ ...box, answer: event }, []];
 		}),
 		Match.tag('retry', () => {
-			if (!box.answer || !('failed' in box.answer)) return [box, []];
+			if (box.answer?._tag !== 'failed') return [box, []];
 			return [{ ...box, answer: null, closed: false }, [{ _tag: 'search', query: box.answer.query }]];
 		}),
 		Match.tag('found', (event) => {
 			if (event.query !== queryOf(box.text)) return [box, []];
-			return [{ ...box, answer: { query: event.query, items: event.items }, markedAt: 0 }, []];
+			return [{ ...box, answer: event, markedAt: 0 }, []];
 		}),
 		Match.tag('focused', () => [{ ...box, closed: false }, []]),
 		Match.tag('blurred', () => [{ ...box, closed: true }, []]),

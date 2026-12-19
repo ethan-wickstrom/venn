@@ -199,7 +199,7 @@
 			<p class="gray foot" role="status">
 				{#if !box.answer}
 					Searching for “{query}”…
-				{:else if 'failed' in box.answer}
+				{:else if box.answer._tag === 'failed'}
 					Search failed. Press Enter to retry or change the name.
 				{:else if box.answer.items.length === 0}
 					No new matches for “{query}”. Try another spelling or a shorter name.
