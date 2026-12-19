@@ -4,7 +4,7 @@ import { STATIC_WEIGHTS } from './weights.ts';
 import { RATING_PROPS } from './static.ts';
 import type { Bits } from './bits.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
-import type { Ancestors, FoundLook, KeptList, Reader } from './wikidata.ts';
+import type { Ancestors, KeptList, Reader } from './wikidata.ts';
 
 const RATINGS = new Set(RATING_PROPS);
 
@@ -92,17 +92,16 @@ export const DEFAULTS: SpaceOptions = {
 
 export async function buildSpace(read: Reader, named: string[], options: Partial<SpaceOptions> = {}, onProgress: OnProgress = () => {}): Promise<Space | Error> {
 	const o = { ...DEFAULTS, ...options };
-	const looked = o.fast ? read.looks(named) : null;
+	const looked = read.looks(named);
 	const categories = !o.categories ? Promise.resolve([])
-		: o.fast ? looked!.then((l) => read.sharedCategories(named, o.categories as 'api' | 'mwapi', 1000, new Map(named.filter((id) => l.get(id)?.title).map((id) => [id, l.get(id)!.title!]))))
-			: read.sharedCategories(named, o.categories);
+		: looked.then((l) => read.sharedCategories(named, o.categories as 'api' | 'mwapi', 1000, new Map(named.filter((id) => l.get(id)?.title).map((id) => [id, l.get(id)!.title!]))));
 	const loaded = await read.things(named);
 	if (loaded instanceof Error) return loaded;
 	const yes = named.map((id) => loaded.get(id)).filter(Boolean) as Known[];
 	onProgress('things', { known: loaded });
 	const values = new Set(yes.flatMap((thing) => [...thing.items.values()].flatMap((s) => [...s])));
-	const anc = await (o.fast ? read.ancestorsAll([...values]) : read.ancestorsOf(values));
-	const shared = await sharedFacts(read, yes, anc, o.fast);
+	const anc = await read.ancestorsAll([...values]);
+	const shared = sharedFacts(yes, anc);
 	onProgress('shared', { known: loaded, shared });
 	const empty: Space = { named, known: loaded, shared, single: new Map(), index: [], at: new Map(), fame: new Map(), has: new Map(), usable: [], lists: [], kinds: [], cost: () => 0, notes: {} };
 	if (!shared.length) return empty;
@@ -110,13 +109,12 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 	const outrightly = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
 	const notableValues = o.obscureBits ? read.notable(shared.filter((f) => f.kind === 'item').map((f) => f.v)) : Promise.resolve(new Set<string>());
 	const listed = new Map(Object.entries(STATIC_WEIGHTS));
+	// fast is always on, but the replays of recorded sessions see the timing of this await's shape, so it stays as it was.
 	const [single, early] = await Promise.all([
-		o.fast ? read.cappedCounts(shared, o.factCap, outrightly, false) : read.singleCounts(shared),
+		o.fast ? read.cappedCounts(shared, o.factCap, outrightly) : read.singleCounts(shared),
 		!o.fast ? read.keptLists([...new Set(shared.filter((f) => f.kind === 'item').map((f) => f.v))], kindsOf(shared)) : Promise.resolve(null),
 	]);
-	const rulesLater = o.fast
-		? read.keptLists([], [], shared.filter((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outrightly(f) || Number.isFinite(single.get(f)))).map((f) => ({ p: f.p, v: (f as ItemFact).v })))
-		: null;
+	const rulesLater = read.keptLists([], [], shared.filter((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outrightly(f) || Number.isFinite(single.get(f)))).map((f) => ({ p: f.p, v: (f as ItemFact).v })));
 	let rules = early ?? [];
 
 	const byProperty = new Map<string, Set<string>>();
@@ -161,6 +159,7 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 	const counted = large.filter((f) => Number.isFinite(sizeOfFact(f)));
 	onProgress('loading', { known: loaded, shared, single, provisional: () => provisional(shared, single, natural, o), seeds: seeds.length });
 
+	// The pairs run only without fast, so kinds is always empty. The awaits stay because the replays of recorded sessions see their timing.
 	const kinds = o.pairs && !o.fast ? large.filter((f) => f.kind === 'item' && f.p === INSTANCE_OF) : [];
 	const conditions = counted.filter((f) => !kinds.includes(f)), pairSizes: PairSize[] = [];
 	let quickFame = new Map<string, number>();
@@ -179,27 +178,19 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 	for (const { facts, n } of pairSizes) if (n > 0 && n <= o.factCap && n <= room) { pairSeeds.push(facts); room -= n; }
 	seeds.push(...pairSeeds);
 	seedMembers.push(...await Promise.all(pairSeeds.map(async (s) => { const m = await read.membersOf(s, o.factCap + 1); return m instanceof Error ? [] : m; })));
-	let joined: Fact[] | null = null;
-	for (let k = 2; !o.fast && seeds.length === 0 && k <= Math.min(counted.length, 5); k++) {
-		const facts = counted.slice(0, k), found = await read.membersOf(facts, o.universeCap + 1, 8000);
-		if (found instanceof Error) break;
-		if (found.length <= o.universeCap) { joined = facts; seeds.push(facts); seedMembers.push(found); break; }
-	}
 	const shelves = await categories;
 	const index = [...new Set([...named, ...seedMembers.flat(), ...samples.flat(), ...shelves.flatMap((c) => c.members)])].sort();
 	const at = new Map(index.map((id, i) => [id, i]));
 	onProgress('testing', { known: loaded, shared, single, things: index.length, index, fame: quickFame });
 
-	const heavy = new Set(shared.filter((f) => !Number.isFinite(sizeOfFact(f))));
-	const namedLooks = looked ? await looked : new Map<string, FoundLook>();
+	const namedLooks = await looked;
 	const [{ bits: has, span: spans, failed }, fame] = await Promise.all([
-		o.fast ? read.testFromThings(shared, index, at, anc, index.length, o.deepTest ? 150 : 0) : read.test(shared, index, at, heavy),
-		o.fast
-			? read.fameOf(index.filter((id) => !quickFame.has(id) && !namedLooks.has(id))).then((rest) => new Map([...rest, ...quickFame, ...[...namedLooks].map(([id, l]): [string, number] => [id, l.fame ?? 0])]))
-			: read.fameOf(index),
+		read.testFromThings(shared, index, at, anc, index.length, o.deepTest ? 150 : 0),
+		read.fameOf(index.filter((id) => !quickFame.has(id) && !namedLooks.has(id))).then((rest) => new Map([...rest, ...quickFame, ...[...namedLooks].map(([id, l]): [string, number] => [id, l.fame ?? 0])])),
 	]);
 	span = spans;
-	if (rulesLater) { rules = await rulesLater; keptValues = new Set(rules.flatMap((r) => r.conditions.map((c) => c.p + '=' + c.v))); }
+	rules = await rulesLater;
+	keptValues = new Set(rules.flatMap((r) => r.conditions.map((c) => c.p + '=' + c.v)));
 	const topics = await notableValues;
 
 	const classes = new Map<string, Fact[]>();
@@ -249,7 +240,7 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 		}
 		return { facts, implied: intent.filter((f) => !facts.includes(f)), set: e, size: sizeOf(e), loaded: true };
 	});
-	const coarse = counted.filter((f) => usable.includes(f) && !(joined && joined.length === 1))
+	const coarse = counted.filter((f) => usable.includes(f))
 		.map((f) => ({ facts: [f], implied: [], set: has.get(f)!, size: sizeOfFact(f), loaded: false }));
 
 	const sharedClasses = shared.filter((f) => f.kind === 'item' && f.p === INSTANCE_OF && !failed.has(f)).sort((a, b) => cost(a) - cost(b));
@@ -355,13 +346,12 @@ const UPPER_ONTOLOGY = new Set([
 	'Q142364219', 'Q142342718', 'Q111360549', 'Q125598382', 'Q141222018',
 ]);
 
-async function sharedFacts(read: Reader, yes: Known[], anc: Ancestors, quick = false): Promise<Fact[]> {
+function sharedFacts(yes: Known[], anc: Ancestors): Fact[] {
 	if (!yes.length) return [];
 	const perThing = yes.map((thing) => factsOf(thing, anc));
 	let shared = [...perThing[0].values()].filter((f) => perThing.every((m) => m.has(keyOf(f))) && !(f.p === INSTANCE_OF && f.t !== 'P279')
 		&& !(f.kind === 'item' && UPPER_ONTOLOGY.has(f.v)));
-	const above = quick ? new Map<string, Map<string, Set<string>>>() : await read.ancestorsOf(new Set(shared.map((f) => f.v)));
-	const isAbove = (t: string, low: string, high: string) => anc.get(t)?.get(low)?.has(high) || above.get(t)?.get(low)?.has(high);
+	const isAbove = (t: string, low: string, high: string) => anc.get(t)?.get(low)?.has(high);
 	shared = shared.filter((f) => !shared.some((g) => g !== f && g.p === f.p && g.t === f.t && isAbove(g.t, g.v, f.v) && !isAbove(g.t, f.v, g.v)));
 	const all: Fact[] = [...shared];
 	for (const p of [...yes[0].years.keys()].filter((q) => yes.every((thing) => thing.years.has(q)))) {

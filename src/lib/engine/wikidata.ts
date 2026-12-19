@@ -1,4 +1,4 @@
-import { chunk, groupsOf, idOf, keyOf, order, patternOf, where, wd, yearOf } from './facts.ts';
+import { chunk, groupsOf, idOf, keyOf, order, where, wd, yearOf } from './facts.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
 import { empty, setBit } from './bits.ts';
 import type { Bits } from './bits.ts';
@@ -170,14 +170,14 @@ export function createReader(client: Client, given: Given = {}) {
 
 	/**
 	 * How many things have each fact, counted only up to cap + 1, so no count costs more than reading cap + 1 rows.
-	 * A count above cap, or one that failed, comes back as Infinity. All facts in a few queries.
+	 * Only the facts `direct` accepts are counted, by their direct statement. A count above cap, one that failed, and
+	 * every other fact come back as Infinity. All facts in a few queries.
 	 */
-	async function cappedCounts(facts: Fact[], cap: number, direct: (f: ItemFact) => boolean = () => false, withPaths = true): Promise<Map<Fact, number>> {
+	async function cappedCounts(facts: Fact[], cap: number, direct: (f: ItemFact) => boolean): Promise<Map<Fact, number>> {
 		const out = new Map<Fact, number>(facts.map((f) => [f, Infinity]));
-		const pattern = (f: Fact) => (f.kind === 'item' && direct(f) ? `?x wdt:${f.p} wd:${f.v} .` : patternOf(f));
-		const quick = facts.filter((f) => f.kind === 'item' && direct(f)), slow = withPaths ? facts.filter((f) => !quick.includes(f)) : [];
-		await Promise.all([...chunk(quick, 60), ...chunk(slow, 15)].map(async (group) => {
-			const branches = group.map((f, i) => `{ { SELECT (COUNT(*) AS ?n) WHERE { { SELECT ?x WHERE { ${pattern(f)} } LIMIT ${cap + 1} } } } BIND(${i} AS ?f) }`).join(' UNION ');
+		const quick = facts.filter((f): f is ItemFact => f.kind === 'item' && direct(f));
+		await Promise.all(chunk(quick, 60).map(async (group) => {
+			const branches = group.map((f, i) => `{ { SELECT (COUNT(*) AS ?n) WHERE { { SELECT ?x WHERE { ?x wdt:${f.p} wd:${f.v} . } LIMIT ${cap + 1} } } } BIND(${i} AS ?f) }`).join(' UNION ');
 			const r = await select(`SELECT ?f ?n WHERE { ${branches} }`, ['f', 'n'], 3500, true);
 			if (r instanceof Error) return;
 			for (const row of r) { const n = Number(row.n); out.set(group[Number(row.f)], n > cap ? Infinity : n); }
@@ -301,7 +301,7 @@ export function createReader(client: Client, given: Given = {}) {
 		return [...new Set((await rows(`SELECT ?x ?n WHERE {\n${where(facts)}\n?x wikibase:sitelinks ?n .\n} ORDER BY DESC(?n) LIMIT ${limit}`, ['x'], 4000, true)).map((r) => idOf(r.x)))];
 	}
 
-	async function test(facts: Fact[], ids: string[], at: Map<string, number>, heavy: Set<Fact> = new Set(), size = ids.length): Promise<Tested> {
+	async function test(facts: Fact[], ids: string[], at: Map<string, number>, size = ids.length): Promise<Tested> {
 		const bits = new Map<Fact, Bits>(facts.map((f) => [f, empty(size)]));
 		const span = new Map<Fact, [number, number]>(), failed = new Set<Fact>();
 		await Promise.all(groupsOf(facts).flatMap((group) => chunk(ids, 3000).map(async (part) => {
@@ -309,8 +309,8 @@ export function createReader(client: Client, given: Given = {}) {
 				const { p, t } = group[0];
 				const byValue = new Map<string, Bits>(group.map((f) => [(f as ItemFact).v, bits.get(f)!]));
 				const wanted = wd(group.map((f) => (f as ItemFact).v));
-				let found = group.some((f) => heavy.has(f)) ? null : await select(`SELECT DISTINCT ?x ?a WHERE { VALUES ?x { ${wd(part)} } VALUES ?a { ${wanted} } ?x wdt:${p}/wdt:${t}* ?a }`, ['x', 'a'], 2500, true);
-				if (found === null || found instanceof Error) {
+				let found = await select(`SELECT DISTINCT ?x ?a WHERE { VALUES ?x { ${wd(part)} } VALUES ?a { ${wanted} } ?x wdt:${p}/wdt:${t}* ?a }`, ['x', 'a'], 2500, true);
+				if (found instanceof Error) {
 					// The endpoint sometimes plans this from the wrong end and runs out of time. Asking for the things' values
 					// first, and then which of those values lie under the wanted ones, is always quick.
 					const held = await select(`SELECT ?x ?m WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${p} ?m }`, ['x', 'm'], 20000);
@@ -381,9 +381,7 @@ export function createReader(client: Client, given: Given = {}) {
 	}
 
 	/** @param most categories with more articles are skipped */
-	async function sharedCategories(ids: string[], route: 'api' | 'mwapi' = 'api', most = 1000, known: Map<string, string> | null = null): Promise<Category[]> {
-		const found = known ? [] : await rows(`SELECT ?x ?title WHERE { VALUES ?x { ${wd(ids)} } ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . }`, ['x', 'title'], 10000);
-		const titles = known ?? new Map<string, string>(found.map((r) => [idOf(r.x), r.title]));
+	async function sharedCategories(ids: string[], route: 'api' | 'mwapi', most: number, titles: Map<string, string>): Promise<Category[]> {
 		if (titles.size < ids.length || ids.length < 2) return [];
 		const quote = (t: string) => '"' + t.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 		const per = new Map<string, Set<string>>();
