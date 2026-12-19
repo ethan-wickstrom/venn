@@ -1,4 +1,4 @@
-import { and, empty as emptyBits, getBit, hash, members, same, setBit, sizeOf, subset } from './bits.ts';
+import { and, empty as emptyBits, getBit, hash, same, setBit, sizeOf, subset } from './bits.ts';
 import { factsOf, INSTANCE_OF, keyOf, keyOfList, order } from './facts.ts';
 import { STATIC_WEIGHTS } from './weights.ts';
 import { RATING_PROPS } from './static.ts';
@@ -8,7 +8,7 @@ import type { Ancestors, Brought, Category, Gap, KeptList, Reader, Tested } from
 
 const RATINGS = new Set(RATING_PROPS);
 
-export interface Kept { label: string; url: string | null; conditions?: Fact[]; narrowed?: boolean }
+export interface Kept { label: string; url: string | null; conditions?: Fact[] }
 
 export type ListParts =
 	| { base: number; props: number; obscure: number; unkept: number; category?: undefined }
@@ -75,7 +75,6 @@ export const DEFAULTS = {
 	obscureBits: 0, // charged for each condition that no kept rule names, beside unkeptBits
 	unkeptBits: 1, // charged for each condition that no Wikipedia list or category states as a rule
 	ratingBits: 20, // charged for each condition on a content rating property (static.js RATING_PROPS)
-	shelfKeep: 0.8, // a shared category is narrowed to the shared class only when that keeps under this share of it
 };
 
 export async function buildSpace(read: Reader, named: string[], onProgress: OnProgress = () => {}): Promise<Space | Error> {
@@ -288,25 +287,35 @@ export function assembleSpace(evidence: Evidence, { seeds, rareFirst, large, cou
 	}).filter((l) => !seen.has(l.key) && seen.add(l.key));
 	const narrowest = [...sharedClasses].sort((a, b) => sizeOfFact(a) - sizeOfFact(b))[0] ?? null;
 	for (const c of shelves) {
-		let set = emptyBits(index.length);
-		for (const id of c.members) if (at.has(id)) setBit(set, at.get(id)!);
+		const set = emptyBits(index.length);
+		for (const id of c.members) setBit(set, at.get(id)!);
 		let best: Fact | null = null, bestHeld = 0;
 		for (const k of sharedClasses) { const held = sizeOf(and(set, has.get(k)!)); if (held > bestHeld || (held === bestHeld && best && sizeOfFact(k) < sizeOfFact(best))) { best = k; bestHeld = held; } }
-		const narrowed = best ? and(set, has.get(best)!) : set;
-		const narrow = sizeOf(narrowed) < DEFAULTS.shelfKeep * sizeOf(set);
-		const variant = narrow ? ' (narrowed)' : '';
-		if (narrow) set = narrowed;
 		const size = sizeOf(set);
 		if (size < enough) continue;
 		const shelf = { title: c.title, url: c.url, size: c.members.length };
-		const near = (l: ListDef) => { if (!l.loaded) return false; const both = sizeOf(and(l.set, set)); return both / (l.size + size - both) >= 0.9; };
-		for (const l of lists) if (!l.memberIds && near(l)) { l.category = shelf; if (!l.kept) { l.kept = { label: c.title, url: c.url, conditions: statedConditions(l), ...(variant ? { narrowed: true } : {}) }; l.group = 'kept'; } }
+		const related = best ? and(set, has.get(best)!) : set;
+		// A broader topic (e.g. discoveries by Galileo) adds little evidence when a
+		// category already names exactly the objects of this kind (the Galilean moons).
+		const broader = best && bestHeld < size && shelves.some((other) =>
+			other.members.length === bestHeld && other.members.every((id) => getBit(related, at.get(id)!)));
+		// Overlap is evidence for a rule, not permission to give it the category’s name or members.
+		for (const list of lists) {
+			if (!list.loaded || list.memberIds) continue;
+			const both = sizeOf(and(list.set, set));
+			if (both / (list.size + size - both) >= 0.9) list.group = 'kept';
+		}
 		const twin = lists.find((l) => l.loaded && !l.memberIds && same(l.set, set));
-		if (twin) continue;
+		if (twin) {
+			twin.category = shelf;
+			twin.kept ??= { label: c.title, url: c.url, conditions: statedConditions(twin) };
+			twin.group = 'kept';
+			continue;
+		}
 		const r = { facts: [], set, size, loaded: true };
 		lists.push({
-			key: 'cat:' + c.title + variant, facts: [], implied: [], set, size, loaded: true, kept: { label: c.title, url: c.url }, kind: best ?? narrowest, group: 'kept', category: shelf,
-			memberIds: variant ? new Set(members(set).map((i) => index[i])) : new Set(c.members), prior: 0, sampling: 0, ranks: ranksOf(r), parts: { base: kindCost + COUNT_BITS[1], props: 0, category: true },
+			key: 'cat:' + c.title, facts: [], implied: [], set, size, loaded: true, kept: { label: c.title, url: c.url }, kind: best ?? narrowest, group: broader ? 'other' : 'kept', category: shelf,
+			memberIds: new Set(c.members), prior: 0, sampling: 0, ranks: ranksOf(r), parts: { base: kindCost + COUNT_BITS[1], props: 0, category: true },
 		});
 	}
 	let more = false;

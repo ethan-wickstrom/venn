@@ -6,7 +6,6 @@ import { STATIC_WEIGHTS } from './weights.ts';
 import { RATING_PROPS } from './static.ts';
 import type { Cell, Change, Column, Command, ItemId, List, Outcome, PropertyId, Question, Row, Suggestion, Table, Thing, View, Zone } from '../contract.ts';
 import type { Choice } from './ask.ts';
-import type { ListClass } from './belief.ts';
 import type { Bits } from './bits.ts';
 import type { Reads } from './cache.ts';
 import type { Ahead, Decision, FullDecision } from './decide.ts';
@@ -65,12 +64,10 @@ const statementUrl = (item: string, property: string) => `https://www.wikidata.o
 /** A thing or property whose look has not been read goes by its id. */
 const namer = (looks: Looks): Name => (id) => (looks.get(id) ? looks.get(id)!.label || (/^P\d+$/.test(id) ? 'property' : 'unnamed thing') : id);
 
-const takesCategoryName = (list: Pick<ListDef, 'kept' | 'facts'>) => !!list.kept && (!list.kept.narrowed || list.facts.some((f) => !(f.kind === 'item' && f.p === INSTANCE_OF)));
-
 function titled(list: Titled, looks: Looks, titleOf: TitleOf | null): Title {
 	const name = namer(looks);
-	if (takesCategoryName(list)) {
-		const title = keptTitle(list.kept!.label);
+	if (list.kept) {
+		const title = keptTitle(list.kept.label);
 		return { title, phrase: `the ${list.size.toLocaleString('en-US')} ${lowerFirst(title)}` };
 	}
 	if (titleOf) {
@@ -236,16 +233,7 @@ function queryOf(space: Space, folded: Folded, state: Decision, columns: ColumnP
 function view(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, last: Command | undefined, loaded: Loaded, wording: Wording, slow: string): View {
 	const { looks } = loaded;
 	const name = namer(looks);
-	const sameTable = new Map<number, ListClass>();
-	for (const c of state.classes) for (const k of c.members) sameTable.set(k, c);
-	const nameOf = (k: number): Title => {
-		const lead = space.lists[k], c = sameTable.get(k);
-		if (takesCategoryName(lead) || !c) return titled(lead, looks, wording.titleOf);
-		const kept = c.members.map((m) => space.lists[m]).find(takesCategoryName);
-		if (kept) return titled(kept, looks, wording.titleOf);
-		for (const m of c.members) { const t = titled(space.lists[m], looks, wording.titleOf); if (t.natural) return t; }
-		return titled(lead, looks, wording.titleOf);
-	};
+	const nameOf = (k: number): Title => titled(space.lists[k], looks, wording.titleOf);
 	const thingOf = (id: ItemId): Thing => ({ id, label: name(id), description: looks.get(id)?.description ?? '', ...(looks.get(id)?.image ? { image: looks.get(id)!.image } : {}) });
 	const { belief, classes } = state;
 	const listOf = (k: number) => space.lists[k];
@@ -256,7 +244,7 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 		const l = listOf(c.lead), t = nameOf(c.lead);
 		const inside = shownClasses.filter((d) => d !== c && subsetOf(l, listOf(d.lead))).map((d) => listOf(d.lead).key);
 		const loaded = l.loaded ? l.size : countBits(l.set);
-		const shelf = l.category ?? c.members.map((k) => listOf(k).category).find(Boolean);
+		const shelf = l.category;
 		const source = shelf ? { label: keptTitle(shelf.title), url: shelf.url, size: shelf.size } : l.kept?.url ? { label: keptTitle(l.kept.label), url: l.kept.url } : null;
 		return { key: l.key, title: t.title, size: l.size, loaded, chance: c.lead === state.guess ? state.guessMass : c.mass, inside, ...(source ? { source } : {}) };
 	});

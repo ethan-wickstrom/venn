@@ -10999,7 +10999,7 @@
 			]
 		}
 	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:Q108916 wd:Q108923 wd:Q135908031 wd:Q13938622 wd:Q15034 wd:Q15037 wd:Q15040 wd:Q15047 wd:Q15050 wd:Q15613 wd:Q15616 wd:Q15629 wd:Q15633 wd:Q15637 wd:Q15643 wd:Q15644 wd:Q15646 wd:Q15655 wd:Q15658 wd:Q15660 wd:Q15662 wd:Q15667 wd:Q16062 wd:Q16081 wd:Q17705 wd:Q17706 wd:Q17707 wd:Q17739 wd:Q17746 wd:Q17751 wd:Q17754 wd:Q17762 wd:Q17782 wd:Q17788 wd:Q17850 wd:Q17857 wd:Q17869 wd:Q17875 wd:Q17882 wd:Q17958 wd:Q19447 wd:Q19454 wd:Q19464 wd:Q19471 wd:Q2565 wd:Q3303 wd:Q3322 wd:Q3332 wd:Q3338 wd:Q3343 wd:Q3352 wd:Q3514088 wd:Q405 wd:Q468973 wd:Q468991 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
+	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:Q108916 wd:Q108923 wd:Q135908031 wd:Q13903 wd:Q13938622 wd:Q15034 wd:Q15037 wd:Q15040 wd:Q15047 wd:Q15050 wd:Q15613 wd:Q15616 wd:Q15629 wd:Q15633 wd:Q15637 wd:Q15643 wd:Q15644 wd:Q15646 wd:Q15655 wd:Q15658 wd:Q15660 wd:Q15662 wd:Q15667 wd:Q16062 wd:Q16081 wd:Q17705 wd:Q17706 wd:Q17707 wd:Q17739 wd:Q17746 wd:Q17751 wd:Q17754 wd:Q17762 wd:Q17782 wd:Q17788 wd:Q17850 wd:Q17857 wd:Q17869 wd:Q17875 wd:Q17882 wd:Q17958 wd:Q194 wd:Q19447 wd:Q19454 wd:Q19464 wd:Q19471 wd:Q2565 wd:Q3132911 wd:Q3303 wd:Q3322 wd:Q3332 wd:Q3338 wd:Q3343 wd:Q3352 wd:Q3514088 wd:Q405 wd:Q468973 wd:Q468991 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
 		"status": 200,
 		"body": {
 			"vars": [
@@ -11012,6 +11012,15 @@
 				"editions"
 			],
 			"rows": [
+				[
+					"http://www.wikidata.org/entity/Q194",
+					"rings of Saturn",
+					null,
+					"Rings of Saturn",
+					"ring system surrounding the planet Saturn",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/PIA17172%20Saturn%20eclipse%20mosaic%20bright%20crop.jpg",
+					"69"
+				],
 				[
 					"http://www.wikidata.org/entity/Q405",
 					"Moon",
@@ -11083,6 +11092,15 @@
 					"smallest of the large moons of Uranus",
 					"http://commons.wikimedia.org/wiki/Special:FilePath/Miranda%20mosaic%20in%20color%20-%20Voyager%202.png",
 					"77"
+				],
+				[
+					"http://www.wikidata.org/entity/Q13903",
+					"Orion Nebula",
+					"NGC 1976",
+					"Orion Nebula",
+					"diffuse nebula",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Orion%20Nebula%20-%20Hubble%202006%20mosaic%2018000.jpg",
+					"81"
 				],
 				[
 					"http://www.wikidata.org/entity/Q15034",
@@ -11479,6 +11497,15 @@
 					"group of satellites orbiting Jupiter",
 					"http://commons.wikimedia.org/wiki/Special:FilePath/Carme%20group%20aei%20orbits%20polar%20plot.svg",
 					"41"
+				],
+				[
+					"http://www.wikidata.org/entity/Q3132911",
+					"phases of Venus",
+					null,
+					"Phases of Venus",
+					"Variations of lighting of the planet's surface",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Phases%20Venus.jpg",
+					"17"
 				],
 				[
 					"http://www.wikidata.org/entity/Q3514088",

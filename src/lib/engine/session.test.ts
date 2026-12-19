@@ -315,6 +315,9 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 			return [healthy, during, next, await last(session.run(answered))] as const;
 		});
 		expect(during.status.phase).not.toBe('error');
+		expect(during.status.partial).toBe('list');
+		expect(next.at(-1)?.status.partial).toBe('list');
+		expect(after.status.partial).toBeUndefined();
 		expect(next[0]!.status.phase).not.toBe('reading');
 		expect(quiet(after)).toEqual(quiet(healthy));
 	});
