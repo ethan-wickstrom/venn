@@ -69,8 +69,7 @@ function show<Ask>(state: State, view: View, work: Work): [State, Effect<Ask>[]]
 function step<Ask>(state: State, event: Event<Ask>): [State, Effect<Ask>[]] {
 	switch (event.t) {
 		case 'asked': {
-			const progress = state.work.t === 'running' ? state.work.progress : null;
-			return [{ ...state, work: { t: 'running', progress } }, [{ t: 'ask', ask: event.ask }]];
+			return [{ ...state, work: { t: 'running', progress: null } }, [{ t: 'ask', ask: event.ask }]];
 		}
 		case 'cleared': {
 			const [cleared, effects] = show<Ask>(state, emptyView, { t: 'idle' });

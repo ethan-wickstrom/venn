@@ -103,7 +103,7 @@ function step(state: State, event: Event): [State, Effect[]] {
 		case 'learned': {
 			const fresh = Object.entries(event.labels).filter(([key]) => state.labels[key] === undefined);
 			const labels = fresh.length > 0 ? { ...Object.fromEntries(fresh), ...state.labels } : state.labels;
-			return same({ ...state, labels, things: knowing(state.things, event.things) });
+			return same({ ...state, labels, things: knowing(state.things, event.things.filter((thing) => thing.label !== thing.id)) });
 		}
 	}
 }

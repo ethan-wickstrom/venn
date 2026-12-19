@@ -10,7 +10,7 @@ import { Live } from './machine.svelte.ts';
 import { peek } from './page/peek.ts';
 import { session, type Named } from './page/session.ts';
 import { showing } from './page/showing.ts';
-import type { Answer, Command, ItemId, ListKey, PropertyId, Suggestion, Thing } from './contract.ts';
+import type { Answer, Command, ItemId, ListKey, PropertyId, Status, Suggestion, Thing } from './contract.ts';
 import { guessOf, labelsIn } from './view.ts';
 
 export type { ShownRow } from './page/showing.ts';
@@ -116,7 +116,7 @@ export class Page {
 	named = $derived(
 		namedIn(this.commands).map(
 			(id): Thing =>
-				this.view.named.find((thing) => thing.id === id) ??
+				this.view.named.find((thing) => thing.id === id && thing.label !== id) ??
 				this.#session.state.things.get(id) ?? { id, label: this.labels[id] ?? id, description: '' }
 		)
 	);
@@ -124,9 +124,14 @@ export class Page {
 	asked = $derived(askedIn(this.commands));
 	guess = $derived(guessOf(this.view));
 	/** What the engine says it is doing, or else what its last View says. */
-	status = $derived.by(() => {
+	status = $derived.by((): Status => {
 		const { work, view } = this.#showing.state;
-		return (work.t === 'running' ? work.progress : null) ?? view.status;
+		if (work.t !== 'running') return view.status;
+		if (work.progress) return work.progress;
+		if (this.named.length === 1) return { phase: 'naming', note: `Name one more thing on the same list as ${this.named[0]!.label}.` };
+		if (this.named.length >= 2 && (view.named.length !== this.named.length || this.named.some((thing, i) => view.named[i]?.id !== thing.id) || view.status.phase === 'error'))
+			return { phase: 'reading', note: 'Looking for shared facts.' };
+		return view.status;
 	});
 
 	start(opening: Opening): void {

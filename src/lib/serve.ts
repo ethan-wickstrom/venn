@@ -24,7 +24,10 @@ async function run(session: Session, id: number, commands: Command[], stop: Abor
 	for await (const view of result) {
 		if (stop.aborted) return;
 		if (held) post({ type: 'view', id, view: held, done: false });
-		held = view;
+		if (view.status.phase === 'reading') {
+			post({ type: 'view', id, view, done: false });
+			held = undefined;
+		} else held = view;
 	}
 	if (stop.aborted) return;
 	if (held) post({ type: 'view', id, view: held, done: true });

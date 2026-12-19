@@ -64,7 +64,7 @@
 </script>
 
 {#if reading}
-	<div class="work" style:--rise="{LINE.rise}px" style:--enter="{LINE.enter}ms">
+	<div class="work" role="status" style:--rise="{LINE.rise}px" style:--enter="{LINE.enter}ms">
 		<ol class="log" aria-label="Steps so far">
 			{#each reading.log as entry (entry.key)}
 				<li><span>{entry.text}</span>{#if entry.ms >= 50}<span class="time">{seconds(entry.ms)}</span>{/if}</li>

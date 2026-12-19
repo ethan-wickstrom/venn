@@ -57,6 +57,7 @@
 	const moving = $derived(!prefersReducedMotion.current);
 	const view = $derived(page.view);
 	const columns = $derived(view.table.columns);
+	const lastCommand = $derived(page.commands.at(-1));
 	const rows = $derived(moving ? page.rows : page.rows.filter((row) => !row.leaving));
 	const live = $derived(page.rows.filter((row) => !row.leaving && row.zone !== 'out'));
 	const ORDER: Record<Zone, number> = { yours: 0, sure: 1, doubt: 2, out: 3 };
@@ -275,6 +276,10 @@
 		{/if}
 	</div>
 
+	{#if page.pending && lastCommand?.t === 'column'}
+		{@const property = lastCommand.property}
+		<p role="status">Loading {[...offered, ...columns].find((column) => column.property === property)?.label ?? 'column values'}…</p>
+	{/if}
 	{#if adding && offered.length > 0}
 		<div class="adding" transition:unfold>
 			<label class="sr-only" for="{id}-find">Find a detail to add as a column</label>

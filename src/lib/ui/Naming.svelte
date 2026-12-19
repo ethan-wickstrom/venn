@@ -177,8 +177,8 @@
 				<button type="button" class="tap" aria-describedby="try" onclick={() => tryExample(example)}>{example.label}</button>
 			{/each}
 		</p>
-	{:else if phase === 'naming'}
-		<p class="gray">{page.status.note}</p>
+	{:else if phase === 'naming' && count === 1}
+		<p class="gray">Name one more thing on the same list as {page.named[0]?.label}.</p>
 	{:else if phase === 'nothing'}
 		<p>{nothingNote}</p>
 	{:else if phase === 'error'}

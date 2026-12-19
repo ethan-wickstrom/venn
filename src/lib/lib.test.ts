@@ -352,6 +352,17 @@ describe('the table rows', () => {
 });
 
 describe('the protocol', () => {
+	it('delivers reading progress before the next network response', async () => {
+		const posted: FromWorker[] = [];
+		const reading: View = { ...view('Reading'), status: { phase: 'reading', note: 'Reading' } };
+		const session: Session = { search: () => [], async *run() {
+			yield reading;
+			expect(posted).toEqual([{ type: 'view', id: 1, view: reading, done: false }]);
+			yield view('Ready');
+		} };
+		await serve(session)({ type: 'session', id: 1, commands: [] }, (message) => posted.push(message));
+		expect(posted.at(-1)).toMatchObject({ type: 'view', done: true });
+	});
 	it('marks only the last view of a session as done and echoes the request id', async () => {
 		const posted: FromWorker[] = [];
 		await serve(createSession({ pace: 0 }))({ type: 'session', id: 7, commands: scenes.asking!.commands }, (m) => posted.push(m));
