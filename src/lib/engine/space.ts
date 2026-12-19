@@ -51,7 +51,7 @@ interface KeptBy { rule: KeptList; leads: Fact[]; set: Bits; conditionLeads: Fac
 export interface SpaceOptions {
 	factCap: number; universeCap: number; readingCap: number; pairs: boolean; loadOrder: 'rare' | 'natural'; prior: 'lists' | 'kept';
 	keptBits: number; mixedBits: number; alpha: number; generalized: number; generalizedAlways: boolean; vagueBits: number; keptBonus: number;
-	sampling: 'uniform' | 'fame' | 'rank'; uniformShare: number; dropTiny: boolean; categories: false | 'api' | 'mwapi';
+	uniformShare: number; dropTiny: boolean; categories: false | 'api' | 'mwapi';
 	fast: boolean; deepTest: boolean; categoryBits: number; tinyBits: number; obscureBits: number; unkeptBits: number; ratingBits: number; shelfKeep: number;
 }
 
@@ -73,11 +73,9 @@ export const DEFAULTS: SpaceOptions = {
 	generalizedAlways: true, // charge those bits for a value reached through subclass too, e.g. an award's superclass
 	vagueBits: 0, // bits for a condition too common to count, e.g. "award received: concrete object"
 	keptBonus: 8, // for loading order only: bits taken off a fact that some kept rule uses
-	// How named things are drawn from a list: 'uniform' (Tenenbaum's size principle), 'fame' (in proportion to Wikipedia
-	// editions), or 'rank': mostly the best-known members first, the r-th best known with weight 1/r, and with a small
-	// share (uniformShare) drawn uniformly. Under 'rank' two famous films are as likely from 40 films as from 8, as long
-	// as they are among the best known of each, which is what people do when they name a few things (D4).
-	sampling: 'rank',
+	// How named things are drawn from a list: mostly the best-known members first, the r-th best known with weight 1/r,
+	// and with a small share (uniformShare) drawn uniformly. So two famous films are as likely from 40 films as from 8, as
+	// long as they are among the best known of each, which is what people do when they name a few things (D4).
 	uniformShare: 0.1,
 	dropTiny: true, // leave out lists that hold nothing beyond the named things
 	categories: 'api', // also take lists from the Wikipedia categories all named things share: false, 'api' or 'mwapi'
@@ -202,12 +200,11 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 
 	const heavy = new Set(shared.filter((f) => !Number.isFinite(sizeOfFact(f))));
 	const namedLooks = looked ? await looked : new Map<string, FoundLook>();
-	const [{ bits: has, span: spans, failed }, fame, sums] = await Promise.all([
+	const [{ bits: has, span: spans, failed }, fame] = await Promise.all([
 		o.fast ? read.testFromThings(shared, index, at, anc, index.length, o.deepTest ? 150 : 0) : read.test(shared, index, at, heavy),
 		o.fast
 			? read.fameOf(index.filter((id) => !quickFame.has(id) && !namedLooks.has(id))).then((rest) => new Map([...rest, ...quickFame, ...[...namedLooks].map(([id, l]): [string, number] => [id, l.fame ?? 0])]))
 			: read.fameOf(index),
-		o.sampling === 'fame' ? Promise.all(counted.map((f) => read.fameSum(f))) : Promise.resolve([]),
 	]);
 	span = spans;
 	if (rulesLater) { rules = await rulesLater; keptValues = new Set(rules.flatMap((r) => r.conditions.map((c) => c.p + '=' + c.v))); }
@@ -292,16 +289,8 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 		return hits[0] ? { label: hits[0].rule.label, url: hits[0].rule.url, conditions: hits[0].conditionFacts } : null;
 	};
 
-	const weightOf = (r: Extent) => {
-		if (o.sampling !== 'fame') return r.size;
-		if (r.loaded) { let w = 0; for (const i of members(r.set)) w += (fame.get(index[i]) ?? 0) + 1; return w; }
-		const c = counted.indexOf(r.facts[0]);
-		return sums[c] ?? r.size + samples[c].reduce((sum, id) => sum + (fame.get(id) ?? 0), 0);
-	};
-	const namedWeight = (id: string) => (o.sampling === 'fame' ? (fame.get(id) ?? 0) + 1 : 1);
 	const better = named.map((id) => { const f = fame.get(id) ?? 0, b = emptyBits(index.length); for (let i = 0; i < index.length; i++) if ((fame.get(index[i]) ?? 0) > f) setBit(b, i); return b; });
 	const ranksOf = (r: Extent) => better.map((b) => { const rank = 1 + sizeOf(and(r.set, b)); return !r.loaded && rank > 40 ? Math.max(41, r.size / 2) : rank; });
-	const samplingBits = (r: Extent) => (o.sampling === 'rank' ? 0 : named.reduce((sum, id) => sum + Math.log2(weightOf(r) / namedWeight(id)), 0));
 	const enough = o.dropTiny ? named.length + 1 : 1;
 
 	const obscure = (f: Fact) => f.kind === 'item' && f.p !== INSTANCE_OF && !topics.has(f.v) && !isKeptValue(f);
@@ -322,7 +311,7 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 		const group = kept ? 'kept' : conditions.length && conditions.every(isKeptValue) ? 'mixed' : 'other';
 		const parts = partsOf(kept ? kept.conditions : statedConditions(r));
 		const prior = o.prior !== 'kept' ? r.facts.reduce((s, f) => s + cost(f), 0) + kindBits(r) : 0;
-		return { key: keyOfList(r.facts), facts: r.facts, implied: r.implied, set: r.set, size: r.size, loaded: r.loaded, prior, sampling: samplingBits(r), ranks: ranksOf(r), parts, kept, kind: kindOf(r), group };
+		return { key: keyOfList(r.facts), facts: r.facts, implied: r.implied, set: r.set, size: r.size, loaded: r.loaded, prior, sampling: 0, ranks: ranksOf(r), parts, kept, kind: kindOf(r), group };
 	}).filter((l) => !seen.has(l.key) && seen.add(l.key));
 	const narrowest = [...sharedClasses].sort((a, b) => sizeOfFact(a) - sizeOfFact(b))[0] ?? null;
 	for (const c of shelves) {
@@ -345,7 +334,7 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 		const r = { facts: [], set, size, loaded: true };
 		lists.push({
 			key: 'cat:' + c.title + variant, facts: [], implied: [], set, size, loaded: true, kept: { label: c.title, url: c.url }, kind: best ?? narrowest, group: 'kept', category: shelf,
-			memberIds: variant ? new Set(members(set).map((i) => index[i])) : new Set(c.members), prior: 0, sampling: samplingBits(r), ranks: ranksOf(r), parts: { base: kindCost + COUNT_BITS[1], props: 0, category: true },
+			memberIds: variant ? new Set(members(set).map((i) => index[i])) : new Set(c.members), prior: 0, sampling: 0, ranks: ranksOf(r), parts: { base: kindCost + COUNT_BITS[1], props: 0, category: true },
 		});
 		}
 	}
@@ -416,10 +405,8 @@ export function price(lists: ListDef[], o: SpaceOptions) {
 		const z = Math.log2(lists.reduce((sum, l) => sum + 2 ** (low - l.prior), 0));
 		for (const l of lists) l.prior = l.prior - low + z;
 	}
-	if (o.sampling === 'rank') {
-		const harmonic = (n: number) => (n < 1 ? 1 : Math.log(n) + 0.5772 + 1 / (2 * n));
-		for (const l of lists) l.sampling = l.ranks.reduce((sum, rank) => sum - Math.log2(o.uniformShare / l.size + (1 - o.uniformShare) / (rank * harmonic(l.size))), 0);
-	}
+	const harmonic = (n: number) => (n < 1 ? 1 : Math.log(n) + 0.5772 + 1 / (2 * n));
+	for (const l of lists) l.sampling = l.ranks.reduce((sum, rank) => sum - Math.log2(o.uniformShare / l.size + (1 - o.uniformShare) / (rank * harmonic(l.size))), 0);
 }
 
 function provisional(shared: Fact[], single: Map<Fact, number>, natural: (f: Fact) => number, o: SpaceOptions): ProvisionalList[] {

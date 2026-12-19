@@ -359,11 +359,6 @@ export function createReader(client: Client, given: Given = {}) {
 		return out;
 	}
 
-	async function fameSum(f: Fact): Promise<number | null> {
-		const r = await select(`SELECT (SUM(?n) AS ?s) WHERE { { SELECT DISTINCT ?x WHERE { ${patternOf(f)} } } ?x wikibase:sitelinks ?n }`, [], 3000, true);
-		return r instanceof Error ? null : Number(r[0]?.s ?? 0);
-	}
-
 	// Wikipedia's list articles state what they list ("is a list of" a class, P360) and its category items state what
 	// they contain ("category contains", P4224), each with qualifiers for the conditions, e.g. "Category:Films directed
 	// by Ridley Scott" contains films with director Ridley Scott. These rules are lists that people made.
@@ -563,7 +558,7 @@ export function createReader(client: Client, given: Given = {}) {
 		return found.map((r) => ({ p: idOf(r.p), n: Number(r.n) })).sort((a, b) => b.n - a.n || order(a.p, b.p));
 	}
 
-	return { hierarchy, recordProps, listWeights, internal, things, labels, looks, ancestorsOf, count, sizesOf, singleCounts, membersOf, famous, test, fameOf, fameSum, keptLists, notable, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, hop, linked, commonProperties };
+	return { hierarchy, recordProps, listWeights, internal, things, labels, looks, ancestorsOf, count, sizesOf, singleCounts, membersOf, famous, test, fameOf, keptLists, notable, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, hop, linked, commonProperties };
 }
 
 export type Reader = ReturnType<typeof createReader>;
