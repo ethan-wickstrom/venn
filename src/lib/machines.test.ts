@@ -220,6 +220,30 @@ describe('the page', () => {
 		question: { kind: 'closing', list: 'moons', text: 'Is this your whole list?' }
 	});
 
+	it('withdraws the gas giants result as soon as Earth joins Jupiter and Saturn', () => {
+		const { page, runs } = world();
+		const pair = [thing('Q319', 'Jupiter'), thing('Q193', 'Saturn')];
+		const three = [...pair, thing('Q2', 'Earth')];
+		page.begin(pair.map((thing) => ({ thing, cells: [] })));
+		runs[0]!.view(viewOf(pair.map(({ id }) => row(id, 'yours')), {
+			named: pair, shared: [{ label: 'are gas giants', count: 2 }], guess: 'giants',
+			lists: [{ ...lists[0]!, key: 'giants', title: 'Gas giants' }], question: asking.question
+		}), true);
+		expect(page.guess?.title).toBe('Gas giants');
+		page.name(three[2]!, []);
+		const pending = () => {
+			expect(page.named).toEqual(three);
+			expect([page.pending, page.status.phase]).toEqual([true, 'reading']);
+			expect([page.guess, page.view.shared, page.view.question, page.rows]).toEqual([undefined, [], null, []]);
+		};
+		pending();
+		runs[1]!.view(viewOf([], { named: three, status: { phase: 'reading', note: 'Checking' } }), false);
+		pending();
+		runs[1]!.view(viewOf(three.map(({ id }) => row(id, 'yours')), {
+			named: three, lists: [{ ...lists[0]!, key: 'planets', title: 'Planets', size: 8 }], guess: 'planets'
+		}), true);
+		expect([page.pending, page.guess?.size, page.rows.length]).toEqual([false, 8, 3]);
+	});
 	it('writes each change to the address, asks the engine, and shows the View that comes back', () => {
 		const { page, runs, written } = world();
 		page.name(io, ['1610']);

@@ -129,7 +129,7 @@ export class Page {
 		if (work.t !== 'running') return view.status;
 		if (work.progress) return work.progress;
 		if (this.named.length === 1) return { phase: 'naming', note: `Name one more thing on the same list as ${this.named[0]!.label}.` };
-		if (this.named.length >= 2 && (view.named.length !== this.named.length || this.named.some((thing, i) => view.named[i]?.id !== thing.id) || view.status.phase === 'error'))
+		if (this.named.length >= 2 && (view.status.phase === 'empty' || view.status.phase === 'error'))
 			return { phase: 'reading', note: 'Looking for shared facts.' };
 		return view.status;
 	});
@@ -246,6 +246,8 @@ export class Page {
 	}
 	#run(commands: Command[]): void {
 		this.#peek.send({ t: 'left' });
-		this.#showing.send(commands.length === 0 ? { t: 'cleared' } : { t: 'asked', ask: commands });
+		const ids = namedIn(commands);
+		const replace = ids.length !== this.view.named.length || ids.some((id, i) => this.view.named[i]?.id !== id);
+		this.#showing.send(commands.length === 0 ? { t: 'cleared' } : { t: 'asked', ask: commands, replace });
 	}
 }

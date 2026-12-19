@@ -30,13 +30,14 @@
 	let lastSpoken = '';
 
 	const ready = $derived(page.guess !== undefined && page.view.status.phase !== 'reading');
-	let started = $state(untrack(() => ready));
+	let entered = $state(untrack(() => ready));
+	const started = $derived(ready && entered);
 	$effect(() => {
 		const next = ready;
 		untrack(() => {
-			if (next === started) return;
+			if (next === entered) return;
 			const swap = async () => {
-				started = next;
+				entered = ready;
 				await tick();
 			};
 			if (document.startViewTransition && !still()) document.startViewTransition(swap);

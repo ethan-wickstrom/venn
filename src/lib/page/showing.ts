@@ -23,7 +23,7 @@ export interface State {
 
 /** `Ask` is whatever the engine is to be asked. This machine only hands it on. */
 export type Event<Ask> =
-	| { t: 'asked'; ask: Ask }
+	| { t: 'asked'; ask: Ask; replace?: boolean }
 	| { t: 'cleared' }
 	| { t: 'viewed'; view: View; done: boolean }
 	| { t: 'failed'; message: string }
@@ -69,7 +69,8 @@ function show<Ask>(state: State, view: View, work: Work): [State, Effect<Ask>[]]
 function step<Ask>(state: State, event: Event<Ask>): [State, Effect<Ask>[]] {
 	switch (event.t) {
 		case 'asked': {
-			return [{ ...state, work: { t: 'running', progress: null } }, [{ t: 'ask', ask: event.ask }]];
+			const current = event.replace ? { ...state, view: emptyView, rows: [], fresh: new Set<ItemId>() } : state;
+			return [{ ...current, work: { t: 'running', progress: null } }, [{ t: 'ask', ask: event.ask }]];
 		}
 		case 'cleared': {
 			const [cleared, effects] = show<Ask>(state, emptyView, { t: 'idle' });
