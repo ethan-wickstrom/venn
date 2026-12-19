@@ -50,7 +50,7 @@ interface KeptBy { rule: KeptList; leads: Fact[]; set: Bits; conditionLeads: Fac
 
 export interface SpaceOptions {
 	factCap: number; universeCap: number; readingCap: number; pairs: boolean;
-	keptBits: number; mixedBits: number; alpha: number; generalized: number; generalizedAlways: boolean; vagueBits: number; keptBonus: number;
+	keptBits: number; mixedBits: number; alpha: number; generalized: number; vagueBits: number; keptBonus: number;
 	uniformShare: number; dropTiny: boolean;
 	fast: boolean; categoryBits: number; tinyBits: number; obscureBits: number; unkeptBits: number; ratingBits: number; shelfKeep: number;
 }
@@ -67,8 +67,7 @@ export const DEFAULTS: SpaceOptions = {
 	keptBits: 3,
 	mixedBits: 2,
 	alpha: 0.1, // how strongly a property's use in Wikipedia's rules decides the cost of a condition
-	generalized: 2, // bits for a condition the named things reach only through a hierarchy other than subclass
-	generalizedAlways: true, // charge those bits for a value reached through subclass too, e.g. an award's superclass
+	generalized: 2, // bits for a condition the named things reach only through a hierarchy, e.g. an award's superclass
 	vagueBits: 0, // bits for a condition too common to count, e.g. "award received: concrete object"
 	keptBonus: 8, // for loading order only: bits taken off a fact that some kept rule uses
 	// How named things are drawn from a list: mostly the best-known members first, the r-th best known with weight 1/r,
@@ -139,7 +138,7 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 		const uses = f.p === INSTANCE_OF ? 1500 : listed.get(f.p) ?? 0;
 		let rest = Math.log2(Math.max(1, perProperty.get(f.p) ?? 1));
 		if (f.kind === 'year') { const [lo, hi] = span.get(f) ?? [f.lo, f.hi]; const y = hi - lo + 1; rest += Math.log2(Math.max(2, (y * (y + 1)) / 2)); }
-		else if (!outright(f) && (f.t !== 'P279' || o.generalizedAlways)) rest += o.generalized;
+		else if (!outright(f)) rest += o.generalized;
 		if (!Number.isFinite(sizeOfFact(f))) rest += o.vagueBits;
 		if (RATINGS.has(f.p)) rest += o.ratingBits;
 		return { props: Math.log2(conditionUses / (uses + 1)), rest };
