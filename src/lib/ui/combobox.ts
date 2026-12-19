@@ -74,6 +74,7 @@ function step<Item>(box: State<Item>, event: Event<Item>): [State<Item>, Effect<
 		case 'pointed':
 			return [{ ...box, markedAt: event.at }, []];
 		case 'picked':
+			if (!shown(box)?.items.includes(event.item)) return [box, []];
 			return [{ ...box, text: '', answer: null }, [{ t: 'unsearch' }, { t: 'pick', item: event.item, cells: cellsOf(box.text) }]];
 		case 'dismissed':
 			return shown(box) ? [{ ...box, closed: true }, []] : step(box, { t: 'typed', text: '' });

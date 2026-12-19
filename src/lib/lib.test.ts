@@ -498,6 +498,13 @@ describe('the combobox', () => {
 		const failed = play([{ t: 'failed', query: 'tiger' }], waiting);
 		expect(step(failed, { t: 'retry' })).toEqual([waiting, [{ t: 'search', query: 'tiger' }]]);
 	});
+	it('rejects a stale pointer selection and out-of-order replies through rapid edits', () => {
+		const waiting = play([typed('Berlin'), found('Berlin', 'Berlin'), typed('P'), typed('Paris'), typed('Tokyo')]);
+		expect(step(waiting, { t: 'picked', item: 'Berlin' })).toEqual([waiting, []]);
+		const empty = play([found('Tokyo'), found('Paris', 'Paris'), found('Berlin', 'Berlin')], waiting);
+		expect(shown(empty)).toEqual({ query: 'Tokyo', items: [] });
+		expect(step(empty, { t: 'picked', item: 'Berlin' })).toEqual([empty, []]);
+	});
 	it('shows only an answer to the current text', () => {
 		const waiting = play([typed('al')]);
 		expect(shown(play([found('a', 'Aachen')], waiting))).toBeNull();

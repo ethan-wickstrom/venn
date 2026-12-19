@@ -47,15 +47,19 @@
 	let input: HTMLInputElement | undefined = $state();
 	let listbox: HTMLUListElement | undefined = $state();
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	let generation = 0;
 
 	const live = new Live(combobox<Suggestion>(), (effect, send) => {
 		switch (effect.t) {
-			case 'search':
+			case 'search': {
+				const request = ++generation;
 				timer = setTimeout(() => search(effect.query,
-					(items) => send({ t: 'found', query: effect.query, items }),
-					() => send({ t: 'failed', query: effect.query })), WAIT);
+					(items) => { if (request === generation) send({ t: 'found', query: effect.query, items }); },
+					() => { if (request === generation) send({ t: 'failed', query: effect.query }); }), WAIT);
 				return;
+			}
 			case 'unsearch':
+				generation++;
 				clearTimeout(timer);
 				return;
 			case 'reveal':
@@ -105,6 +109,7 @@
 			await sleep(50);
 			if (mine !== demo) return false;
 		}
+		generation++;
 		const items = list?.items ?? [];
 		let at = items.findIndex((item) => item.id === wanted.id);
 		if (at < 0) {
@@ -114,7 +119,9 @@
 		send({ t: 'pointed', at });
 		await sleep(DEMO.look);
 		if (mine !== demo) return false;
-		send({ t: 'picked', item: wanted });
+		const item = list?.items.find((item) => item.id === wanted.id);
+		if (!item) return false;
+		send({ t: 'picked', item });
 		return true;
 	}
 
