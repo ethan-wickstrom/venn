@@ -49,7 +49,7 @@ interface PairSize { facts: Fact[]; n: number }
 interface KeptBy { rule: KeptList; leads: Fact[]; set: Bits; conditionLeads: Fact[]; conditionFacts: ItemFact[] }
 
 export interface SpaceOptions {
-	factCap: number; universeCap: number; readingCap: number; pairs: boolean; loadOrder: 'rare' | 'natural';
+	factCap: number; universeCap: number; readingCap: number; pairs: boolean;
 	keptBits: number; mixedBits: number; alpha: number; generalized: number; generalizedAlways: boolean; vagueBits: number; keptBonus: number;
 	uniformShare: number; dropTiny: boolean; categories: false | 'api' | 'mwapi';
 	fast: boolean; deepTest: boolean; categoryBits: number; tinyBits: number; obscureBits: number; unkeptBits: number; ratingBits: number; shelfKeep: number;
@@ -60,7 +60,6 @@ export const DEFAULTS: SpaceOptions = {
 	universeCap: 1500, // at most this many things are loaded in all
 	readingCap: 3000, // at most this many candidate lists are kept
 	pairs: true, // also load each shared class joined with one other large fact
-	loadOrder: 'natural', // 'rare': rarest facts first (the first engine); 'natural': the most natural facts first
 	// The prior favors lists people keep on Wikipedia. A list costs what it takes to state it (its kind, how many conditions, and each condition), less
 	// a bonus when people made such a list: keptBits when a Wikipedia list or category states its rule, mixedBits when each
 	// of its conditions appears in some such rule (an intersection of two categories, as in QUEST). The costs are then
@@ -153,9 +152,7 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 	const natural = (f: Fact) => (f.kind === 'item' && f.p === INSTANCE_OF ? kindCost : conditionCost(f) - (isKeptValue(f) ? o.keptBonus : 0));
 
 	const sizeOfFact = (f: Fact) => single.get(f) ?? Infinity;
-	const loadFirst = o.loadOrder === 'rare'
-		? [...shared].sort((a, b) => sizeOfFact(a) - sizeOfFact(b) || 0)
-		: [...shared].sort((a, b) => natural(a) - natural(b) || sizeOfFact(a) - sizeOfFact(b) || order(keyOf(a), keyOf(b)));
+	const loadFirst = [...shared].sort((a, b) => natural(a) - natural(b) || sizeOfFact(a) - sizeOfFact(b) || order(keyOf(a), keyOf(b)));
 	const rareFirst = [...shared].sort((a, b) => sizeOfFact(a) - sizeOfFact(b) || 0);
 	let room = o.universeCap;
 	const seeds: Fact[][] = [];
@@ -176,9 +173,7 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 			for (const [f, n] of await read.sizesOf(facts as ItemFact[], `?x wdt:${kind.p}/wdt:${(kind as ItemFact).t}* wd:${(kind as ItemFact).v} .`)) if (n > 0 && Number.isFinite(n)) pairSizes.push({ facts: [kind, f], n });
 		}))),
 	]);
-	const pairOrder = o.loadOrder === 'rare'
-		? (x: PairSize, y: PairSize) => x.n - y.n || order(keyOf(x.facts[1]), keyOf(y.facts[1])) || order(keyOf(x.facts[0]), keyOf(y.facts[0]))
-		: (x: PairSize, y: PairSize) => natural(x.facts[1]) - natural(y.facts[1]) || x.n - y.n || order(keyOf(x.facts[1]), keyOf(y.facts[1])) || order(keyOf(x.facts[0]), keyOf(y.facts[0]));
+	const pairOrder = (x: PairSize, y: PairSize) => natural(x.facts[1]) - natural(y.facts[1]) || x.n - y.n || order(keyOf(x.facts[1]), keyOf(y.facts[1])) || order(keyOf(x.facts[0]), keyOf(y.facts[0]));
 	pairSizes.sort(pairOrder);
 	const pairSeeds: Fact[][] = [];
 	for (const { facts, n } of pairSizes) if (n > 0 && n <= o.factCap && n <= room) { pairSeeds.push(facts); room -= n; }
