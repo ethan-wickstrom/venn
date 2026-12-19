@@ -87,13 +87,14 @@ The next question is the one expected to do the most to tell apart lists that wo
 ## Files
 
 - `index.ts` is the entry point.
-- `session.ts` keeps what has been read and emits Views.
+- `session.ts` carries out every read, keeps what was read, and emits Views. `cache.ts` is what it keeps them in: each key is read once.
+- `parse.ts` reads a network answer into a type the engine owns.
 - `fold.ts` folds the commands into the named things, the answers and the columns.
 - `space.ts` builds the candidate lists for one set of named things, with their priors.
 - `belief.ts` turns answers into chances.
 - `ask.ts` chooses the next question.
 - `decide.ts` works out the guess, the phase and each answer's outcome.
-- `view.ts` builds the View, the table, the columns and the query.
+- `view.ts` builds the View, the table, the columns and the query from what was read. It reads nothing itself: `needs` says what a View still waits for, as data, and the session reads it.
 - `words.ts` words facts and lists when the page gives no `titleOf`.
 - `wikidata.ts` holds every query the engine sends. `net.ts` sends them.
 - `facts.ts` and `bits.ts` are small pure helpers. `md5.ts` builds picture addresses.
