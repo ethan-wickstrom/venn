@@ -4,7 +4,7 @@ import type { FromWorker, ToWorker } from '../contract.ts';
 import type { Page } from '../page.svelte.ts';
 import { scenes, sceneView } from './scenes.ts';
 
-async function until(condition: () => boolean, description: string) {
+export async function until(condition: () => boolean, description: string) {
 	const start = performance.now();
 	while (!condition()) {
 		if (performance.now() - start > 3000) throw new Error(description);
@@ -15,7 +15,7 @@ async function until(condition: () => boolean, description: string) {
 
 const visible = (selector: string) => !!document.querySelector(selector)?.checkVisibility({ visibilityProperty: true });
 
-async function download() {
+export async function download() {
 	const files: Promise<string>[] = [];
 	function capture({ target }: MouseEvent) {
 		if (target instanceof HTMLAnchorElement && target.download.endsWith('.csv')) {

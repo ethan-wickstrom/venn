@@ -18,6 +18,16 @@ const suggestions = await session.search('Ali', ['Q184843']);
 
 `run(commands, stop, retry)` streams Views. The last View ends this run, even if `status.partial` reports missing reads or `status.limit` reports a sample or unmatched articles. Neither a successful read nor confirmation proves that the source covers the intended set. An optional `AbortSignal` stops the run at its next step. Ignore late replies by request ID, as `../serve.ts` does. A retry joins an active refresh rather than returning the cached partial space.
 
+**Recovery contract.** The engine reports missing reads. The page keeps a partial `nothing` pending, including intermediate messages. Only the final failure starts one foreground retry of the same commands. Show its first usable result even if partial, or an error if still inconclusive. A background repair must not replace a question already on screen. Answer the displayed subject and confirm only the selected list key. Neither action repairs missing reads: carry the current list warning through confirmation and both exports until the engine returns a result without those gaps.
+
+To replay this boundary, open a fresh `npm run dev` page in Chromium with clipboard permissions. Run the following in the console, then reload the root URL and repeat with `'recovered'`. Each run writes the clipboard and downloads a CSV.
+
+```js
+await (await import('/src/lib/fixtures/check-recovery.ts')).checkRecovery(listPage, 'partial')
+```
+
+The test reproduces the observed message sequence with recorded Io and Europa reads, not live film data. One worker runs the engine from naming through confirmation. It injects HTTP failures and skips network backoff. Only the partial run continues to refuse the P4224 read. An unexpected request fails the check. The control tests recovery of these reads, not completeness of Wikidata.
+
 `search(text, named)` combines English Wikipedia and Wikidata search, omitting items already named. Only cached facts and labels contribute to shared-fact hints and ranking. A keystroke never waits for a graph query.
 
 The platform is required: `fetch` sends every request, and `wait` is the pause before a busy service is asked again and before a list is read again. A test gives a `fetch` that answers from a recording and a `wait` that returns at once, or one that returns when the test says so.

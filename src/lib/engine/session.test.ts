@@ -9,27 +9,12 @@ import { theData, titleOf } from '../data/titles.ts';
 import { tableText, toCsv, toTsv } from '../export.ts';
 import { accepted } from '../view.ts';
 import { createSession, ENDPOINTS, type Platform } from './index.ts';
-
-interface Answer {
-	status: number;
-	body: unknown;
-}
+import { pack, replay, request, type Answer } from './recording.ts';
 
 const FILE = new URL('./session.recorded.json', import.meta.url);
 const RECORDING = process.env.RECORD === '1';
 const answers: Record<string, Answer> = existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : {};
 const kept = new Set<string>();
-
-// A SELECT's answer is kept as its variables and one array per row, about a third of the size Wikidata sends.
-type Binding = Record<string, { value: string }>;
-const pack = (json: { head: { vars: string[] }; results: { bindings: Binding[] } }) => ({
-	vars: json.head.vars,
-	rows: json.results.bindings.map((row) => json.head.vars.map((name) => row[name]?.value ?? null))
-});
-const unpack = ({ vars, rows }: ReturnType<typeof pack>) => ({
-	head: { vars },
-	results: { bindings: rows.map((row) => Object.fromEntries(row.flatMap((value, at) => (value === null ? [] : [[vars[at]!, { value }]])))) }
-});
 
 /** Plays a scenario on the recording. While recording, plays it until one whole pass needs nothing from the network,
  *  so the recording holds the requests a replay makes, whose order differs from a run that waits on real answers. */
@@ -39,8 +24,7 @@ async function played<T>(scenario: (platform: Platform) => Promise<T>): Promise<
 		const flying = new Set<Promise<unknown>>();
 		const missed: string[] = [];
 		const ask = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-			const query = init?.body instanceof URLSearchParams ? init.body.get('query') : null;
-			const key = query === null ? `GET ${String(input)}` : `POST ${String(input)}\n${query}`;
+			const { query, key } = request(input, init);
 			used.add(key);
 			if (!answers[key]) {
 				missed.push(key);
@@ -54,8 +38,7 @@ async function played<T>(scenario: (platform: Platform) => Promise<T>): Promise<
 			// A recorded answer comes in a turn of its own, as an answer from the network does. Without that the engine's
 			// awaits would run in an order no network gives, and the order would change with every await added or removed.
 			await new Promise((resolve) => setImmediate(resolve));
-			const { status, body } = answers[key];
-			return { ok: status === 200, status, headers: new Headers(), json: async () => (key.startsWith('POST') ? unpack(body as ReturnType<typeof pack>) : body) } as Response;
+			return replay(key, answers[key]);
 		};
 		const platform: Platform = {
 			fetch: (input, init) => {
