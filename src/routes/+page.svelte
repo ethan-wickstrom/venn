@@ -50,7 +50,6 @@
 		});
 	});
 	const blank = $derived(page.named.length === 0 && !started);
-	const asking = $derived(page.view.question !== null);
 	let slow = $state(false);
 	$effect(() => {
 		if (!page.pending) {
@@ -100,10 +99,11 @@
 
 	let hadQuestion = false;
 	$effect(() => {
-		const has = asking;
+		// The view transition can mount the card a frame after the engine publishes its question.
+		const has = !!question && page.view.question !== null;
 		void page.beat;
 		untrack(() => {
-			if (has && !hadQuestion && page.beat > 0 && naming?.isIdle()) void tick().then(() => question?.focus());
+			if (has && !hadQuestion && page.beat > 0 && naming?.isIdle()) question?.focus();
 			hadQuestion = has;
 		});
 	});

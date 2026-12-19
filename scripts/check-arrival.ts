@@ -5,7 +5,7 @@ const run = (...args: string[]) => execFileSync('agent-browser', ['--session', `
 const evaluate = (code: string) => JSON.parse(run('eval', code));
 const failures: string[] = [];
 try {
-	for (const phase of ['visible', 'hidden', 'checked', 'updating', 'animating', 'failure', 'invalid-visible', 'invalid-hidden']) {
+	for (const phase of ['visible', 'Enter', 'Space', 'field', 'restart', 'hidden', 'checked', 'updating', 'animating', 'failure', 'invalid-visible', 'invalid-hidden']) {
 		run('open', process.argv[2] ?? 'http://localhost:5173');
 		run('wait', '--fn', '!!window.listPage');
 		evaluate(`import('/src/lib/fixtures/scenes.ts').then(async ({scenes, sceneView}) => {
@@ -21,8 +21,14 @@ try {
 			});
 			addEventListener('error', e => errors.push({source:'window', message:e.message}));
 			document.addEventListener('visibilitychange', () => events.push(document.visibilityState));
-			// Stop at the outbound answer, before any live work starts.
-			(await import('/src/lib/browser.ts')).engine.connect = () => ({ session: commands => events.push(commands.at(-1)), cancel() {}, close() {} });
+			// Return the next question immediately, even if the answer animation is still running.
+			(await import('/src/lib/browser.ts')).engine.connect = () => ({
+				session(commands, show) {
+					events.push(commands.at(-1));
+					show(sceneView(scenes.small), true);
+				},
+				cancel() {}, close() {}
+			});
 			const cards = new Set();
 			new MutationObserver(() => {
 				const card = document.querySelector('.ask h2');
@@ -31,6 +37,11 @@ try {
 			document.startViewTransition = update => {
 				events.push('start');
 				const apply = async () => {
+					if (phase === 'field' || phase === 'restart') {
+						window.target = document.querySelector(phase === 'field' ? '.field input' : '.restart');
+						target.focus();
+						if (document.activeElement !== target) throw Error('Focus did not move during transition');
+					}
 					if (phase === 'updating' || phase === 'invalid-hidden') {
 						events.push('waiting');
 						await new Promise(resolve => document.addEventListener('visibilitychange', resolve, {once:true}));
@@ -78,14 +89,25 @@ try {
 		if (phase === 'checked') run('wait', '--fn', `events.includes('start')`);
 		if (phase === 'updating' || phase === 'invalid-hidden') run('wait', '--fn', `events.includes('waiting')`);
 		if (phase === 'animating') run('wait', '--fn', `events.includes('ready') && !events.includes('finished')`);
-		if (phase !== 'visible' && phase !== 'failure' && phase !== 'invalid-visible') {
+		if (['hidden', 'checked', 'updating', 'animating', 'invalid-hidden'].includes(phase)) {
 			run('tab', 'new', 'about:blank');
 			run('wait', '400');
 			run('tab', 't1');
 		}
 		run('wait', '--fn', `!document.activeViewTransition && document.querySelector('.ask:not(.waiting) h2')?.textContent.includes('Gladiator')`);
-		run('click', '.answers button:nth-child(2)');
-		run('wait', '150');
+		const no = '.answers:not([inert]) button:nth-child(2)';
+		if (['field', 'restart'].includes(phase) && !evaluate('document.activeElement === target')) {
+			failures.push(`${phase}: question stole focus`);
+		}
+		if (['visible', 'Enter', 'Space'].includes(phase) && !evaluate(`document.activeElement.matches('.question')`)) {
+			failures.push(`${phase}: first question did not receive focus`);
+		}
+		if (phase === 'Enter' || phase === 'Space') {
+			run('focus', no);
+			run('press', phase);
+		} else run('click', no);
+		run('wait', '--fn', `!!document.querySelector('.ask:not(.waiting) .answers.closing:not([inert])')`);
+		if (!evaluate(`document.activeElement.matches('.question')`)) failures.push(`${phase}: lost focus after No`);
 		// Attaching rejection handlers before sampling unhandledrejection would change the result.
 		const { events, errors, marks, outcomes } = evaluate(`(async () => {
 			const outcomes = {};
@@ -100,7 +122,7 @@ try {
 		if (marks.length !== 1 || !marks[0].entered || marks[0].hidden !== hidden) failures.push(`${phase}: application`);
 		const count = (key: string) => events.filter((e: unknown) => e === key).length;
 		const answers = events.filter((e: unknown) => typeof e === 'object');
-		if (count('rendered') !== 1 || count('update') !== (phase === 'hidden' ? 0 : 1) ||
+		if (count('rendered') !== 2 || count('update') !== (phase === 'hidden' ? 0 : 1) ||
 			answers.length !== 1 || answers[0].thing !== 'Q128518' || answers[0].value !== 'no') failures.push(`${phase}: update or answer`);
 		if (phase.startsWith('invalid-')) {
 			if (count(hidden ? 'throw-hidden' : 'throw-visible') !== 1 || outcomes.ready !== 'injected' ||

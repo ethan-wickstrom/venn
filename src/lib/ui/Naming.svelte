@@ -112,7 +112,7 @@
 		else box?.focus();
 	}
 	export function isIdle(): boolean {
-		return box === undefined || (box.isEmpty() && (box.holdsFocus() || document.activeElement === document.body));
+		return !open && !!box && box.isEmpty() && (box.holdsFocus() || document.activeElement === document.body);
 	}
 
 	async function tryExample(example: (typeof EXAMPLES)[number]) {
@@ -137,6 +137,10 @@
 		class:filled={count > 0}
 		class:compact
 		onclick={(event) => event.target === event.currentTarget && !compact && box?.focus()}
+		onfocusin={() => {
+			// Keep a field the user entered while the first question was waiting to mount.
+			if (!folded && page.view.question && box?.holdsFocus()) open = true;
+		}}
 		onfocusout={refold}
 	>
 		{#if count > 0}
