@@ -230,15 +230,13 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 
 	async function search(text: string, named: string[]): Promise<Suggestion[]> {
 		const hits = await read.searchNames(text, 8);
-		if (hits instanceof Error) return [];
+		if (hits instanceof Error) throw hits;
 		const fresh = hits.filter((h) => !named.includes(h.id)) as (Hit & { id: ItemId })[];
-		const unranked = () => present.suggestions(fresh, new Map(), [], looks);
-		if (!named.length || !fresh.length) return unranked();
-		const [mine, theirs] = await Promise.all([read.things(named), read.things(fresh.map((h) => h.id))]);
-		if (mine instanceof Error || theirs instanceof Error) return unranked();
-		const common = present.commonFacts(named.flatMap((id) => mine.get(id) ?? []));
-		await lookUp(common.flatMap((f) => [f.p, f.v]));
-		return present.suggestions(fresh, theirs, common, looks);
+		const known = new Map([...spaces.values()].flatMap(({ progress }) => [...(progress.known ?? [])]));
+		const common = named.every((id) => known.has(id))
+			? present.commonFacts(named.map((id) => known.get(id)!)).filter((f) => looks.get(f.v) && looks.get(f.p))
+			: [];
+		return present.suggestions(fresh, known, common, looks);
 	}
 
 	/** A run hears what a slow or failing service did while it ran, and says once that the service recovered. */

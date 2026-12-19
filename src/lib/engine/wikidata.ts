@@ -340,6 +340,7 @@ export function createReader(client: Client) {
 	// English Wikipedia's prefix search ranks by how much people read each article, so it answers which "Alien" a person
 	// most likely means. Wikidata's own search fills in things with no English article. Disambiguation pages are left out.
 	async function searchNames(text: string, limit = 8, withWikipedia = true): Promise<Hit[] | Error> {
+		const get = client.search;
 		const [wiki, data] = await Promise.all([
 			!withWikipedia ? new Error('not asked') : get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'prefixsearch', gpssearch: text, gpslimit: String(limit), redirects: '1', prop: 'pageprops|description|pageimages', ppprop: 'wikibase_item|disambiguation', piprop: 'thumbnail', pithumbsize: '60' }), PAGE_SEARCH),
 			api({ action: 'wbsearchentities', search: text, language: 'en', uselang: 'en', type: 'item', limit: String(limit) }, ENTITY_SEARCH),

@@ -79,6 +79,21 @@ afterAll(() => {
 
 const engine = (platform: Platform) => createSession(platform, { titleOf, theData });
 
+it('searches independently of SPARQL and distinguishes failure, no matches and recovery', async () => {
+	let body: unknown = { error: { code: 'maxlag' } };
+	const urls: string[] = [];
+	const session = engine({ fetch: async (url) => {
+		urls.push(String(url));
+		return Response.json(body);
+	}, wait: async () => {} });
+	await expect(session.search('Tiger', ['Q140'])).rejects.toThrow();
+	body = { search: [] };
+	expect(await session.search('Tiger', ['Q140'])).toEqual([]);
+	body = { search: [{ id: 'Q19939', label: 'tiger' }] };
+	expect(await session.search('Tiger', ['Q140'])).toMatchObject([{ id: 'Q19939' }]);
+	expect(urls.every((url) => url.includes('/w/api.php'))).toBe(true);
+});
+
 async function viewsOf(run: AsyncIterable<View>): Promise<View[]> {
 	const views: View[] = [];
 	for await (const view of run) views.push(view);

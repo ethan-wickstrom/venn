@@ -1,3 +1,4 @@
+import * as Effect from 'effect/Effect';
 import { dict, list, object, text } from './parse.ts';
 import type { Parser } from './parse.ts';
 
@@ -115,7 +116,20 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 		return answer;
 	}
 
-	const api = <T>(params: Record<string, string>, parse: Parser<T>) => get(API + '?' + new URLSearchParams({ format: 'json', origin: '*', ...params }), parse);
+	// Interactive requests must not queue behind inference or its retry delays.
+	function search<T>(url: string, parse: Parser<T>): Promise<T | Error> {
+		return Effect.runPromise(Effect.tryPromise({
+			try: async (signal) => {
+				const response = await fetch(url, { headers, signal });
+				if (!response.ok) return new Error(`${new URL(url).host} answered ${response.status}`);
+				const body: unknown = await response.json();
+				if (body && typeof body === 'object' && 'error' in body) return new Error('Search service reported an error');
+				return parse(body);
+			},
+			catch: (cause) => new Error('Search failed', { cause })
+		}).pipe(Effect.timeout('5 seconds'), Effect.catch((error) => Effect.succeed(error))));
+	}
+	const api = <T>(params: Record<string, string>, parse: Parser<T>) => search(API + '?' + new URLSearchParams({ format: 'json', origin: '*', ...params }), parse);
 
 	/** The parsed answer, or an Error. An answer that does not parse is not asked for again. */
 	function get<T>(url: string, parse: Parser<T>): Promise<T | Error> {
@@ -126,7 +140,7 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 			for (let attempt = 0; attempt < 6; attempt++) {
 				let delay = 600 * 2 ** attempt;
 				try {
-					const r = await fetch(url, { headers });
+					const r = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
 					if (r.ok) { let body: unknown; try { body = await r.json(); } catch { return new Error(`${new URL(url).host} sent an answer that is not JSON`); } return parse(body); }
 					lastError = new Error(`${new URL(url).host} answered ${r.status}`);
 					if (r.status !== 429 && r.status < 500) break;
@@ -144,5 +158,5 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 		return answer;
 	}
 
-	return { sparql, api, get };
+	return { sparql, api, get, search };
 }
