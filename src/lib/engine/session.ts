@@ -18,28 +18,19 @@ import type { TheData } from './words.ts';
 const allRead = <T>(parts: (T | Error)[]): parts is T[] => !parts.some((part) => part instanceof Error);
 
 /**
- * One read of a space. `unanswered` counts the queries of this read that no service answered. `resting` says that no
- * other read of the space may start now: one is under way, or one just did no better and `pause` has not passed.
+ * One read of a space. `resting` says that no other read of the space may start now: one is under way, or one just
+ * brought nothing new and `pause` has not passed.
  */
-interface SpaceEntry { progress: Progress; listeners: Set<() => void>; promise: Promise<Space | Error> | null; value?: Space | Error; unanswered: number; resting: boolean; pause: number }
+interface SpaceEntry { progress: Progress; listeners: Set<() => void>; promise: Promise<Space | Error> | null; value?: Space | Error; resting: boolean; pause: number }
 
-/** How long a space is left alone after the first read of it that did no better. Each such read after that doubles it. */
+/** How long a space is left alone after the first read of it that brought nothing new. Each such read after that doubles it. */
 const FIRST_PAUSE_MS = 10_000;
+
+/** What a space lacks, as one text, so that two reads that lack the same things give the same text. */
+const lacking = (space: Space) => space.gaps.map((gap) => JSON.stringify(gap)).sort().join('\n');
 
 /** What the session worked out about one space. It is found by the space, so it goes when another read takes the space's place. */
 interface Worked { decisions: Map<string, FullDecision>; outside: Map<string, ReturnType<typeof membershipOf>>; offered: Cache<string, Offered[]>; prefetched: boolean }
-
-type Client = ReturnType<typeof createClient>;
-
-/** The client, telling of every query that no service answered. A query that is allowed to fail is not told of. */
-function noting(client: Client, unanswered: () => void): Client {
-	const told = <T>(answer: T): T => { if (answer instanceof Error) unanswered(); return answer; };
-	return {
-		sparql: (body, limitMs, optional) => (optional ? client.sparql(body, limitMs, optional) : client.sparql(body, limitMs).then(told)),
-		api: (params, parse) => client.api(params, parse).then(told),
-		get: (url, parse) => client.get(url, parse).then(told),
-	};
-}
 
 export interface SessionOptions {
 	titleOf?: TitleOf;
@@ -70,9 +61,8 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 	const wording: Wording = { titleOf, theData };
 
 	const readSpace = (named: string[]): SpaceEntry => {
-		const entry: SpaceEntry = { progress: { stage: 'start' }, listeners: new Set(), promise: null, unanswered: 0, resting: false, pause: FIRST_PAUSE_MS };
-		const reader = createReader(noting(client, () => entry.unanswered++));
-		entry.promise = buildSpace(reader, named, (stage, partial) => { entry.progress = { ...entry.progress, stage, ...partial } as Progress; for (const l of entry.listeners) l(); });
+		const entry: SpaceEntry = { progress: { stage: 'start' }, listeners: new Set(), promise: null, resting: false, pause: FIRST_PAUSE_MS };
+		entry.promise = buildSpace(read, named, (stage, partial) => { entry.progress = { ...entry.progress, stage, ...partial } as Progress; for (const l of entry.listeners) l(); });
 		entry.promise.then((value) => { entry.value = value; });
 		return entry;
 	};
@@ -87,15 +77,16 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 			entry.promise!.then((value) => { if (value instanceof Error) spaces.delete(key); });
 			return entry;
 		}
-		// A space some of whose queries went unanswered is read again behind the run that finds it so. The client keeps
-		// every answer it got, so the new read asks only for what is missing. It takes the space's place when it left
-		// fewer unanswered. When it did not, the space is left alone for a while, twice as long each time, so a query
-		// that no service will ever answer is not asked with every run.
-		if (kept.value && !(kept.value instanceof Error) && kept.unanswered > 0 && !kept.resting) {
+		// A space that lacks something is read again behind the run that finds it so. The client keeps every answer it
+		// got, so the new read asks only for what is missing and knows all that the old one knew. It takes the space's
+		// place unless it lacks the very same things. Then the space is left alone for a while, twice as long each time,
+		// so a query that no service will ever answer is not asked with every run.
+		const space = kept.value;
+		if (space && !(space instanceof Error) && space.gaps.length > 0 && !kept.resting) {
 			kept.resting = true;
 			const again = readSpace(named);
 			again.promise!.then(async (value) => {
-				if (!(value instanceof Error) && again.unanswered < kept.unanswered) { spaces.set(key, again); return; }
+				if (!(value instanceof Error) && lacking(value) !== lacking(space)) { spaces.set(key, again); return; }
 				await platform.wait(kept.pause);
 				kept.pause *= 2;
 				kept.resting = false;

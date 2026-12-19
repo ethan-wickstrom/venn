@@ -86,7 +86,7 @@ The next question is the one expected to do the most to tell apart lists that wo
 ## Files
 
 - `index.ts` is the entry point.
-- `session.ts` carries out every read, keeps what was read, and emits Views. `cache.ts` is what it keeps them in: each key is read once. What could not be read is not kept: the thing goes by its id or the cell stays empty in that View, and the next run asks again. The candidate lists are read again too when a query of theirs went unanswered: behind the next run, asking only for what is missing, and the new read takes the old one's place when it left fewer queries unanswered. After a read that did no better the lists are left alone for ten seconds, then twenty, and so on, so a query that no service will ever answer is not asked with every run. What the session worked out from the old read goes with it.
+- `session.ts` carries out every read, keeps what was read, and emits Views. `cache.ts` is what it keeps them in: each key is read once. What could not be read is not kept: the thing goes by its id or the cell stays empty in that View, and the next run asks again. The candidate lists say what they lack themselves, in `gaps`, and a read that lacks something is read again behind the next run. The client keeps every answer it got, so the new read asks only for what is missing, and it takes the old one's place unless it lacks the very same things. After such a read the lists are left alone for ten seconds, then twenty, and so on, so a query that no service will ever answer is not asked with every run. What the session worked out from the old read goes with it.
 - `parse.ts` reads a network answer into a type the engine owns.
 - `fold.ts` folds the commands into the named things, the answers and the columns.
 - `space.ts` builds the candidate lists for one set of named things, with their priors.
@@ -95,7 +95,7 @@ The next question is the one expected to do the most to tell apart lists that wo
 - `decide.ts` works out the guess, the phase and each answer's outcome.
 - `view.ts` builds the View, the table, the columns and the query from what was read. It reads nothing itself: `needs` says what a View still waits for, as data, and the session reads it.
 - `words.ts` words facts and lists when the page gives no `titleOf`.
-- `wikidata.ts` holds every query the engine sends. `net.ts` sends them.
+- `wikidata.ts` holds every query the engine sends. `net.ts` sends them. A read returns an Error when it brought nothing, or what it got together with its gaps: the parts no service answered for. A part that was answered when asked another way is no gap, and neither is a query the engine can do without that ran out of time.
 - `facts.ts` and `bits.ts` are small pure helpers. `md5.ts` builds picture addresses.
 - `weights.ts` and `static.ts` are tables written by a benchmark, `bench/`, that is not in this project. They cannot be regenerated here.
 

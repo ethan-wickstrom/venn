@@ -174,14 +174,16 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		expect(first.at(-1)!.status.phase).toBe('asking');
 	});
 
-	/** Wikidata's query services behind two switches: while `down`, each of them refuses every query, and while `flaky`,
-	 *  about every third query, picked by its text so that the same ones are refused however the requests fall. */
+	/** Wikidata's query services behind three switches: while `down`, each of them refuses every query, while `flaky`,
+	 *  about every third query, picked by its text so that the same ones are refused however the requests fall, and
+	 *  while `only` is set, the queries that hold that text. */
 	function switched(platform: Platform) {
-		const services = { down: false, flaky: false, refused: [] as string[], pauses: [] as { ms: number; end: () => Promise<void> }[] };
+		const services = { down: false, flaky: false, only: null as string | null, refused: [] as string[], pauses: [] as { ms: number; end: () => Promise<void> }[] };
 		const third = (query: string) => [...query].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 3 === 1;
 		let onTheirWay = 0;
 		const fetch: Platform['fetch'] = (input, init) => {
-			if (!ENDPOINTS.includes(String(input)) || !(services.down || (services.flaky && third(String(init?.body))))) {
+			const query = init?.body instanceof URLSearchParams ? (init.body.get('query') ?? '') : '';
+			if (!ENDPOINTS.includes(String(input)) || !(services.down || (services.flaky && third(String(init?.body))) || (services.only !== null && query.includes(services.only)))) {
 				onTheirWay++;
 				return platform.fetch(input, init).finally(() => onTheirWay--);
 			}
@@ -304,6 +306,56 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		expect(refusedIn[2]).toBeLessThan(refusedIn[1]!);
 		expect(refusedIn.slice(3)).toEqual(refusedIn.slice(1, 3));
 		expect(pauses).toEqual([pauses[0], 2 * pauses[0]!]);
+	});
+
+	it.each([
+		['the names and titles of the named things', 'SAMPLE(?en) AS ?english'],
+		['which things have the shared facts', 'VALUES ?p {'],
+		['the lists that Wikipedia keeps', 'ps:P4224'],
+		['how many things have each fact', 'COUNT(*) AS ?n']
+	])('shows a list as if nothing had been refused, once the services answer again for %s', async (_, only) => {
+		const [healthy, after] = await played(async (platform) => {
+			const healthy = await last(engine(platform).run([io, europa]));
+			const { services, session, idle } = switched(platform);
+			services.only = only;
+			await viewsOf(session.run([io, europa]));
+			services.only = null;
+			await viewsOf(session.run([io, europa]));
+			await idle();
+			return [healthy, await last(session.run([io, europa]))];
+		});
+		expect(quiet(after)).toEqual(quiet(healthy));
+	});
+
+	/** How many queries the services refuse in a first run and in the run after it, and what that run shows last. */
+	const twoRunsRefusing = (only: string) => played(async (platform) => {
+		const healthy = await last(engine(platform).run([io, europa]));
+		const { services, session, idle } = switched(platform);
+		services.only = only;
+		const refusedIn: number[] = [];
+		let shown = healthy;
+		for (let run = 0; run < 2; run++) {
+			const before = services.refused.length;
+			shown = await last(session.run([io, europa]));
+			await idle();
+			refusedIn.push(services.refused.length - before);
+		}
+		return { healthy, shown, refusedIn };
+	});
+
+	it('reads a list again when the one query refused was one it can do without', async () => {
+		// The lists that Wikipedia keeps: a query that is allowed to run out of time.
+		const { refusedIn } = await twoRunsRefusing('ps:P4224');
+		expect(refusedIn[0]).toBeGreaterThan(0);
+		expect(refusedIn[1]).toBeGreaterThan(0);
+	});
+
+	it('does not read a list again when what was refused was then answered asked another way', async () => {
+		// The members of several lists in one query. Refused, the engine asks for each list's members alone.
+		const { healthy, shown, refusedIn } = await twoRunsRefusing('SELECT ?f ?x ?n WHERE');
+		expect(refusedIn[0]).toBeGreaterThan(0);
+		expect(refusedIn[1]).toBe(0);
+		expect(quiet(shown)).toEqual(quiet(healthy));
 	});
 
 	it('reads two things again after the query services were down for the whole of a first try', async () => {
