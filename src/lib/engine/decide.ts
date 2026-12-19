@@ -1,5 +1,5 @@
 import type { Answer, Phase } from '../contract.ts';
-import { choose, chooseLikeFirstEngine } from './ask.ts';
+import { choose } from './ask.ts';
 import { believe, classesOf } from './belief.ts';
 import type { ASKING, Choice } from './ask.ts';
 import type { Belief, Evidence, ListClass, TUNING } from './belief.ts';
@@ -12,7 +12,7 @@ export interface Ahead { guess: string | null; guessIndex: number; chance: numbe
 /** Changes to the constants that belief and the choice of a question go by. */
 export interface DecideOptions {
 	tuning: Partial<typeof TUNING>;
-	asking: Partial<typeof ASKING> & { asker?: 'table' | 'first' };
+	asking: Partial<typeof ASKING>;
 }
 
 interface Decided { belief: Belief; classes: ListClass[]; guess: number; guessMass: number; evidence: Evidence }
@@ -58,9 +58,7 @@ export function decide(space: Space, folded: { evidence: Evidence }, extra: Map<
 
 	const closed = new Set([...space.named, ...evidence.answers.keys()]);
 	const ruled = new Set(evidence.rules.keys());
-	const ask = (b: Belief, c: ListClass[], shut: Set<string>, rules: Set<string>) => (options.asking.asker === 'first'
-		? chooseLikeFirstEngine(space, b, shut)
-		: choose(space, b, c, shut, rules, options.asking));
+	const ask = (b: Belief, c: ListClass[], shut: Set<string>, rules: Set<string>) => choose(space, b, c, shut, rules, options.asking);
 	const nothingFits = picked < 0 && belief.other >= 0.5;
 	let choice = picked >= 0 || guess < 0 || nothingFits ? null : ask(belief, classes, closed, ruled);
 

@@ -86,26 +86,6 @@ export function choose(space: Space, belief: Belief, classes: ListClass[], close
 	return choice && choice.score >= t.minScore ? choice : null;
 }
 
-/**
- * The first engine's rule, for comparison: the thing with the most uncertain chance times its Wikipedia editions, asked
- * only when its chance is between 10% and 90%.
- */
-export function chooseLikeFirstEngine(space: Space, belief: Belief, closed: Set<string>): Choice | null {
-	let best: { i: number; gain: number; fame: number } | null = null;
-	const entropy = (p: number) => (p <= 0 || p >= 1 ? 0 : -(p * Math.log2(p) + (1 - p) * Math.log2(1 - p)));
-	for (let i = 0; i < space.index.length; i++) {
-		const id = space.index[i];
-		if (closed.has(id)) continue;
-		const gain = entropy(belief.chance[i]);
-		if (gain <= 1e-6) continue;
-		const fame = space.fame.get(id) ?? 0;
-		if (!best || gain * fame > best.gain * best.fame || (gain * fame === best.gain * best.fame && gain > best.gain)) best = { i, gain, fame };
-	}
-	if (!best) return null;
-	const c = belief.chance[best.i];
-	return c >= 0.1 && c < 0.9 ? { kind: 'thing', id: space.index[best.i], score: best.gain } : null;
-}
-
 function byRows(space: Space, belief: Belief, classes: ListClass[], closed: Set<string>, ruled: Set<string>, t: typeof ASKING, pool: Set<number>): Choice | null {
 	const n = space.index.length, other = belief.other, scale = other < 0.99 ? 1 / (1 - other) : 1;
 	const chance = scale === 1 ? belief.chance : belief.chance.map((c) => c * scale);
