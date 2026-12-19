@@ -416,11 +416,13 @@ export function createReader(client: Client) {
 		return out;
 	}
 
+	/** How many of the things have each property, without the properties that describe Wikidata's record and not the thing. */
 	async function commonProperties(ids: string[]): Promise<Common[] | Error> {
 		if (!ids.length) return [];
 		const found = await select(`SELECT ?p (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { ${wd(ids)} } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (wikibase:WikibaseItem, wikibase:Time, wikibase:Quantity)) } GROUP BY ?p`, ['p', 'n'], 15000);
 		if (found instanceof Error) return found;
-		return found.map((r) => ({ p: idOf(r.p), n: Number(r.n) })).sort((a, b) => b.n - a.n || order(a.p, b.p));
+		const record = await recordProps();
+		return found.map((r) => ({ p: idOf(r.p), n: Number(r.n) })).filter((x) => !record.has(x.p)).sort((a, b) => b.n - a.n || order(a.p, b.p));
 	}
 
 	return { things, looks, test, fameOf, keptLists, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, commonProperties };
