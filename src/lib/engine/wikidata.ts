@@ -1,8 +1,8 @@
-import { chunk, groupsOf, idOf, keyOf, order, where, wd, yearOf } from './facts.ts';
+import { chunk, groupsOf, idOf, order, where, wd, yearOf } from './facts.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
 import { empty, setBit } from './bits.ts';
 import type { Bits } from './bits.ts';
-import { bound, TooSlow } from './net.ts';
+import { bound } from './net.ts';
 import type { Bound, createClient } from './net.ts';
 import { dict, list, number, object, optional, text, written } from './parse.ts';
 import type { Parser } from './parse.ts';
@@ -224,45 +224,9 @@ export function createReader(client: Client) {
 		return out;
 	}
 
-	async function count(facts: Fact[], limitMs = 2000): Promise<number> {
-		const r = await select(`SELECT (COUNT(DISTINCT ?x) AS ?n) WHERE {\n${where(facts)}\n}`, ['n'], limitMs, true);
-		return r instanceof Error ? Infinity : Number(r[0]?.n ?? 0);
-	}
-
-	const tooLarge = new Set<string>();
-	async function sizesOf(facts: ItemFact[], also = ''): Promise<Map<ItemFact, number>> {
-		const { p, t } = facts[0], nameOf = (f: ItemFact) => keyOf(f) + ' ' + also, sizes = new Map<ItemFact, number>(facts.map((f) => [f, Infinity]));
-		const open = facts.filter((f) => !tooLarge.has(nameOf(f)));
-		const ask = async (some: ItemFact[]): Promise<Map<string, number> | Error> => {
-			const r = await select(`SELECT ?a (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?a { ${wd(some.map((f) => f.v))} } ?x wdt:${p}/wdt:${t}* ?a . ${also} } GROUP BY ?a`, ['a', 'n'], 2000, true);
-			return r instanceof Error ? r : new Map<string, number>(r.map((row) => [idOf(row.a), Number(row.n)]));
-		};
-		const alone = async (f: ItemFact) => { const r = await ask([f]); if (r instanceof Error) { if (r instanceof TooSlow) tooLarge.add(nameOf(f)); } else sizes.set(f, r.get(f.v) ?? 0); };
-		if (open.length === 1) await alone(open[0]);
-		else if (open.length) {
-			const byValue = await ask(open);
-			if (byValue instanceof Error) await Promise.all(open.map(alone));
-			else for (const f of open) sizes.set(f, byValue.get(f.v) ?? 0);
-		}
-		return sizes;
-	}
-
-	async function singleCounts(shared: Fact[]): Promise<Map<Fact, number>> {
-		const single = new Map<Fact, number>();
-		await Promise.all(groupsOf(shared).map(async (facts) => {
-			if (facts[0].kind !== 'item') single.set(facts[0], await count(facts));
-			else for (const [f, n] of await sizesOf(facts as ItemFact[])) single.set(f, n);
-		}));
-		return single;
-	}
-
 	async function membersOf(facts: Fact[], cap: number, limitMs = 30000): Promise<string[] | Error> {
 		const r = await select(`SELECT DISTINCT ?x WHERE {\n${where(facts)}\n} LIMIT ${cap}`, ['x'], limitMs);
 		return r instanceof Error ? r : r.map((row) => idOf(row.x));
-	}
-
-	async function famous(facts: Fact[], limit: number): Promise<string[]> {
-		return [...new Set((await rows(`SELECT ?x ?n WHERE {\n${where(facts)}\n?x wikibase:sitelinks ?n .\n} ORDER BY DESC(?n) LIMIT ${limit}`, ['x'], 4000, true)).map((r) => idOf(r.x)))];
 	}
 
 	async function test(facts: Fact[], ids: string[], at: Map<string, number>, size = ids.length): Promise<Tested> {
@@ -318,23 +282,11 @@ export function createReader(client: Client) {
 	// Wikipedia's list articles state what they list ("is a list of" a class, P360) and its category items state what
 	// they contain ("category contains", P4224), each with qualifiers for the conditions, e.g. "Category:Films directed
 	// by Ridley Scott" contains films with director Ridley Scott. These rules are lists that people made.
-	async function keptLists(values: string[], kinds = values, pairs: Condition[] | null = null): Promise<KeptList[]> {
-		if (!values.length && !pairs?.length) return [];
+	async function keptLists(pairs: Condition[]): Promise<KeptList[]> {
+		if (!pairs.length) return [];
 		const out = new Map<string, KeptList>();
-		if (pairs) {
-			await Promise.all(chunk(pairs, 30).map(async (group) => {
-				const found = await rows(`SELECT ?item ?st ?kind ?q ?w ?l ?page WHERE { VALUES (?pq ?v) { ${group.map(({ p, v }) => `(pq:${p} wd:${v})`).join(' ')} } ?st ?pq ?v . { ?item p:P4224 ?st . ?st ps:P4224 ?kind } UNION { ?item p:P360 ?st . ?st ps:P360 ?kind } ?st ?qq ?w . ?q wikibase:qualifier ?qq . OPTIONAL { ?item rdfs:label ?l . FILTER(LANG(?l) = "en") } OPTIONAL { ?page schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> } } LIMIT 50000`, ['item', 'st', 'kind', 'q', 'w'], 8000, true);
-				for (const r of found) {
-					const rule = out.get(r.st) ?? out.set(r.st, { item: idOf(r.item), label: r.l ?? '', url: r.page ?? null, kind: idOf(r.kind), conditions: [] }).get(r.st)!;
-					const p = idOf(r.q), v = idOf(r.w);
-					if (/^Q\d+$/.test(v) && !rule.conditions.some((c) => c.p === p && c.v === v)) rule.conditions.push({ p, v });
-				}
-			}));
-			return [...out.values()].filter((r) => /^Q\d+$/.test(r.kind) && r.conditions.length);
-		}
-		const kindValues = wd([...new Set(kinds)].sort());
-		await Promise.all(chunk([...new Set(values)].sort(), 60).map(async (group) => {
-			const found = await rows(`SELECT ?item ?st ?kind ?q ?w ?l ?page WHERE { VALUES ?v { ${wd(group)} } VALUES ?kind { ${kindValues} } { ?item p:P4224 ?st . ?st ps:P4224 ?kind } UNION { ?item p:P360 ?st . ?st ps:P360 ?kind } ?st ?pq ?v . ?pp wikibase:qualifier ?pq . ?st ?qq ?w . ?q wikibase:qualifier ?qq . OPTIONAL { ?item rdfs:label ?l . FILTER(LANG(?l) = "en") } OPTIONAL { ?page schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> } } LIMIT 50000`, ['item', 'st', 'kind', 'q', 'w'], 20000);
+		await Promise.all(chunk(pairs, 30).map(async (group) => {
+			const found = await rows(`SELECT ?item ?st ?kind ?q ?w ?l ?page WHERE { VALUES (?pq ?v) { ${group.map(({ p, v }) => `(pq:${p} wd:${v})`).join(' ')} } ?st ?pq ?v . { ?item p:P4224 ?st . ?st ps:P4224 ?kind } UNION { ?item p:P360 ?st . ?st ps:P360 ?kind } ?st ?qq ?w . ?q wikibase:qualifier ?qq . OPTIONAL { ?item rdfs:label ?l . FILTER(LANG(?l) = "en") } OPTIONAL { ?page schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> } } LIMIT 50000`, ['item', 'st', 'kind', 'q', 'w'], 8000, true);
 			for (const r of found) {
 				const rule = out.get(r.st) ?? out.set(r.st, { item: idOf(r.item), label: r.l ?? '', url: r.page ?? null, kind: idOf(r.kind), conditions: [] }).get(r.st)!;
 				const p = idOf(r.q), v = idOf(r.w);
@@ -499,7 +451,7 @@ export function createReader(client: Client) {
 		return found.map((r) => ({ p: idOf(r.p), n: Number(r.n) })).sort((a, b) => b.n - a.n || order(a.p, b.p));
 	}
 
-	return { hierarchy, recordProps, internal, things, labels, looks, ancestorsOf, count, sizesOf, singleCounts, membersOf, famous, test, fameOf, keptLists, notable, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, hop, linked, commonProperties };
+	return { hierarchy, recordProps, internal, things, labels, looks, ancestorsOf, membersOf, test, fameOf, keptLists, notable, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, hop, linked, commonProperties };
 }
 
 export type Reader = ReturnType<typeof createReader>;

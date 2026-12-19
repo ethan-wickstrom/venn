@@ -1,5 +1,5 @@
 import { and, empty as emptyBits, getBit, hash, members, same, setBit, sizeOf, subset } from './bits.ts';
-import { factsOf, groupsOf, INSTANCE_OF, keyOf, keyOfList, order } from './facts.ts';
+import { factsOf, INSTANCE_OF, keyOf, keyOfList, order } from './facts.ts';
 import { STATIC_WEIGHTS } from './weights.ts';
 import { RATING_PROPS } from './static.ts';
 import type { Bits } from './bits.ts';
@@ -45,14 +45,14 @@ export type ProgressReport =
 export type OnProgress = (...report: ProgressReport) => void;
 
 type Extent = Pick<ListDef, 'facts' | 'set' | 'size' | 'loaded'>;
-interface PairSize { facts: Fact[]; n: number }
 interface KeptBy { rule: KeptList; leads: Fact[]; set: Bits; conditionLeads: Fact[]; conditionFacts: ItemFact[] }
 
 export const DEFAULTS = {
+	// A space is read in about six round trips of batched, bounded queries. Facts with more than factCap members are never
+	// counted or loaded, since a list that large is never the one a person names two things from.
 	factCap: 3000, // a fact with at most this many members can be loaded whole
 	universeCap: 1500, // at most this many things are loaded in all
 	readingCap: 3000, // at most this many candidate lists are kept
-	pairs: true, // without fast, also load each shared class joined with one other large fact
 	// The prior favors lists people keep on Wikipedia. A list costs what it takes to state it (its kind, how many
 	// conditions, and each condition), less a bonus when people made such a list: keptBits when a Wikipedia list or
 	// category states its rule, mixedBits when each of its conditions appears in some such rule (an intersection of two
@@ -68,10 +68,6 @@ export const DEFAULTS = {
 	// and with a small share (uniformShare) drawn uniformly. So two famous films are as likely from 40 films as from 8, as
 	// long as they are among the best known of each, which is what people do when they name a few things (D4).
 	uniformShare: 0.1,
-	// The quick way to read a space: about six round trips of batched, bounded queries. Facts with more than factCap
-	// members are never counted or loaded, since a list that large is never the one a person names two things from.
-	// It is always on. buildSpace still reads it, and pairs, at two awaits whose timing the recorded replays see.
-	fast: true,
 	categoryBits: 2, // the cost of stating a category's rule, beyond its kind and one condition
 	tinyBits: 3, // charged to a list with only one member beyond the named things
 	obscureBits: 0, // charged for each condition whose value has no Wikipedia category and that no kept rule names
@@ -99,13 +95,12 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	const outrightly = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
 	const notableValues = DEFAULTS.obscureBits ? read.notable(shared.filter((f) => f.kind === 'item').map((f) => f.v)) : Promise.resolve(new Set<string>());
 	const listed = new Map(Object.entries(STATIC_WEIGHTS));
-	// fast is always on, but the replays of recorded sessions see the timing of this await's shape, so it stays as it was.
-	const [single, early] = await Promise.all([
-		DEFAULTS.fast ? read.cappedCounts(shared, DEFAULTS.factCap, outrightly) : read.singleCounts(shared),
-		!DEFAULTS.fast ? read.keptLists([...new Set(shared.filter((f) => f.kind === 'item').map((f) => f.v))], kindsOf(shared)) : Promise.resolve(null),
-	]);
-	const rulesLater = read.keptLists([], [], shared.filter((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outrightly(f) || Number.isFinite(single.get(f)))).map((f) => ({ p: f.p, v: (f as ItemFact).v })));
-	let rules = early ?? [];
+	const single = await read.cappedCounts(shared, DEFAULTS.factCap, outrightly);
+	// The recorded sessions are replayed with answers that arrive within microtasks, so which reading stages a run sees
+	// depends on how many turns buildSpace waits between two reports. These turns keep the count it had when the counts
+	// and the members were read beside the slower ways that are gone.
+	await undefined;
+	const rulesLater = read.keptLists(shared.filter((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outrightly(f) || Number.isFinite(single.get(f)))).map((f) => ({ p: f.p, v: (f as ItemFact).v })));
 
 	const byProperty = new Map<string, Set<string>>();
 	const offer = (p: string, k: string) => (byProperty.get(p) ?? byProperty.set(p, new Set()).get(p)!).add(k);
@@ -119,7 +114,7 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 		const y = hi - lo + 1;
 		return nameBits(f) + Math.log2(Math.max(2, (y * (y + 1)) / 2));
 	};
-	let keptValues = new Set(rules.flatMap((r) => r.conditions.map((c) => c.p + '=' + c.v)));
+	let keptValues = new Set<string>();
 	const isKeptValue = (f: Fact) => f.kind === 'item' && keptValues.has(f.p + '=' + f.v);
 	const outright = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
 	const conditionUses = [...listed].reduce((sum, [p, n]) => sum + (p === INSTANCE_OF ? 0 : n), 0) || 1;
@@ -149,27 +144,10 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	const counted = large.filter((f) => Number.isFinite(sizeOfFact(f)));
 	onProgress('loading', { known: loaded, shared, single, provisional: () => provisional(shared, single, natural), seeds: seeds.length });
 
-	// The pairs run only without fast, so kinds is always empty. The awaits stay because the replays of recorded sessions see their timing.
-	const kinds = DEFAULTS.pairs && !DEFAULTS.fast ? large.filter((f) => f.kind === 'item' && f.p === INSTANCE_OF) : [];
-	const conditions = counted.filter((f) => !kinds.includes(f)), pairSizes: PairSize[] = [];
-	let quickFame = new Map<string, number>();
-	const [seedMembers, samples] = await Promise.all([
-		DEFAULTS.fast ? read.membersMany(seeds, DEFAULTS.factCap + 1).then((r) => { quickFame = r.fame; return r.members; })
-			: Promise.all(seeds.map(async (s) => { const m = await read.membersOf(s, DEFAULTS.factCap + 1); return m instanceof Error ? [] : m; })),
-		DEFAULTS.fast ? Promise.resolve([]) : Promise.all(counted.map((f) => read.famous([f], 40))),
-		Promise.all(kinds.flatMap((kind) => groupsOf(conditions).map(async (facts) => {
-			if (facts[0].kind !== 'item') { const n = await read.count([kind, facts[0]]); if (Number.isFinite(n)) pairSizes.push({ facts: [kind, facts[0]], n }); return; }
-			for (const [f, n] of await read.sizesOf(facts as ItemFact[], `?x wdt:${kind.p}/wdt:${(kind as ItemFact).t}* wd:${(kind as ItemFact).v} .`)) if (n > 0 && Number.isFinite(n)) pairSizes.push({ facts: [kind, f], n });
-		}))),
-	]);
-	const pairOrder = (x: PairSize, y: PairSize) => natural(x.facts[1]) - natural(y.facts[1]) || x.n - y.n || order(keyOf(x.facts[1]), keyOf(y.facts[1])) || order(keyOf(x.facts[0]), keyOf(y.facts[0]));
-	pairSizes.sort(pairOrder);
-	const pairSeeds: Fact[][] = [];
-	for (const { facts, n } of pairSizes) if (n > 0 && n <= DEFAULTS.factCap && n <= room) { pairSeeds.push(facts); room -= n; }
-	seeds.push(...pairSeeds);
-	seedMembers.push(...await Promise.all(pairSeeds.map(async (s) => { const m = await read.membersOf(s, DEFAULTS.factCap + 1); return m instanceof Error ? [] : m; })));
+	const { members: seedMembers, fame: quickFame } = await read.membersMany(seeds, DEFAULTS.factCap + 1);
+	for (let turn = 0; turn < 3; turn++) await undefined; // see the turns after the counts
 	const shelves = await categories;
-	const index = [...new Set([...named, ...seedMembers.flat(), ...samples.flat(), ...shelves.flatMap((c) => c.members)])].sort();
+	const index = [...new Set([...named, ...seedMembers.flat(), ...shelves.flatMap((c) => c.members)])].sort();
 	const at = new Map(index.map((id, i) => [id, i]));
 	onProgress('testing', { known: loaded, shared, single, things: index.length, index, fame: quickFame });
 
@@ -179,7 +157,7 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 		read.fameOf(index.filter((id) => !quickFame.has(id) && !namedLooks.has(id))).then((rest) => new Map([...rest, ...quickFame, ...[...namedLooks].map(([id, l]): [string, number] => [id, l.fame ?? 0])])),
 	]);
 	span = spans;
-	rules = await rulesLater;
+	const rules = await rulesLater;
 	keptValues = new Set(rules.flatMap((r) => r.conditions.map((c) => c.p + '=' + c.v)));
 	const topics = await notableValues;
 
@@ -325,8 +303,6 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 		notes: { index: index.length, lists: unique.length, truncated, untested: failed.size, seeds: seeds.length, large: large.length, kept: keptBy.length, rules: rules.length, categories: shelves.map((c) => c.title) },
 	};
 }
-
-const kindsOf = (shared: Fact[]) => [...new Set(shared.filter((f) => f.kind === 'item' && ['P31', 'P106', 'P7937', 'P105', 'P279'].includes(f.p)).map((f) => (f as ItemFact).v))];
 
 // Wikidata's upper ontology (2024 to 2026) puts nearly every concrete thing under classes such as "continuant
 // particular", "concrete object" and "endurant". Two things always share them, and no one means them as a list.
