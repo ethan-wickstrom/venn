@@ -127,7 +127,7 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 				let delay = 600 * 2 ** attempt;
 				try {
 					const r = await fetch(url, { headers });
-					if (r.ok) return parse(await r.json());
+					if (r.ok) { let body: unknown; try { body = await r.json(); } catch { return new Error(`${new URL(url).host} sent an answer that is not JSON`); } return parse(body); }
 					lastError = new Error(`${new URL(url).host} answered ${r.status}`);
 					if (r.status !== 429 && r.status < 500) break;
 					const asked = Number(r.headers?.get?.('retry-after'));

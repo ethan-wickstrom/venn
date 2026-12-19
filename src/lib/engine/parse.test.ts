@@ -41,7 +41,7 @@ describe('the engine’s requests with answers that do not parse', () => {
 				asked.push(url);
 				const answer = reply(url, asked.length - 1);
 				if (answer instanceof Error) throw answer;
-				return { ok: answer.status === 200, status: answer.status, headers: new Headers(answer.retryAfter ? { 'retry-after': answer.retryAfter } : {}), json: async () => answer.json };
+				return { ok: answer.status === 200, status: answer.status, headers: new Headers(answer.retryAfter ? { 'retry-after': answer.retryAfter } : {}), json: async () => (answer.json instanceof Error ? Promise.reject(answer.json) : answer.json) };
 			}) as typeof fetch,
 			wait: async (ms) => void waited.push(ms)
 		};
@@ -54,10 +54,13 @@ describe('the engine’s requests with answers that do not parse', () => {
 		expect(asked).toEqual(ENDPOINTS);
 	});
 
-	it('returns the parser’s Error for an answer that does not parse, and asks only once', async () => {
+	it('returns an Error for an answer that does not parse or is not JSON, and asks only once', async () => {
 		const { platform, asked } = scripted(() => ({ status: 200, json: { title: 5 } }));
 		const got = await createClient(platform, { endpoints: ENDPOINTS }).get('https://en.wikipedia.org/w/api.php?action=query', object({ title: text }));
 		expect(wrong(got)).toBe('title is not text');
 		expect(asked).toHaveLength(1);
+		const notJson = scripted(() => ({ status: 200, json: new SyntaxError('Unexpected token <') }));
+		expect(await createClient(notJson.platform, { endpoints: ENDPOINTS }).get('https://en.wikipedia.org/w/api.php?action=query', object({ title: text }))).toBeInstanceOf(Error);
+		expect(notJson.asked).toHaveLength(1);
 	});
 });
