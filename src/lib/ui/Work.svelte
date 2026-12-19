@@ -47,15 +47,15 @@
 	function doing(step: ReadStage): string {
 		switch (step) {
 			case 'start':
-				return `Reading what Wikidata records about ${names}`;
+				return `Looking up ${names}`;
 			case 'things':
 				return 'Finding what they have in common';
 			case 'shared':
-				return `Counting the things that share each of ${facts === 1 ? 'the fact' : `the ${facts} facts`}`;
+				return 'Checking how common those similarities are';
 			case 'loading':
-				return 'Gathering the things on the likeliest lists';
+				return 'Gathering possible matches';
 			case 'testing':
-				return `Checking ${(status.read?.things || reader.state.things).toLocaleString('en')} things against what they share`;
+				return `Checking ${(status.read?.things || reader.state.things).toLocaleString('en')} possible matches`;
 		}
 	}
 
@@ -64,16 +64,22 @@
 </script>
 
 {#if reading}
-	<div class="work" role="status" style:--rise="{LINE.rise}px" style:--enter="{LINE.enter}ms">
-		<ol class="log" aria-label="Steps so far">
-			{#each reading.log as entry (entry.key)}
-				<li><span>{entry.text}</span>{#if entry.ms >= 50}<span class="time">{seconds(entry.ms)}</span>{/if}</li>
-			{/each}
-		</ol>
-		{#key live}
-			<p class="live"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>{live}</span></p>
-		{/key}
-		{#if status.slow}<p class="slow">{status.slow}</p>{/if}
+	<div class="work" style:--rise="{LINE.rise}px" style:--enter="{LINE.enter}ms">
+		<div role="status">
+			{#key live}
+				<p class="live"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>{live}</span></p>
+			{/key}
+		</div>
+		{#if reading.log.length}
+			<details>
+				<summary>Steps so far</summary>
+				<ol class="log" aria-label="Steps so far">
+					{#each reading.log as entry (entry.key)}
+						<li><span>{entry.text}</span>{#if entry.ms >= 50}<span class="time">{seconds(entry.ms)}</span>{/if}</li>
+					{/each}
+				</ol>
+			</details>
+		{/if}
 	</div>
 {/if}
 
@@ -137,10 +143,10 @@
 		opacity: 0.7;
 	}
 
-	.slow {
-		margin-block-start: 0.5rem;
-		font-size: 1rem;
-		font-weight: 500;
+	summary {
+		cursor: pointer;
+		color: var(--gray);
+		padding-block: 0.375rem;
 	}
 
 	@media (prefers-reduced-motion: no-preference) {

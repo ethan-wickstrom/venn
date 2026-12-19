@@ -13,7 +13,7 @@ import { tableText, toCsv, toTsv } from './export.ts';
 import { scenes, sceneView } from './fixtures/scenes.ts';
 import { createSession, viewOf } from './fixtures/session.ts';
 import { serve, type Session } from './serve.ts';
-import { consequence, display, inTen, nameHead, phrase, squares } from './words.ts';
+import { announcement, consequence, display, inTen, nameHead, phrase } from './words.ts';
 
 const every: Command[] = [
 	{ t: 'name', id: 'Q103569', cells: ['Ridley Scott; a: b', '1979'] },
@@ -196,6 +196,15 @@ describe('the engine’s requests', () => {
 		expect((await reader().cappedCounts([director], 10, () => true)).gaps).toEqual([{ what: 'counts', of: ['P57/P279*=Q56005'] }]);
 		expect((await reader().ancestorsAll(['Q1'])).gaps.map((gap) => [gap.what, gap.of.at(-1)])).toContainEqual(['ancestors', 'Q1']);
 		expect((await reader().sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']]))).gaps).toEqual([{ what: 'categories', of: ['Io', 'Europa'] }]);
+	});
+	it('keeps unlinked articles separate from matched identities and transport failures', async () => {
+		const pages = ['Io', 'Europa'].map((title, i) => ({ title, categories: [{ title: 'Category:Galilean moons' }], pageprops: { wikibase_item: `Q${i + 1}` } }));
+		const { platform } = scripted((url) => ({ status: 200, json: { query: { pages: url.includes('categorymembers')
+			? [...pages, { title: 'Galilean moons' }, { title: 'Unlinked' }, { title: 'Alias', pageprops: { wikibase_item: 'Q1' } }] : pages } } }));
+		const reader = createReader(createClient(platform, { endpoints: ENDPOINTS }));
+		expect(await reader.sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']]))).toMatchObject({
+			got: [{ members: ['Q1', 'Q2'], unmatched: 1 }], gaps: []
+		});
 	});
 	it('says which category it could not read the members of', async () => {
 		const inMoons = (title: string) => ({ title, categories: [{ title: 'Category:Galilean moons' }] });
@@ -430,14 +439,11 @@ describe('the words', () => {
 		expect(inTen(0.004)).toBe('less than 1 in 10');
 		expect(inTen(0.82)).toBe('about 8 in 10');
 	});
-	it('always draw ten squares, and fill all ten only after the person accepts the list', () => {
-		for (const [name, scene] of Object.entries(scenes)) {
-			const view = sceneView(scene);
-			const marks = squares(view);
-			expect(marks.length).toBe(10);
-			expect(marks.every((mark) => mark === 'guess')).toBe(name === 'picked');
-		}
-		expect(squares(sceneView(scenes.tied!)).join(' ')).toBe('guess guess guess next next next next next else else');
+	it('announces known omissions even after confirmation, without presenting model scores as odds', () => {
+		const view = sceneView(scenes.picked!);
+		const text = announcement({ ...view, status: { ...view.status, limit: { kind: 'unmatched', articles: 2 } } });
+		expect(text).toContain('2 Wikipedia articles');
+		expect(text).not.toMatch(/in 10|Your list is/);
 	});
 	it('keep the capital of a proper adjective or a name inside a sentence', () => {
 		expect(phrase('Films directed by Ridley Scott')).toBe('films directed by Ridley Scott');
@@ -485,8 +491,14 @@ describe('the export', () => {
 		]);
 		expect(rows.length).toBe(3);
 		const linked = tableText(sceneView(scenes.small!), true);
-		expect(linked.header).toEqual(['Film', 'Director', 'Director source', 'Release year', 'Release year source', 'Group', 'Wikidata item']);
+		expect(linked.header).toEqual(['Film', 'Director', 'Director Wikidata link', 'Release year', 'Release year Wikidata link', 'Group', 'Wikidata item']);
+		expect(linked.rows[0]![4]).toBe('https://www.wikidata.org/wiki/Q103569#Q103569$05961385-F2BD-439F-BA3A-49E18AE36D65');
 		expect(linked.rows[0]![2]).toMatch(/^https:\/\/www\.wikidata\.org\/wiki\/Q103569#/);
+	});
+	it('reports a limited sample separately from a failed read', () => {
+		const view = sceneView(scenes.small!);
+		const { rows } = tableText({ ...view, status: { ...view.status, limit: { kind: 'sample', loaded: 3, total: 90 } } });
+		expect(rows[0]?.at(-2)).toBe('I could check only 3 of 90 matches.');
 	});
 	it.each([false, true])('keeps uncertainty with each exported row (sources: %s)', (links) => {
 		const view = sceneView(scenes.asking!);

@@ -66,7 +66,7 @@ export type Zone = 'yours' | 'sure' | 'doubt' | 'out';
 
 export interface Cell {
 	text: string;
-	url?: string; // the statement on Wikidata or the record at another source
+	url?: string; // Wikidata property section for the first displayed value
 	source: string; // e.g. "Wikidata" or "Our World in Data"
 }
 
@@ -113,6 +113,8 @@ export type Phase =
 export interface Status {
 	phase: Phase;
 	partial?: 'list' | 'membership';
+	/** Known coverage limits that repeating the same successful read cannot fix. */
+	limit?: { kind: 'unmatched'; articles: number } | { kind: 'sample'; loaded: number; total: number };
 	note: string; // what the site is doing, with real counts, e.g. "Reading 214 facts about Alien."
 	slow?: string; // set when a query service is slow or failed, e.g. "query.wikidata.org did not answer, trying QLever"
 	/** While reading, the step and the counts so far, so the page can log the work as it happens. */

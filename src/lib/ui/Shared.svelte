@@ -52,7 +52,7 @@
 		{#if all && rest.length > 0}
 			<ul class="facts gray" transition:unfold>
 				{#each rest as fact (fact.label)}
-					<li>{fact.label}{#if fact.count < count}, {fact.count} of {count}{/if}</li>
+					<li>{fact.label}</li>
 				{/each}
 			</ul>
 		{/if}

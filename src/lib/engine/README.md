@@ -16,9 +16,9 @@ for await (const view of session.run(commands)) show(view); // the last View is 
 const suggestions = await session.search('Ali', ['Q184843']);
 ```
 
-`run(commands, stop)` returns an async iterable of Views, so it fits `Session.run` in `../serve.ts` as it is. The first View comes at once. More Views follow while Wikidata answers. The last one is complete. `stop` is an optional `AbortSignal`: once it is aborted the run ends at its next step, and what it gave so far is not a complete View. A View it had already begun may still come, so a caller that stops a run also ignores it, as `../serve.ts` does. Runs do not end one another, so a caller that asks twice decides which answer it still wants.
+`run(commands, stop, retry)` streams Views. The last View ends this run, even if `status.partial` reports missing reads or `status.limit` reports a sample or unmatched articles. Neither a successful read nor confirmation proves that the source covers the intended set. An optional `AbortSignal` stops the run at its next step. Ignore late replies by request ID, as `../serve.ts` does. A retry joins an active refresh rather than returning the cached partial space.
 
-`search(text, named)` returns suggestions for the name being typed. Each suggestion lists up to three facts it shares with the things already named, in plain words. Suggestions that share a fact come first. The ranking comes from English Wikipedia's prefix search, which knows which "Alien" most people mean, with Wikidata's own search filling in things that have no English article.
+`search(text, named)` combines English Wikipedia and Wikidata search, omitting items already named. Only cached facts and labels contribute to shared-fact hints and ranking. A keystroke never waits for a graph query.
 
 The platform is required: `fetch` sends every request, and `wait` is the pause before a busy service is asked again and before a list is read again. A test gives a `fetch` that answers from a recording and a `wait` that returns at once, or one that returns when the test says so.
 
@@ -29,7 +29,7 @@ The page may set two options.
 - `titleOf` is the page's function for list titles. Without it the engine uses its own simpler wording.
 - `theData` says which names take "the", from the page's titles data. Without it the engine goes by the name's last word.
 
-The rest is fixed in `session.ts`. `ENDPOINTS` lists the query services in the order the engine asks them: query.wikidata.org first, then query-next.wikidata.org, then qlever.dev. The order should flip on 1 February 2027. Every request carries an `Api-User-Agent` header with the site's name, `SITE_AGENT`, which should name the site's address once it has one. At most three queries are in flight at once.
+`session.ts` sets `SITE_AGENT`, a concurrency limit of three for queued reads, and `ENDPOINTS` in fallback order. Check query compatibility and response times against the [migration guide](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/WDQS_backend_update/Migrate) before changing that order. A timeout ends that query attempt. Rate limits pause the affected host.
 
 ## What each command does
 
@@ -44,19 +44,19 @@ The rest is fixed in `session.ts`. `ENDPOINTS` lists the query services in the o
 
 ## How fast it is
 
-Naming the second thing starts one read of Wikidata for that set of named things. It takes about six round trips of batched queries, each with a time limit, and about 30 requests in all, including names and pictures.
+Naming the second thing starts a read for that set of examples. The number of requests depends on the shared facts and the size of each candidate set.
 
 1. The named things' statements, names and English Wikipedia titles.
 2. The values above those statements along Wikidata's hierarchies, in one query, and the Wikipedia categories both articles are in, in one call.
-3. How many things have each shared fact, counted only up to 3,001 so no count is slow, beside the members of the four smallest shared categories.
+3. Counts capped at 3,001 for shared facts, alongside members of small shared categories.
 4. The members of the most natural small facts, in one query, beside the Wikipedia lists and categories that state the same rules.
 5. The loaded things' values for the shared facts' properties, and their Wikipedia editions.
 
-A first guess comes after step 3, while the phase is still `reading`. The first question comes after step 5. On this machine's shared connection the first question for Alien and Blade Runner came about 4.3 seconds after the second name. Facts with more than 3,000 members are never counted or loaded, since a list that large is never the one a person means. A query that runs out of time is given up, and `status.slow` says so.
+Limits on counts and seed selection bound the search. A category and a rule with the same title can produce different sets. Keep them separate unless their memberships agree. A failed read leaves a gap even when other reads produce a plausible guess.
 
 ## What the page can rely on
 
-- Each answer is computed in memory. The engine never rebuilds the candidate lists for an answer, so a View after an answer comes in tens of milliseconds. Only a new name, or a thing the engine has not loaded, waits for the network.
+- Answers reuse the current space. Membership, labels and table details may still need network reads. Keep the previous question inactive while waiting, and never replace an open question with a background refresh.
 - The `status.phase` tells the page what to show. `reading` means Wikidata is still answering. `asking` means a question is open. `guessed` means no question would change the table, and the question is then the closing one, "Is this your whole list?". `nothing` means no list fits, and the page should ask for one more example. `error` means no query service answered.
 - `question.outcomes` holds what each answer would do, worked out ahead. Each answer button can say it, e.g. "Yes. 39 films, then a question about The Martian".
 - `question.why` names the two lists the answer tells apart.

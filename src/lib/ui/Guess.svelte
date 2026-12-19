@@ -8,7 +8,6 @@
 	 *    0ms   when the guess changes, its words morph: shared words stay, others close or open (Morph, 400ms)
 	 *    0ms   the count rolls to its new value (Count, 600ms)
 	 *    0ms   a question opens: the sentence steps down from 32px to 24px in one step and settles (320ms)
-	 *    0ms   the squares change their fill (Squares)
 	 *
 	 * The finale, when you confirm the list:
 	 *
@@ -16,8 +15,7 @@
 	 *  200ms   the sentence steps up from 24px to 32px in one step, settling in from 55% and 3px below (180ms), as
 	 *          "Your" fades in
 	 *          the count stays: the rows filling the circle beside it are the list made whole (Diagram)
-	 *  450ms   the squares sweep full, left to right, and as the last one fills "Got it in N questions." fades in
-	 *          beside them (from about 790ms, 320ms)
+	 *  450ms   "Got it in N questions." fades in
 	 *
 	 * With reduced motion every change is immediate.
 	 * ───────────────────────────────────────────────────────── */
@@ -27,23 +25,20 @@
 	import { TUNE } from '#lib/tune.svelte.ts';
 	import Morph from './Morph.svelte';
 	import { accepted as acceptedIn } from '#lib/view.ts';
-	import { gotIt, inTen, phrase, squares, tenths } from '#lib/words.ts';
+	import { gotIt, listQualifier, phrase } from '#lib/words.ts';
 	import { fade } from 'svelte/transition';
-	import { untrack } from 'svelte';
 	import Count from './Count.svelte';
-	import Squares from './Squares.svelte';
 
 	let { page }: { page: Page } = $props();
 
 	const still = $derived(prefersReducedMotion.current);
 	const guess = $derived(page.guess);
-	const partial = $derived(page.view.status.partial);
+	const partial = $derived(page.view.status.partial || page.view.status.limit);
 	const accepted = $derived(acceptedIn(page.view));
 	const asking = $derived(page.view.question !== null);
-	const n = $derived(guess ? tenths(guess.chance) : 0);
-	const lead = $derived(
-		partial ? 'I found' : accepted ? 'Your list is' : n >= 9 ? 'I’m nearly sure your list is' : n >= 5 ? 'I think your list is' : 'Maybe your list is'
-	);
+	const lead = $derived(partial ? 'I found' : accepted ? 'Your list is' : 'My guess is');
+	const source = $derived(guess && listQualifier(guess, page.view.lists));
+	const title = $derived(guess ? phrase(guess.title) + (source ? ` (${source})` : '') : '');
 
 	let landed = $state(true);
 	let wasAccepted: boolean | undefined;
@@ -59,14 +54,6 @@
 		const timer = setTimeout(() => (landed = true), TUNE.finale.landAt);
 		return () => clearTimeout(timer);
 	});
-	const marks = $derived(squares(page.view));
-	let shownMarks = $state(untrack(() => squares(page.view)));
-	$effect(() => {
-		const next = marks;
-		if (landed) shownMarks = next;
-	});
-
-	const GOT = { after: 340 };
 
 	let settling = $state(false);
 	let wasAsking: boolean | undefined;
@@ -101,20 +88,12 @@
 		>
 			<span aria-hidden="true"
 				><Morph parts={[{ text: lead, tone: 'lead' }]} {still} /> <span class="together">{partial ? '' : 'the '}<Count value={guess.size} /></span>
-				<Morph parts={[{ text: phrase(guess.title) }]} end="." {still} /></span
+				<Morph parts={[{ text: title }]} end="." {still} /></span
 			>
-			<span class="sr-only">{lead} {partial ? '' : 'the '}{guess.size.toLocaleString('en')} {phrase(guess.title)}.</span>
+			<span class="sr-only">{lead} {partial ? '' : 'the '}{guess.size.toLocaleString('en')} {title}.</span>
 		</p>
-		{#if !partial}
-			<p class="sure">
-				<Squares marks={shownMarks} />
-				{#if accepted}
-					{#if landed}<span class="got" in:fade={{ delay: still ? 0 : GOT.after, duration: still ? 0 : 320 }}>{gotIt(page.asked)}</span
-						>{/if}
-				{:else}
-					<span class="sr-only">{n >= 1 && n <= 9 ? `About ${n} in 10` : inTen(guess.chance)}</span>
-				{/if}
-			</p>
+		{#if !partial && accepted && landed}
+			<p class="got" in:fade={{ duration: still ? 0 : 320 }}>{gotIt(page.asked)}</p>
 		{/if}
 	</div>
 {/if}
@@ -179,15 +158,6 @@
 	.got {
 		color: var(--ink);
 		font-weight: var(--medium);
-	}
-
-	.sure {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		column-gap: 0.75rem;
-		row-gap: 0.25rem;
 		font-size: 0.9375rem;
-		color: var(--gray);
 	}
 </style>

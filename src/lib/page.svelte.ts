@@ -28,6 +28,9 @@ export class Page {
 	readonly #connect: () => Bridge;
 	readonly #address: Address;
 	#bridge: Bridge | undefined;
+	#repairTimer: ReturnType<typeof setTimeout> | undefined;
+	#repairAttempted = false;
+	recovered = $state(false);
 
 	readonly #session = new Live(session, (effect) => {
 		switch (effect.t) {
@@ -45,8 +48,11 @@ export class Page {
 			case 'ask':
 				this.#engine().session(
 					effect.ask.commands,
-					(view, done) => send({ t: 'viewed', view, done }),
-					(message) => send({ t: 'failed', message }),
+					(view, done) => {
+						if (done && view.status.phase === 'error') this.#failed(effect.ask.retry);
+						else send({ t: 'viewed', view, done });
+					},
+					() => this.#failed(effect.ask.retry),
 					effect.ask.retry
 				);
 				return;
@@ -55,6 +61,16 @@ export class Page {
 				return;
 			case 'showed':
 				this.#session.send({ t: 'learned', labels: labelsIn(effect.view, effect.before), things: effect.view.named });
+				if (this.#showing.state.work.t !== 'idle' || !this.commands.length) return;
+				this.recovered = effect.before.status.partial === 'list' && !effect.view.status.partial;
+				if (effect.view.status.partial && !this.#repairAttempted) {
+					this.#repairTimer = setTimeout(() => {
+						this.#repairAttempted = true;
+						this.#engine().session(this.commands, (view, done) => {
+							if (done) send({ t: 'repaired', view });
+						}, () => {}, true);
+					}, 1000);
+				}
 				return;
 			default:
 				effect satisfies never;
@@ -151,6 +167,7 @@ export class Page {
 		}
 	}
 	stop(): void {
+		clearTimeout(this.#repairTimer);
 		this.#bridge?.close();
 	}
 
@@ -207,8 +224,12 @@ export class Page {
 	undoRestart(): void {
 		this.#session.send({ t: 'restored' });
 	}
-	retry(): void {
-		this.#run(this.commands, true);
+	#failed(retried: boolean): void {
+		if (!retried) {
+			this.#repairTimer = setTimeout(() => this.#run(this.commands, true), 1000);
+			return;
+		}
+		this.#showing.send({ t: 'failed', message: 'I couldn’t finish checking this list. Your examples are saved in the link. Change an example or reopen the link later.' });
 	}
 	/** The address that opens this list as it is now. */
 	link(): string {
@@ -243,9 +264,13 @@ export class Page {
 		return (this.#bridge ??= this.#connect());
 	}
 	#run(commands: Command[], retry = false): void {
+		clearTimeout(this.#repairTimer);
+		this.recovered = false;
 		this.#peek.send({ t: 'left' });
 		const ids = namedIn(commands);
 		const replace = ids.length !== this.view.named.length || ids.some((id, i) => this.view.named[i]?.id !== id);
-		this.#showing.send(commands.length === 0 ? { t: 'cleared' } : { t: 'asked', ask: { commands, retry }, replace: replace || (retry && !!this.view.status.partial) });
+		if (replace || !commands.length) this.#repairAttempted = false;
+		if (!commands.length && !this.pending) this.#bridge?.cancel('session');
+		this.#showing.send(commands.length === 0 ? { t: 'cleared' } : { t: 'asked', ask: { commands, retry }, replace });
 	}
 }

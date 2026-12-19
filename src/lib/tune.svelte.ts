@@ -16,7 +16,7 @@ export const TUNE = $state({
 		rowEach: 260, // ms for one row to appear
 		rowSize: 5, // px, the side of a row's square
 		rowInk: 0.85, // a row's opacity
-		landAt: 450 // ms after confirming before the squares sweep full and "Got it in N questions." follows
+		landAt: 450 // ms after confirming before "Got it in N questions."
 	},
 	morph: {
 		leave: 240, // ms for a word that left to fade and close

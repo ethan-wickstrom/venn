@@ -11,26 +11,6 @@ export function inTen(chance: number): string {
 	return `about ${n} in 10`;
 }
 
-export type Square = 'guess' | 'next' | 'else';
-
-/**
- * The ten squares. Black for the guess, gray for the other lists, an outline for something else. The guess takes
- * all ten only after the person accepts it, so the last square never fills on the site's say alone.
- */
-export function squares(view: View): Square[] {
-	const guess = guessOf(view);
-	if (!guess) return Array<Square>(10).fill('else');
-	if (accepted(view)) return Array<Square>(10).fill('guess');
-	const others = view.lists.filter((list) => list.key !== view.guess).reduce((sum, list) => sum + list.chance, 0);
-	const g = Math.min(9, Math.max(1, tenths(guess.chance)));
-	const n = Math.min(10 - g, tenths(others));
-	return [
-		...Array<Square>(g).fill('guess'),
-		...Array<Square>(n).fill('next'),
-		...Array<Square>(10 - g - n).fill('else')
-	];
-}
-
 export function phrase(title: string): string {
 	return lowerFirst(title);
 }
@@ -43,22 +23,51 @@ export function consequence(outcome: Outcome, current: List | undefined): string
 	return `My guess becomes the ${size} ${phrase(outcome.guessTitle)}.${end}`;
 }
 
+/** A linked article about a rule doesn't make Wikipedia the source of its members. */
+export function listQualifier(list: List, lists: List[]): string {
+	const peers = lists.filter((other) => other.title === list.title);
+	if (peers.length < 2) return '';
+	const origin = (item: List) => item.source?.url.includes('/wiki/Category') ? 'Wikipedia' : 'Wikidata';
+	const source = origin(list);
+	const ties = peers.filter((other) => other.size === list.size && origin(other) === source);
+	return ties.length > 1 ? `${source} #${ties.findIndex((other) => other.key === list.key) + 1}` : source;
+}
+
+export function membershipText(label: string, lists: List[], on: string[], partial: boolean, all = lists): string {
+	const names = (included: boolean) => series(lists.filter((list) => on.includes(list.key) === included).map((list) => {
+		const source = listQualifier(list, all);
+		return source ? `the ${list.size.toLocaleString('en')}-item ${source} list` : `“${list.title}”`;
+	}));
+	const holding = names(true), lacking = names(false);
+	const absent = partial ? 'not found on' : 'not on';
+	if (!holding) return lacking ? `${label} is ${absent} ${lacking}.` : '';
+	return `${label} is on ${holding}${lacking ? `, but ${absent} ${lacking}` : ''}.`;
+}
+
 export const uncertainty = {
 	list: 'Some entries may be missing. I couldn’t check every source.',
 	membership: 'I couldn’t check whether every example fits this list.'
 };
 
+export function coverage({ partial, limit }: View['status']): string {
+	const warnings = partial ? [uncertainty[partial]] : [];
+	if (limit?.kind === 'sample') warnings.push(`I could check only ${limit.loaded} of ${limit.total} matches.`);
+	if (limit?.kind === 'unmatched') warnings.push(`I couldn’t match ${limit.articles} Wikipedia ${limit.articles === 1 ? 'article' : 'articles'} to a Wikidata entry.`);
+	return warnings.join(' ');
+}
+
 export function announcement(view: View): string {
 	const parts: string[] = [];
-	if (view.status.partial) parts.push(uncertainty[view.status.partial]);
+	const warning = coverage(view.status);
+	if (warning) parts.push(warning);
 	else if (view.change) parts.push(view.change.text);
 	const guess = guessOf(view);
-	if (guess && view.status.partial) parts.push(`I found ${guess.size} ${phrase(guess.title)}.`);
+	if (guess && warning) parts.push(`I found ${guess.size} ${phrase(guess.title)}.`);
 	else if (guess) {
 		parts.push(
 			accepted(view)
 				? `Your list is the ${guess.size} ${phrase(guess.title)}.`
-				: `I think your list is the ${guess.size} ${phrase(guess.title)}, ${inTen(guess.chance)}.`
+				: `My guess is the ${guess.size} ${phrase(guess.title)}.`
 		);
 	} else if (view.status.phase === 'nothing' || view.status.phase === 'error') {
 		parts.push(view.status.note);

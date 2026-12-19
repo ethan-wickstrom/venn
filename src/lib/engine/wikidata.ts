@@ -40,7 +40,7 @@ export interface Tested { bits: Map<Fact, Bits>; span: Map<Fact, [number, number
 
 export interface Condition { p: string; v: string }
 export interface KeptList { item: string; label: string; url: string | null; kind: string; conditions: Condition[] }
-export interface Category { title: string; url: string; members: string[] }
+export interface Category { title: string; url: string; members: string[]; unmatched?: number }
 
 export type ItemCell = { kind: 'item'; id: string };
 export type YearCell = { kind: 'year'; year: number };
@@ -184,6 +184,7 @@ export function createReader(client: Client) {
 	async function testFromThings(facts: Fact[], ids: string[], at: Map<string, number>, known: Ancestors = new Map(), size = ids.length): Promise<Tested> {
 		const bits = new Map<Fact, Bits>(facts.map((f) => [f, empty(size)]));
 		const span = new Map<Fact, [number, number]>(), failed = new Set<Fact>();
+		if (!facts.length) return { bits, span, failed };
 		const props = [...new Set(facts.map((f) => f.p))].sort();
 		const held = new Map<string, Map<string, Value[]>>();
 		const parts = await Promise.all(chunk(ids, 800).map((part) => select(`SELECT ?x ?p ?v WHERE { VALUES ?x { ${wd(part)} } VALUES ?p { ${props.map((p) => 'wdt:' + p).join(' ')} } ?x ?p ?v . } LIMIT 300000`, ['x', 'p', 'v'], 20000)));
@@ -332,16 +333,23 @@ export function createReader(client: Client) {
 		const member = (pageTitle: string, categoryTitle: string) => !forms(categoryTitle).includes(pageTitle.toLowerCase()) && !/^lists? of /i.test(pageTitle);
 		const out = await Promise.all(shared.slice(0, 8).map(async (title) => {
 			const members = new Set<string>();
+			const unmatched = new Set<string>();
 			let next: Continue = {};
 			for (let page = 0; page < Math.ceil(most / 500) + 1; page++) {
 				const j = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'categorymembers', gcmtitle: title, gcmnamespace: '0', gcmlimit: 'max', prop: 'pageprops', ppprop: 'wikibase_item', ...next }), CATEGORY_MEMBERS);
 				if (j instanceof Error) { gaps.push({ what: 'categories', of: [title] }); return null; }
-				for (const pg of j.query.pages) if (pg.pageprops.wikibase_item && member(pg.title, title)) members.add(pg.pageprops.wikibase_item);
-				if (!j.continue || members.size > most) break;
+				for (const pg of j.query.pages) {
+					if (!member(pg.title, title)) continue;
+					const id = pg.pageprops.wikibase_item;
+					if (id && /^Q\d+$/.test(id)) members.add(id);
+					else unmatched.add(pg.title);
+				}
+				if (!j.continue) break;
+				if (members.size > most || page === Math.ceil(most / 500)) return null;
 				next = j.continue;
 			}
 			if (members.size > most || !ids.every((id) => members.has(id))) return null;
-			return { title, url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(title.replace(/ /g, '_')), members: [...members].filter((id) => /^Q\d+$/.test(id)).sort() };
+			return { title, url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(title.replace(/ /g, '_')), members: [...members].sort(), unmatched: unmatched.size };
 		}));
 		return { got: (out.filter(Boolean) as Category[]).sort((a, b) => a.members.length - b.members.length).slice(0, 4), gaps };
 	}

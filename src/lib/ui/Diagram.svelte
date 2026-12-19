@@ -36,7 +36,6 @@
 		selected = null,
 		still,
 		interactive = false,
-		showOdds = false,
 		label = '',
 		thinking = false,
 		rows = 0,
@@ -52,7 +51,6 @@
 		selected?: string | null;
 		still: boolean;
 		interactive?: boolean;
-		showOdds?: boolean;
 		label?: string;
 		thinking?: boolean;
 		rows?: number;
@@ -142,7 +140,6 @@
 						{still}
 						tint={index + 1}
 						{interactive}
-						{showOdds}
 						dim={ruledOut.has(circle.key) || (selected !== null && selected !== circle.key)}
 						picked={selected === circle.key}
 						{onchoose}

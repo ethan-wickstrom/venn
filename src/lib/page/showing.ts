@@ -26,6 +26,7 @@ export type Event<Ask> =
 	| { t: 'asked'; ask: Ask; replace?: boolean }
 	| { t: 'cleared' }
 	| { t: 'viewed'; view: View; done: boolean }
+	| { t: 'repaired'; view: View }
 	| { t: 'failed'; message: string }
 	| { t: 'froze'; view: View }
 	| { t: 'swept' };
@@ -79,12 +80,19 @@ function step<Ask>(state: State, event: Event<Ask>): [State, Effect<Ask>[]] {
 		case 'viewed':
 			if (state.work.t !== 'running') return [state, []];
 			if (event.done) return show(state, event.view, { t: 'idle' });
-			if (event.view.status.phase === 'reading' && state.view.table.rows.length > 0)
-				return [{ ...state, work: { t: 'running', progress: event.view.status } }, []];
+			if (state.view.table.rows.length > 0)
+				return event.view.status.phase === 'reading'
+					? [{ ...state, work: { t: 'running', progress: event.view.status } }, []]
+					: [state, []];
 			return [{ ...state, view: event.view, work: { t: 'running', progress: null } }, []];
+		case 'repaired':
+			// An answer must still refer to the exact card the person saw. The engine keeps
+			// the repaired space for the next command even when we cannot replace this view.
+			if (state.work.t !== 'idle' || state.view.question || !state.view.status.partial || event.view.status.partial || event.view.status.phase === 'error') return [state, []];
+			return show(state, event.view, state.work);
 		case 'failed':
 			if (state.work.t !== 'running') return [state, []];
-			return [{ ...state, view: { ...state.view, status: { phase: 'error', note: event.message }, question: null }, work: { t: 'idle' } }, []];
+			return [{ ...state, view: { ...state.view, status: { ...state.view.status, phase: 'error', note: event.message }, question: null }, work: { t: 'idle' } }, []];
 		case 'froze':
 			return show(state, event.view, { t: 'frozen' });
 		case 'swept':

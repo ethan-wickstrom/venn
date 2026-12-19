@@ -147,6 +147,9 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 	it('finds the column a typed year belongs to, with no service refusing the question', async () => {
 		const views = await played((platform) => viewsOf(engine(platform).run([{ ...io, cells: ['1610'] }, { ...europa, cells: ['1610'] }])));
 		expect(views.at(-1)!.table.columns.filter((column) => column.from === 'typed').map((column) => column.label)).toEqual(['Year discovered']);
+		expect(views.at(-1)!.table.rows.find((row) => row.id === io.id)?.cells).toContainEqual({
+			text: '1610', source: 'Wikidata', url: 'https://www.wikidata.org/wiki/Q3123#P575'
+		});
 		expect(views.flatMap((view) => view.status.slow ?? [])).toEqual([]);
 	});
 

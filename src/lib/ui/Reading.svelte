@@ -2,8 +2,8 @@
 	/* ─────────────────────────────────────────────────────────
 	 * READING STORYBOARD
 	 *
-	 * One drawing for the whole session, from your first named thing to your confirmed list. It never remounts, so
-	 * every change between phases is the same circles and pictures moving.
+	 * Keep the circles moving between answers. A change of examples starts a fresh drawing so an outgoing
+	 * circle never surrounds an example that wasn't part of the old guess.
 	 *
 	 *   naming    your first thing sits in the middle, alone; the line asks for a second
 	 *   reading   your things sit in the middle under a breathing halo; as I find likely lists their circles open
@@ -18,7 +18,8 @@
 	import { prefersReducedMotion } from 'svelte/motion';
 	import type { Page } from '#lib/page.svelte.ts';
 	import { accepted } from '#lib/view.ts';
-	import { inTen, phrase, sentenceCase, series } from '#lib/words.ts';
+	import { listQualifier, membershipText, phrase, sentenceCase } from '#lib/words.ts';
+	import type { List } from '#lib/contract.ts';
 	import Diagram from './Diagram.svelte';
 	import { unfold } from './unfold.ts';
 
@@ -34,7 +35,6 @@
 
 	const phase = $derived(page.view.status.phase);
 	const reading = $derived(phase === 'reading');
-	const showOdds = $derived(!reading && !page.view.status.partial);
 	const done = $derived(accepted(page.view));
 
 	const ranked = $derived.by(() => {
@@ -44,10 +44,14 @@
 	});
 	const real = $derived(done ? ranked.filter((list) => list.key === page.view.guess) : ranked.filter((list, index) => index === 0 || list.chance >= 0.04));
 	const top = $derived(real.slice(0, DRAWN));
-	const named = (title: string, size: number) =>
-		top.filter((list) => list.title === title).length > 1 ? `the ${size.toLocaleString('en')} ${phrase(title)}` : phrase(title);
-	const lists = $derived(top.map((list) => ({ key: list.key, title: named(list.title, list.size), chance: list.chance, inside: list.inside ?? [] })));
-	const more = $derived(page.view.lists.filter((list) => !top.some((shown) => shown.key === list.key)));
+	function named(list: List) {
+		const source = listQualifier(list, page.view.lists);
+		return source ? `${source}: ${list.size.toLocaleString('en')} ${phrase(list.title)}` : phrase(list.title);
+	}
+	const lists = $derived(top.map((list) => ({ key: list.key, title: named(list), chance: list.chance, inside: list.inside ?? [] })));
+	const closing = $derived(page.view.question?.kind === 'closing');
+	const options = $derived(closing ? ranked.filter((list) => list.key !== page.view.guess) : ranked);
+	const more = $derived(closing ? options.length : ranked.length - top.length);
 
 	const pictureOf = (id: string): string | undefined =>
 		page.named.find((thing) => thing.id === id)?.image ?? page.view.table.rows.find((row) => row.id === id)?.image;
@@ -68,8 +72,8 @@
 	);
 	const question = $derived(!page.pending && page.view.question?.kind === 'thing' ? page.view.question : null);
 	const asked = $derived(
-		question
-			? { id: question.thing.id, label: question.thing.label, image: question.thing.image, on: question.on ?? (question.outcomes.yes.guess ? [question.outcomes.yes.guess] : []) }
+		question?.on
+			? { id: question.thing.id, label: question.thing.label, image: question.thing.image, on: question.on }
 			: null
 	);
 	const confirmed = $derived(done ? (page.guess?.size ?? 0) : 0);
@@ -106,39 +110,26 @@
 
 	const focus = $derived(interactive ? (pointed ?? selected) : null);
 	const looked = $derived(focus ? page.view.lists.find((list) => list.key === focus) : null);
-	const titleOf = (key: string) => lists.find((list) => list.key === key)?.title ?? '';
 
 	const caption = $derived.by(() => {
 		if (done) return '';
 		if (reading || page.pending) return '';
 		if (page.named.length === 1 && lists.length === 0) return 'Name a second thing on the same list.';
-		if (looked && focus) {
-			const size = looked.size.toLocaleString('en');
-			const odds = showOdds ? `, ${inTen(looked.chance)}` : '';
-			return `${sentenceCase(titleOf(focus))}: ${size} ${looked.size === 1 ? 'thing' : 'things'}${odds}.`;
+		if (looked && !page.aim) {
+			const title = named(looked);
+			if (title !== phrase(looked.title)) return `${title}.`;
+			return `${sentenceCase(title)}: ${looked.size.toLocaleString('en')} ${looked.size === 1 ? 'thing' : 'things'}.`;
 		}
-		if (asked && page.aim) {
-			const on = new Set(asked.on);
-			const kept = lists.filter((list) => (page.aim === 'yes' ? on.has(list.key) : !on.has(list.key)));
-			const word = page.aim === 'yes' ? 'Yes' : 'No';
-			return kept.length === 0 ? `${word} leaves only a list I haven’t found.` : `${word} keeps ${series(kept.map((list) => list.title))}.`;
-		}
-		if (asked) {
-			const holding = lists.filter((list) => asked.on.includes(list.key));
-			const lacking = lists.filter((list) => !asked.on.includes(list.key));
-			if (holding.length === 0) return `${asked.label} is on none of these lists, so a yes points to one I haven’t found.`;
-			if (lacking.length === 0) return `${asked.label} is on all of these lists.`;
-			return `${asked.label} is only on ${series(holding.map((list) => list.title))}, so your answer tells them apart.`;
-		}
+		if (asked) return membershipText(asked.label, top, asked.on, !!page.view.status.partial, page.view.lists);
+		if (question) return question.why;
 		if (page.view.question?.kind === 'closing' && page.guess) {
 			if (page.view.status.partial) return 'Check the rows below for anything missing.';
-			const said = yours.length > page.named.length ? 'named or said yes to' : 'named';
-			return yours.length === 2 ? `Both things you ${said} are on it.` : `All ${yours.length} things you ${said} are on it.`;
+			return 'Check the rows below for anything missing or out of place.';
 		}
 		return lists.length > 1 ? 'Choose a circle to look at its list.' : '';
 	});
 
-	const label = $derived(`The lists I’m weighing: ${lists.map((list) => showOdds ? `${list.title}, ${inTen(list.chance)}` : list.title).join('; ')}.`);
+	const label = $derived(`The lists I’m weighing: ${lists.map((list) => list.title).join('; ')}.`);
 </script>
 
 {#if lists.length > 0 || yours.length > 0}
@@ -154,7 +145,6 @@
 			{selected}
 			{still}
 			{interactive}
-			{showOdds}
 			{label}
 			thinking={reading}
 			rows={confirmed}
@@ -164,24 +154,23 @@
 		{#if !reading && !done}
 			<div class="under" aria-live="polite" in:fade={{ delay: still ? 0 : 320, duration: still ? 0 : 200 }}>
 				<p class="caption-line">{caption}</p>
-				{#if selected}
+				{#if selected && !open}
 					<button type="button" class="mine tap" onclick={() => selected && mine(selected)}>This is my list</button>
-				{:else if !done && more.length > 0}
+				{:else if open || more > 0}
 					<button type="button" class="press more" aria-expanded={open} onclick={() => (open = !open)}
-						>{open ? 'Hide the other lists' : `${more.length} other ${more.length === 1 ? 'list' : 'lists'} I considered`}</button
+						>{open ? 'Hide the other lists' : `${more} other ${more === 1 ? 'list' : 'lists'} I considered`}</button
 					>
 				{/if}
 			</div>
-			{#if open && !done}
+			{#if open && options.length > 0}
 				<ul class="all" transition:unfold>
-					{#each [...top, ...more] as list (list.key)}
+					{#each options as list (list.key)}
 						<li>
-							<span class="name">{sentenceCase(phrase(list.title))}</span>
-							{#if showOdds}<span class="odds">{inTen(list.chance)}</span>{/if}
+							<span class="name">{sentenceCase(named(list))}</span>
 							<button
 								type="button"
 								class="mine small tap"
-								aria-label="This is my list: {phrase(list.title)}"
+								aria-label="This is my list: {named(list)}"
 								onpointerenter={() => page.peek(list.key)}
 								onpointerleave={() => page.peek(null)}
 								onfocus={() => page.peek(list.key)}
@@ -261,15 +250,10 @@
 
 	.all li {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr) auto auto;
+		grid-template-columns: minmax(0, 1fr) auto;
 		align-items: center;
 		gap: 0.75rem;
 		padding-block: 0.5rem;
 		border-block-start: 1px solid var(--line);
-	}
-
-	.odds {
-		color: var(--gray);
-		white-space: nowrap;
 	}
 </style>

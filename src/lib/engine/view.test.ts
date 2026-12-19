@@ -2,7 +2,31 @@ import { describe, expect, it } from 'vitest';
 import type { ItemId } from '../contract.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
 import { present, type Need } from './view.ts';
+import { membershipText } from '../words.ts';
 import type { Common } from './wikidata.ts';
+
+describe('candidate membership', () => {
+	const rule = { key: 'rule', title: 'Films directed by Ridley Scott', size: 33, loaded: 33, chance: 0.38, inside: [] };
+	const category = { ...rule, key: 'category', size: 34, loaded: 34, source: { label: rule.title, url: 'https://en.wikipedia.org/wiki/Category:Films_directed_by_Ridley_Scott' } };
+	const androids = { ...rule, key: 'androids', title: 'Films about androids' };
+
+	it('names both Scott lists and the one that excludes the film', () => {
+		expect(membershipText('Gladiator', [rule, category, androids], ['rule', 'category'], false)).toBe(
+			'Gladiator is on the 33-item Wikidata list and the 34-item Wikipedia list, but not on “Films about androids”.'
+		);
+	});
+
+	it('distinguishes same-sized lists and qualifies missing evidence', () => {
+		expect(membershipText('Example', [rule, { ...category, size: 33 }], ['category'], true)).toBe(
+			'Example is on the 33-item Wikipedia list, but not found on the 33-item Wikidata list.'
+		);
+	});
+
+	it('does not invent an alternative when all or none of the visible lists match', () => {
+		expect(membershipText('Gladiator', [rule], ['rule'], false)).toBe('Gladiator is on “Films directed by Ridley Scott”.');
+		expect(membershipText('Gladiator', [androids], [], false)).toBe('Gladiator is not on “Films about androids”.');
+	});
+});
 
 describe('suggestions while a name is typed', () => {
 	const thing = (id: string, items: Record<string, string[]>): Known => ({ id, items: new Map(Object.entries(items).map(([p, values]) => [p, new Set(values)])), years: new Map() });

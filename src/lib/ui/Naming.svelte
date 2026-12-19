@@ -23,7 +23,7 @@
 	import { cellsOf } from './combobox.ts';
 	import type { Suggestion } from '#lib/contract.ts';
 	import type { Page } from '#lib/page.svelte.ts';
-	import { display, series, uncertainty } from '#lib/words.ts';
+	import { coverage, display, series } from '#lib/words.ts';
 	import Combobox from './Combobox.svelte';
 	import Picture from './Picture.svelte';
 
@@ -67,8 +67,9 @@
 		closed = false
 	}: { page: Page; missing?: boolean; folded?: boolean; closed?: boolean } = $props();
 
+	let box: Combobox | undefined = $state();
 	let open = $state(false);
-	const compact = $derived(folded && !open && !missing);
+	const compact = $derived(folded && !open && !missing && box?.isEmpty());
 
 	async function unfold() {
 		open = true;
@@ -82,8 +83,6 @@
 			if (!field.contains(document.activeElement) && box?.isEmpty()) open = false;
 		}, 0);
 	}
-
-	let box: Combobox | undefined = $state();
 
 	const moving = $derived(!prefersReducedMotion.current);
 	const phase = $derived(page.status.phase);
@@ -182,19 +181,14 @@
 	{:else if phase === 'nothing'}
 		<p>{nothingNote}</p>
 	{:else if phase === 'error'}
-		<p>
-			{page.status.note}
-			<button type="button" class="press" onclick={() => page.retry()}>Try again</button>
-		</p>
+		<p role="alert">{page.status.note}</p>
 	{/if}
 
-	{#if page.view.status.partial}
-		<p class="warning">
-			{uncertainty[page.view.status.partial]}
-			<button type="button" class="press" disabled={page.pending} onclick={() => page.retry()}>Retry lookups</button>
-		</p>
-	{:else if phase === 'error' && page.status.slow}
-		<p>{page.status.slow}</p>
+	{#if coverage(page.view.status)}
+		<p class="warning">{coverage(page.view.status)}</p>
+	{/if}
+	{#if page.recovered}
+		<p role="status">I updated the list with information I couldn’t check earlier.</p>
 	{/if}
 
 </div>
@@ -205,11 +199,6 @@
 		padding-inline-start: 0.875rem;
 		font-size: 1rem;
 		line-height: 1.5;
-	}
-
-	.warning button {
-		text-decoration: underline;
-		text-underline-offset: 0.18em;
 	}
 
 	.naming {

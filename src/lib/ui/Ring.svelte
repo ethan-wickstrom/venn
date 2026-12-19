@@ -3,7 +3,6 @@
 	import { Tween } from 'svelte/motion';
 	import { cubicOut } from 'svelte/easing';
 	import { LETTER, arcPath, type Circle } from '#lib/reading.ts';
-	import { inTen } from '#lib/words.ts';
 
 	const MOVE = 520; // ms for a circle to take its new size and place
 
@@ -13,7 +12,6 @@
 		still,
 		tint,
 		interactive = false,
-		showOdds,
 		dim = false,
 		picked = false,
 		onchoose,
@@ -24,7 +22,6 @@
 		still: boolean;
 		tint: number;
 		interactive?: boolean;
-		showOdds: boolean;
 		dim?: boolean;
 		picked?: boolean;
 		onchoose?: (key: string) => void;
@@ -68,7 +65,7 @@
 		role="button"
 		tabindex="0"
 		aria-pressed={picked}
-		aria-label={showOdds ? `${circle.full}, ${inTen(circle.chance)}` : circle.full}
+		aria-label={circle.full}
 		onclick={() => onchoose?.(circle.key)}
 		{onkeydown}
 		onpointerenter={() => onpoint?.(circle.key)}

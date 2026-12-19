@@ -1,6 +1,23 @@
 import { expect, it } from 'vitest';
 import type { Fact } from './facts.ts';
-import { assembleSpace, membershipOf, planReads } from './space.ts';
+import { assembleSpace, buildSpace, membershipOf, planReads } from './space.ts';
+import { createReader } from './wikidata.ts';
+import { createClient } from './net.ts';
+
+it('still considers categories and reports their failures when statements have no overlap', async () => {
+	const ids = ['Q1', 'Q2'];
+	const reader = createReader(createClient({ fetch: async () => Response.json({ results: { bindings: [] } }), wait: async () => {} }, { endpoints: ['https://example.org'] }));
+	const members = [...ids, 'Q3', 'Q4'];
+	const looks = async () => new Map(ids.map((id) => [id, { title: id, named: true, label: id, description: '', fame: 1 }]));
+	const category = { title: 'Category:Test cases', url: '', members };
+	const space = await buildSpace({ ...reader, looks, sharedCategories: async () => ({ got: [category], gaps: [] }) }, ids);
+	if (space instanceof Error) throw space;
+	expect(space.shared).toEqual([]);
+	expect(space.lists.map((list) => list.memberIds)).toEqual([new Set(members)]);
+	const gaps = [{ what: 'categories' as const, of: ids }];
+	const refused = await buildSpace({ ...reader, looks, sharedCategories: async () => ({ got: [], gaps }) }, ids);
+	expect(refused).toMatchObject({ lists: [], gaps });
+});
 
 it.each([3, 9])('keeps all ten category members when only %i have the examples’ shared class', (count) => {
 	const kind: Fact = { kind: 'item', p: 'P31', t: 'P279', v: 'Q200250' };

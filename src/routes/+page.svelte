@@ -40,7 +40,7 @@
 				entered = ready;
 				await tick();
 			};
-			if (document.startViewTransition && !still()) document.startViewTransition(swap);
+			if (next && document.startViewTransition && !still()) document.startViewTransition(swap);
 			else void swap();
 		});
 	});
@@ -122,7 +122,7 @@
 	}
 
 	function showOthers() {
-		others = true;
+		others = page.view.lists.some((list) => list.key !== page.view.guess);
 		notQuite = true;
 	}
 </script>
@@ -171,13 +171,15 @@
 							<Guess {page} />
 							<Shared {page} />
 							{#if notQuite}
-								<p class="gray">You can also remove rows that don’t belong.</p>
+								<p role="status">{page.view.lists.length === 1 ? 'I found no other lists. Add an example or change an answer.' : 'You can also remove rows that don’t belong.'}</p>
 							{/if}
 						</div>
 					{/if}
 					<div class="draw">
-						<Reading {page} bind:open={others} />
-						<Work status={page.status} names={series(page.named.map((thing) => thing.label))} facts={page.view.shared.length} bind:summary />
+						{#key page.named.map((thing) => thing.id).join()}
+							<Reading {page} bind:open={others} />
+							<Work status={page.status} names={series(page.named.map((thing) => thing.label))} facts={page.view.shared.length} bind:summary />
+						{/key}
 					</div>
 				</div>
 				{#if started}
@@ -188,11 +190,11 @@
 	</div>
 
 	<footer class="gray">
-		<span>The facts come from <a href="https://www.wikidata.org/" target="_blank" rel="noreferrer">Wikidata</a>, checked against
+		<span>Based on <a href="https://www.wikidata.org/" target="_blank" rel="noreferrer">Wikidata</a> and
 			<a href="https://en.wikipedia.org/" target="_blank" rel="noreferrer">Wikipedia</a>.</span>
 	</footer>
 
-	<p class="sr-only" role="status">{spoken}</p>
+	<p class="sr-only" role="status">{page.pending ? '' : spoken}</p>
 </main>
 
 <style>
@@ -289,9 +291,9 @@
 		max-inline-size: 40rem;
 	}
 
-	@container list (inline-size >= 44rem) {
+	@container list (inline-size >= 38rem) {
 		.head.split {
-			grid-template-columns: minmax(18rem, 1fr) minmax(0, 26.25rem);
+			grid-template-columns: minmax(18rem, 1fr) minmax(0, min(50%, 26.25rem));
 			align-items: start;
 		}
 	}

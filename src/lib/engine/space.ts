@@ -17,7 +17,7 @@ export type ListParts =
 export interface ListDef {
 	key: string; facts: Fact[]; implied: Fact[]; set: Bits; size: number; loaded: boolean;
 	prior: number; sampling: number; ranks: number[]; parts: ListParts; kept: Kept | null; kind: Fact | null;
-	group: 'kept' | 'mixed' | 'other'; category?: { title: string; url: string; size: number }; memberIds?: Set<string>;
+	group: 'kept' | 'mixed' | 'other'; category?: { title: string; url: string; size: number; unmatched?: number }; memberIds?: Set<string>;
 }
 
 export interface SpaceNotes { index: number; lists: number; truncated: boolean; untested: number; seeds: number; large: number; kept: number; rules: number; categories: string[] }
@@ -77,7 +77,9 @@ export const DEFAULTS = {
 	ratingBits: 20, // charged for each condition on a content rating property (static.js RATING_PROPS)
 };
 
-export async function buildSpace(read: Reader, named: string[], onProgress: OnProgress = () => {}): Promise<Space | Error> {
+type SpaceReader = Pick<Reader, 'looks' | 'sharedCategories' | 'things' | 'ancestorsAll' | 'cappedCounts' | 'keptLists' | 'membersMany' | 'testFromThings' | 'fameOf'>;
+
+export async function buildSpace(read: SpaceReader, named: string[], onProgress: OnProgress = () => {}): Promise<Space | Error> {
 	// What no service answered for, though reading again might bring it. Each read below says what it lacks.
 	const gaps: Gap[] = [];
 	const take = <T>(brought: Brought<T>): T => { gaps.push(...brought.gaps); return brought.got; };
@@ -92,9 +94,7 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	const anc = take(await read.ancestorsAll([...values]));
 	const shared = sharedFacts(yes, anc);
 	onProgress('shared', { known: loaded, shared });
-	const empty: Space = { named, known: loaded, shared, single: new Map(), index: [], at: new Map(), fame: new Map(), has: new Map(), usable: [], lists: [], kinds: [], cost: () => 0, notes: {}, gaps };
-	if (!shared.length) return empty;
-
+	// An empty intersection of statements says nothing about shared editorial categories.
 	const outright = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
 	const single = take(await read.cappedCounts(shared, DEFAULTS.factCap, outright));
 	const rulesLater = read.keptLists(shared.flatMap((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outright(f) || Number.isFinite(single.get(f))) ? [{ p: f.p, v: f.v }] : []));
@@ -293,7 +293,7 @@ export function assembleSpace(evidence: Evidence, { seeds, rareFirst, large, cou
 		for (const k of sharedClasses) { const held = sizeOf(and(set, has.get(k)!)); if (held > bestHeld || (held === bestHeld && best && sizeOfFact(k) < sizeOfFact(best))) { best = k; bestHeld = held; } }
 		const size = sizeOf(set);
 		if (size < enough) continue;
-		const shelf = { title: c.title, url: c.url, size: c.members.length };
+		const shelf = { title: c.title, url: c.url, size: c.members.length, unmatched: c.unmatched };
 		const related = best ? and(set, has.get(best)!) : set;
 		// A broader topic (e.g. discoveries by Galileo) adds little evidence when a
 		// category already names exactly the objects of this kind (the Galilean moons).

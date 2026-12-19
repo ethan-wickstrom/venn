@@ -24,7 +24,7 @@
 	import type { Column, Zone } from '#lib/contract.ts';
 	import type { Page, ShownRow } from '#lib/page.svelte.ts';
 	import { author, filePage } from '#lib/view.ts';
-	import { display, groupLabel, inTen, nameHead, phrase, sentenceCase } from '#lib/words.ts';
+	import { display, groupLabel, nameHead, phrase, sentenceCase } from '#lib/words.ts';
 	import Count from './Count.svelte';
 	import { composing } from './keys.ts';
 	import { Notice, type Outside } from './notice.svelte.ts';
@@ -175,15 +175,7 @@
 						>{display(row.label)}</a
 					>
 					{#if columns.length === 1 && row.description}<span class="about gray">{row.description}</span>{/if}
-					{#if row.zone === 'yours'}<span class="sr-only">On your list.</span>{/if}
-					{#if page.view.status.partial && (row.zone === 'sure' || row.zone === 'doubt')}
-						<span class="sr-only">{row.zone === 'sure' ? 'Likely' : 'Maybe'}.</span>
-					{:else if row.zone === 'doubt'}
-						<span class="sr-only">Maybe, {inTen(row.chance)}.</span>
-						<span class="chance" aria-hidden="true">{inTen(row.chance)}</span>
-					{:else if row.zone === 'sure'}
-						<span class="sr-only">Sure.</span>
-					{/if}
+					<span class="sr-only">{groupLabel(row.zone, view.status.partial)}.</span>
 					{#if mark(row)}<span class="only">{mark(row)}</span>{/if}
 				</span>
 			</div>
@@ -267,7 +259,9 @@
 	<div class="card">
 	<div class="top">
 		<p class="count caption" id="{id}-count">
-			{#if page.preview}
+			{#if page.pending && lastCommand?.t !== 'column'}
+				Updating rows and counts…
+			{:else if page.preview}
 				{rows.filter((row) => page.preview?.ids.has(row.id)).length} of these {live.length} rows are on that list
 			{:else}
 				<Count value={live.length} />
@@ -360,7 +354,7 @@
 				>
 					{#if item.kind === 'group'}
 						<th colspan={columns.length + 1}>
-							<span class="caption">{page.view.status.partial && item.zone === 'sure' ? 'Likely' : groupLabel(item.zone)}<span class="tally"><Count value={item.count} /></span></span>
+							<span class="caption">{groupLabel(item.zone, view.status.partial)}<span class="tally"><Count value={item.count} /></span></span>
 							{#if item.zone === 'doubt'}<span class="hint">Mark the ones on your list</span>{/if}
 						</th>
 					{:else if item.kind === 'more'}
@@ -419,14 +413,14 @@
 			<div class="panel" transition:unfold>
 				{#if page.guess}
 					<p>
-						Wikidata lists {page.guess.size.toLocaleString('en')} {phrase(page.guess.title)}.
+						I found {page.guess.size.toLocaleString('en')} {phrase(page.guess.title)}.
 						{#if page.guess.source?.size !== undefined}
 							<a href={page.guess.source.url} target="_blank" rel="noreferrer">{page.guess.source.label}</a> holds
 							{page.guess.source.size.toLocaleString('en')}.
 						{:else if page.guess.source}
 							It matches <a href={page.guess.source.url} target="_blank" rel="noreferrer">{page.guess.source.label}</a>.
 						{/if}
-						Either count can miss things.
+						Sources can omit entries or use different definitions.
 					</p>
 				{/if}
 				<p>
@@ -434,7 +428,8 @@
 					{#each columns.filter((column) => column.note) as column (column.key)}
 						{sentenceCase(column.label)} is Wikidata’s “{column.note}”.
 					{/each}
-					Each value links to the statement or record it came from, and each name links to its Wikidata item.
+					Names open Wikidata entries. Detail links can lead to a section with several values.
+					Check the references under the value you need. Some values have none.
 				</p>
 			</div>
 		{:else if deeper === 'credits'}
@@ -468,9 +463,8 @@
 					whether the table is your whole list.
 				</p>
 				<p>
-					Your browser asks Wikidata, Wikipedia and Wikimedia Commons directly. When Wikidata’s query service doesn’t
-					answer, it asks a copy of Wikidata at qlever.dev. Nothing goes anywhere else. Your answers live in this page’s
-					address, so a copied address brings them back.
+					Your browser reads Wikidata, Wikipedia and Wikimedia Commons. It may also use a copy of Wikidata at qlever.dev.
+					A shared link saves your examples and answers. The list can change when it’s looked up again.
 				</p>
 			</div>
 		{/if}
@@ -762,29 +756,12 @@
 		font-weight: var(--regular);
 	}
 
-	.only,
-	.chance {
+	.only {
 		margin-inline-start: 0.5rem;
 		font-family: var(--mono);
 		font-size: var(--caption);
 		letter-spacing: 0.01em;
 		color: var(--gray);
-	}
-
-	.chance {
-		display: none;
-		white-space: nowrap;
-	}
-
-	tr:focus-within .chance,
-	tr.open .chance {
-		display: inline;
-	}
-
-	@media (hover: hover) {
-		tr:hover .chance {
-			display: inline;
-		}
 	}
 
 	tr.group th {

@@ -1,3 +1,4 @@
+import { membershipText } from '../words.ts';
 import { getBit } from './bits.ts';
 import { INSTANCE_OF, keyOf, wd } from './facts.ts';
 import { difference, DOUBT, SURE, tableOf } from './decide.ts';
@@ -58,8 +59,7 @@ export type Need =
 	| { t: 'offered'; list: string; sample: string[]; defining: string[] }
 	| { t: 'looks'; ids: string[] };
 
-const tenths = (p: number) => Math.round(p * 10);
-const statementUrl = (item: string, property: string) => `https://www.wikidata.org/wiki/${item}#${property}`;
+const propertyUrl = (item: string, property: string) => `https://www.wikidata.org/wiki/${item}#${property}`;
 
 /** A thing or property whose look has not been read goes by its id. */
 const namer = (looks: Looks): Name => (id) => (looks.get(id) ? looks.get(id)!.label || (/^P\d+$/.test(id) ? 'property' : 'unnamed thing') : id);
@@ -194,7 +194,7 @@ function cellOf(column: ColumnPath, id: string, typedText: string | undefined, l
 	if (values?.length) {
 		const years = values.filter((v) => !v.item && /^-?\d+$/.test(v.value)).sort((a, b) => Number(a.value) - Number(b.value));
 		const chosen = years.length ? [years[0]] : column.from === 'typed' ? [values[0]] : values.slice(0, 3);
-		return { text: chosen.map((v) => (v.item ? name(v.value) : v.value)).join(', '), url: statementUrl(chosen[0].holder, chosen[0].property), source: 'Wikidata' };
+		return { text: chosen.map((v) => (v.item ? name(v.value) : v.value)).join(', '), url: propertyUrl(chosen[0].holder, chosen[0].property), source: 'Wikidata' };
 	}
 	if (typedText) return { text: typedText, source: 'You' };
 	return { text: '', source: 'Wikidata' };
@@ -251,6 +251,7 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 	const guess = state.guess >= 0 ? listOf(state.guess) : null;
 	const guessTitle = guess ? nameOf(state.guess) : null;
 
+	const partial = space.gaps.length ? 'list' : [...state.extra.values()].some((known) => known.size < space.lists.length) ? 'membership' : undefined;
 	let question: Question | null = null;
 	const outcome = (o: Ahead): Outcome => {
 		const g = o.guessIndex >= 0 ? listOf(o.guessIndex) : null;
@@ -259,12 +260,8 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 	};
 	if (state.question?.kind === 'thing') {
 		const id = state.question.id, i = space.at.get(id)!;
-		const holding = shownClasses.filter((c) => getBit(listOf(c.lead).set, i)), lacking = shownClasses.filter((c) => !getBit(listOf(c.lead).set, i));
-		const lower = (k: number) => lowerFirst(nameOf(k).title);
-		const why = holding[0] && lacking[0]
-			? `Your answer tells me whether you mean ${lower(holding[0].lead)} or ${lower(lacking[0].lead)}.`
-			: holding[0] ? `Your answer tells me whether you mean ${lower(holding[0].lead)} or a list I haven’t found.` : 'Your answer helps me tell the likely lists apart.';
-		const on = holding.map((c) => listOf(c.lead).key);
+		const on = shownClasses.filter((c) => getBit(listOf(c.lead).set, i)).map((c) => listOf(c.lead).key);
+		const why = membershipText(name(id), lists, on, !!partial);
 		question = { kind: 'thing', thing: thingOf(id as ItemId), why, on, outcomes: { yes: outcome(state.outcomes!.yes), no: outcome(state.outcomes!.no), unsure: outcome(state.outcomes!.unsure) } };
 	} else if (state.question?.kind === 'rule') {
 		const at = space.lists.findIndex((x) => x.key === (state.question as RuleChoice).key), l = space.lists[at], t = nameOf(at);
@@ -293,12 +290,9 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 		const { joined, left } = difference(space, was, state.table ?? tableOf(space, folded, belief)) as Pick<Change, 'joined' | 'left'>;
 		const cause = last.t === 'missing' ? ` after you added ${name(last.id)}` : last.t === 'drop' ? ` after you removed ${name(last.id)}` : '';
 		const wasGuess = previous.guess >= 0 ? listOf(previous.guess) : null;
-		const now = tenths(state.guessMass), before = tenths(previous.guessMass);
-		const move = !guess ? 'No list fits your answers now'
+		const move = !guess ? 'I couldn’t find a list that fits your answers'
 			: last.t === 'pick' ? `Your list is now ${guessTitle?.phrase ?? 'the list you chose'}`
-				: wasGuess && wasGuess.key === guess.key
-					? `${guessTitle!.title} ${now > before ? `rose to ${now}` : now < before ? `fell to ${now}` : `stayed at ${now}`} in 10`
-					: `${guessTitle!.title} now lead, at ${now} in 10`;
+				: wasGuess?.key === guess.key ? 'My guess stayed the same' : `My guess changed to ${guessTitle!.phrase}`;
 		const rowsText = joined.length && left.length ? `${joined.length} ${joined.length === 1 ? 'row' : 'rows'} joined the table and ${left.length} left`
 			: joined.length ? `${joined.length} ${joined.length === 1 ? 'row' : 'rows'} joined the table`
 				: left.length ? `${left.length} ${left.length === 1 ? 'row' : 'rows'} left the table` : '';
@@ -306,15 +300,18 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 	}
 
 	const phase = state.phase;
-	const note = phase === 'asking' ? `${guessTitle ? `I think your list is ${guessTitle.phrase}, about ${tenths(state.guessMass)} in 10.` : ''} One question will make it surer.`
+	const lead = lists.find((list) => list.key === guess?.key);
+	const limit: View['status']['limit'] = phase === 'nothing' ? undefined
+		: guess?.category?.unmatched ? { kind: 'unmatched', articles: guess.category.unmatched }
+		: lead && lead.loaded < lead.size ? { kind: 'sample', loaded: lead.loaded, total: lead.size } : undefined;
+	const note = phase === 'asking' ? (guessTitle ? `My guess is ${guessTitle.phrase}.` : 'I have a question about your list.')
 		: phase === 'guessed' ? `I think your list is ${guessTitle?.phrase ?? 'this one'}.`
 			: space.named.length > 2 || folded.evidence.answers.size
 				? 'I can’t find a list that fits your answers. Name one more thing on your list, or change an answer.'
 				: `I can’t find a list with both ${space.named.map((id) => name(id)).join(' and ')} on it. Name a third thing on your list, or remove one that doesn’t belong.`;
 	const named = folded.named.map(thingOf);
 	return {
-		status: { phase, note, ...(slow ? { slow } : {}),
-			partial: space.gaps.length ? 'list' : [...state.extra.values()].some((known) => known.size < space.lists.length) ? 'membership' : undefined },
+		status: { phase, note, ...(slow ? { slow } : {}), partial, limit },
 		named,
 		shared: sharedFacts(space.shared, space.single, looks, space.natural, wording.theData),
 		lists,
