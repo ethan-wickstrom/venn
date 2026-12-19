@@ -62,7 +62,13 @@ jobs:
           env = os.environ
           path = f"repos/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}/artifacts?per_page=100"
           pages = json.loads(subprocess.check_output(['gh', 'api', path, '--paginate', '--slurp'], timeout=60))
+          for page in pages:
+              if not isinstance(page, dict) or type(page.get('total_count')) is not int or not isinstance(page.get('artifacts'), list):
+                  raise SystemExit('Invalid artifact page')
           artifacts = [item for page in pages for item in page['artifacts']]
+          for item in artifacts:
+              if not isinstance(item, dict) or type(item.get('id')) is not int or item['id'] <= 0 or type(item.get('name')) is not str:
+                  raise SystemExit('Invalid artifact identity')
           ids = {item['id'] for item in artifacts}
           if not pages or len(ids) != len(artifacts) or any(
               page['total_count'] != len(ids) or not page['artifacts'] for page in pages
@@ -75,7 +81,7 @@ jobs:
           archive = matches[0]
           identity = archive['id']
           digest = archive['digest']
-          if type(identity) is not int or identity <= 0 or str(identity) != env['EXPECTED_ID'] or archive['expired'] is not False:
+          if str(identity) != env['EXPECTED_ID'] or archive['expired'] is not False:
               raise SystemExit('Missing, replaced or expired Pages archive')
           if not re.fullmatch(r'sha256:[0-9a-f]{64}', digest or ''):
               raise SystemExit('Missing or invalid archive digest')
