@@ -63,7 +63,8 @@ const tenths = (p: number) => Math.round(p * 10);
 const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const statementUrl = (item: string, property: string) => `https://www.wikidata.org/wiki/${item}#${property}`;
 
-const namer = (looks: Looks): Name => (id) => looks.get(id)?.label || (/^P\d+$/.test(id) ? 'property' : 'unnamed thing');
+/** A thing or property whose look has not been read goes by its id. */
+const namer = (looks: Looks): Name => (id) => (looks.get(id) ? looks.get(id)!.label || (/^P\d+$/.test(id) ? 'property' : 'unnamed thing') : id);
 
 const takesCategoryName = (list: Pick<ListDef, 'kept' | 'facts'>) => !!list.kept && (!list.kept.narrowed || list.facts.some((f) => !(f.kind === 'item' && f.p === INSTANCE_OF)));
 

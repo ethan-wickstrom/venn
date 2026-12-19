@@ -7,6 +7,7 @@ import { mergeRows } from './page/showing.ts';
 import type { Command, FromWorker, Phase, Question, ToWorker, View } from './contract.ts';
 import { fold } from './engine/fold.ts';
 import { createClient, TooSlow, type Platform } from './engine/net.ts';
+import { createReader } from './engine/wikidata.ts';
 import { tableText, toCsv } from './export.ts';
 import { scenes, sceneView } from './fixtures/scenes.ts';
 import { createSession, viewOf } from './fixtures/session.ts';
@@ -161,6 +162,14 @@ describe('the engine’s requests', () => {
 		expect(await client.sparql('SELECT ?n {}', 100)).toBeInstanceOf(TooSlow);
 		expect(await client.sparql('SELECT ?n {}', 100)).toEqual([{ n: '39' }]);
 		expect(asked).toEqual([ENDPOINTS[0], ENDPOINTS[0]]);
+	});
+	it('gives a thing with no value no cells, and leaves out the things whose cells it could not read', async () => {
+		// 401 things are read in two requests: the first 400 by id are answered, and the last one, Q99, is refused.
+		const ids = Array.from({ length: 401 }, (_, at) => `Q${at + 1}`);
+		const entity = (id: string) => ({ value: `http://www.wikidata.org/entity/${id}` });
+		const { platform } = scripted((_, nth) => (nth === 0 ? { status: 200, json: { results: { bindings: [{ x: entity('Q1'), v: entity('Q5') }] } } } : { status: 500 }));
+		const cells = await createReader(createClient(platform, { endpoints: ENDPOINTS })).fill(ids, { shape: 'out', key: ['P31'] });
+		expect([cells.get('Q1')?.map((cell) => cell.value), cells.get('Q2'), cells.has('Q99'), cells.size]).toEqual([['Q5'], [], false, 400]);
 	});
 });
 

@@ -142,6 +142,7 @@ export function createReader(client: Client, given: Given = {}) {
 		return out;
 	}
 
+	/** The look of every id whose read was answered: the query gives a row for each id it is asked. An id is left out only when its read failed. */
 	async function looks(ids: string[]): Promise<Map<string, FoundLook>> {
 		const out = new Map<string, FoundLook>();
 		await Promise.all(chunk([...new Set(ids)].sort(), 300).map(async (group) => {
@@ -489,25 +490,27 @@ export function createReader(client: Client, given: Given = {}) {
 	 * naming of each step among the properties the rows have, one more bit for a backward step, and log2 of the number
 	 * of values the path gives in each row.
 	 */
-	async function columns(rows_: TypedRow[]): Promise<Column[]> {
+	async function columns(rows_: TypedRow[]): Promise<Column[] | Error> {
 		const width = Math.max(0, ...rows_.map((r) => r.cells.length)); if (!width) return [];
-		const words = await rows(`SELECT (COUNT(DISTINCT ?p) AS ?n) WHERE { VALUES ?e { ${wd(rows_.map((r) => r.id))} } ?e ?p ?o . FILTER(STRSTARTS(STR(?p), "${DIRECT}")) }`, ['n']);
+		let failure: Error | null = null;
+		const fetched = async <K extends string>(body: string, need: readonly K[], limitMs?: number): Promise<Bound<K>[]> => { const r = await select(body, need, limitMs); if (!(r instanceof Error)) return r; failure ??= r; return []; };
+		const words = await fetched(`SELECT (COUNT(DISTINCT ?p) AS ?n) WHERE { VALUES ?e { ${wd(rows_.map((r) => r.id))} } ?e ?p ?o . FILTER(STRSTARTS(STR(?p), "${DIRECT}")) }`, ['n']);
 		const vocabulary = Number(words[0]?.n ?? 100);
-		return Promise.all(Array.from({ length: width }, async (_, j) => {
+		const found = await Promise.all(Array.from({ length: width }, async (_, j): Promise<Column> => {
 			const filled = rows_.filter((r) => r.cells[j]); if (!filled.length) return { kind: null, candidates: [], constant: null };
 			const kind = filled[0].cells[j]!.kind, same = filled.filter((r) => r.cells[j]!.kind === kind), candidates: Candidate[] = [];
 			const valueOf = (r: TypedRow) => (kind === 'item' ? (r.cells[j] as ItemCell).id : String((r.cells[j] as YearCell).year)), wanted = new Set(same.map((r) => r.id + ' ' + valueOf(r)));
 			const es = wd(same.map((r) => r.id)), vs = kind === 'item' ? wd([...new Set(same.map(valueOf))]) : [...new Set(same.map(valueOf))].join(', ');
 			await Promise.all(((kind === 'item' ? ['out', 'in', 'out2'] : ['year']) satisfies Path['shape'][]).map(async (shape) => {
 				const seen = new Map<string, { key: string[]; rows: Set<string> }>();
-				for (const r of await rows(shapes[shape].find(es, vs), ['e', 'p', 'v'], 20000)) {
+				for (const r of await fetched(shapes[shape].find(es, vs), ['e', 'p', 'v'], 20000)) {
 					if (!wanted.has(idOf(r.e) + ' ' + idOf(r.v))) continue;
 					const key = [r.p, r.q].filter((k): k is string => !!k).map(idOf), k = key.join('/'); (seen.get(k) ?? seen.set(k, { key, rows: new Set() }).get(k)!).rows.add(idOf(r.e));
 				}
 				for (const { key, rows: held } of seen.values()) if (held.size === same.length) candidates.push({ shape, key } as Candidate);
 			}));
 			await Promise.all(candidates.map(async (c) => {
-				const fan = await rows(`SELECT ?x (COUNT(DISTINCT ?v) AS ?n) WHERE { VALUES ?x { ${wd(same.map((r) => r.id))} } ${hop(c)} } GROUP BY ?x`, ['n'], 20000);
+				const fan = await fetched(`SELECT ?x (COUNT(DISTINCT ?v) AS ?n) WHERE { VALUES ?x { ${wd(same.map((r) => r.id))} } ${hop(c)} } GROUP BY ?x`, ['n'], 20000);
 				c.bits = shapes[c.shape].steps * Math.log2(Math.max(2, vocabulary)) + shapes[c.shape].back + fan.reduce((sum, r) => sum + Math.log2(Math.max(1, Number(r.n))), 0);
 			}));
 			const use = (c: Candidate) => STATIC_WEIGHTS[c.key[c.key.length - 1]] ?? 0;
@@ -516,11 +519,12 @@ export function createReader(client: Client, given: Given = {}) {
 			const constant = kind === 'item' && same.length > 1 && same.every((r) => (r.cells[j] as ItemCell).id === (same[0].cells[j] as ItemCell).id) ? (same[0].cells[j] as ItemCell).id : null;
 			return { kind, candidates, constant };
 		}));
+		return failure ?? found;
 	}
 
 	/**
 	 * The cells of one column for many things: id -> values, each with the item that holds the statement, so every value
-	 * can link to its source.
+	 * can link to its source. A thing with no value has no cells. A thing whose cells could not be read is left out.
 	 */
 	async function fill(ids: string[], path: Path): Promise<Map<string, Filled[]>> {
 		const out = new Map<string, Filled[]>();
@@ -529,7 +533,10 @@ export function createReader(client: Client, given: Given = {}) {
 			? (part: string[]) => `SELECT ?x ?v ?m WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${path.key[0]} ?m . ?m wdt:${path.key[1]} ?v . }`
 			: (part: string[]) => `SELECT ?x ?v WHERE { VALUES ?x { ${wd(part)} } ${hop(path)} }`;
 		await Promise.all(chunk([...new Set(ids)].sort(), 400).map(async (part) => {
-			for (const r of await rows(query(part), ['x'], 20000)) {
+			const found = await select(query(part), ['x'], 20000);
+			if (found instanceof Error) return;
+			for (const id of part) out.set(id, []);
+			for (const r of found) {
 				const id = idOf(r.x), v = path.shape === 'year' ? r.v ?? '' : idOf(r.v ?? '');
 				const list = out.get(id) ?? out.set(id, []).get(id)!;
 				if (!list.some((c) => c.value === v)) list.push({ value: v, item: path.shape !== 'year' && /^Q\d+$/.test(v), holder: holderOf(id, v, r.m ? idOf(r.m) : id), property: path.key[path.key.length - 1] });
@@ -549,9 +556,10 @@ export function createReader(client: Client, given: Given = {}) {
 		return out;
 	}
 
-	async function commonProperties(ids: string[]): Promise<Common[]> {
+	async function commonProperties(ids: string[]): Promise<Common[] | Error> {
 		if (!ids.length) return [];
-		const found = await rows(`SELECT ?p (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { ${wd(ids)} } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (wikibase:WikibaseItem, wikibase:Time, wikibase:Quantity)) } GROUP BY ?p`, ['p', 'n'], 15000);
+		const found = await select(`SELECT ?p (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { ${wd(ids)} } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (wikibase:WikibaseItem, wikibase:Time, wikibase:Quantity)) } GROUP BY ?p`, ['p', 'n'], 15000);
+		if (found instanceof Error) return found;
 		return found.map((r) => ({ p: idOf(r.p), n: Number(r.n) })).sort((a, b) => b.n - a.n || order(a.p, b.p));
 	}
 

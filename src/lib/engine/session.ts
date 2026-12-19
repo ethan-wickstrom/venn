@@ -16,6 +16,8 @@ import type { Loaded, Need, Offered, TitleOf, Wording } from './view.ts';
 import type { Filled, Given, Hit, Look, Path, TypedCell } from './wikidata.ts';
 import type { TheData } from './words.ts';
 
+const allRead = <T>(parts: (T | Error)[]): parts is T[] => !parts.some((part) => part instanceof Error);
+
 interface SpaceEntry { progress: Progress; listeners: Set<() => void>; promise: Promise<Space | Error> | null; value?: Space | Error }
 
 export interface SessionOptions extends Partial<Pick<ClientOptions, 'endpoints' | 'headers' | 'parallel'>> {
@@ -64,39 +66,49 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		if (!spaces.has(key)) {
 			const entry: SpaceEntry = { progress: { stage: 'start' }, listeners: new Set(), promise: null };
 			entry.promise = buildSpace(read, named, spaceOptions, (stage, partial) => { entry.progress = { ...entry.progress, stage, ...partial } as Progress; for (const l of entry.listeners) l(); });
-			entry.promise.then((value) => { entry.value = value; });
+			// A space that could not be read is not kept, so the next run reads it again.
+			entry.promise.then((value) => { entry.value = value; if (value instanceof Error) spaces.delete(key); });
 			spaces.set(key, entry);
 		}
 		return spaces.get(key)!;
 	};
 
-	// A thing with no entry, or whose lookup failed, goes by its id.
-	const lookUp = (ids: string[]) => looks.load(ids.filter(Boolean), (missing) => read.looks(missing).then((found) => (id) => found.get(id) ?? { label: id, description: '' }));
+	const lookUp = (ids: string[]) => looks.load(ids.filter(Boolean), (missing) => read.looks(missing).then((found) => (id) => found.get(id)));
 
-	async function cellMeaning(text: string): Promise<TypedCell | null> {
+	async function cellMeaning(text: string): Promise<TypedCell | null | Error> {
 		const t = String(text).trim();
 		if (/^-?\d{1,4}$/.test(t)) return { kind: 'year', year: Number(t) };
 		const hits = await read.searchNames(t, 3);
-		return hits instanceof Error || !hits.length ? null : { kind: 'item', id: hits[0].id };
+		if (hits instanceof Error) return hits;
+		return hits.length ? { kind: 'item', id: hits[0].id } : null;
 	}
 
-	/** Starts the read a need asks for, unless it is under way, and settles when what it asked for has arrived. */
+	/**
+	 * Starts the read a need asks for, unless it is under way, and settles when that read has ended. What could not be
+	 * read is not kept, so the need stays and a later run meets it.
+	 */
 	function meet(need: Need): Promise<void> {
 		switch (need.t) {
 			case 'typed':
 				return typed.load([need.key], async () => {
-					const rows = await Promise.all(need.rows.map(async ({ id, texts }) => ({ id, cells: await Promise.all(texts.map(cellMeaning)) })));
-					const paths = (await read.columns(rows)).map((c) => c.candidates[0] ?? null);
-					return () => paths;
+					const rows = await Promise.all(need.rows.map(async ({ id, texts }) => {
+						const cells = await Promise.all(texts.map(cellMeaning));
+						return allRead(cells) ? { id, cells } : new Error('a typed detail could not be looked up');
+					}));
+					if (!allRead(rows)) return () => undefined;
+					const columns = await read.columns(rows);
+					return () => (columns instanceof Error ? undefined : columns.map((c) => c.candidates[0] ?? null));
 				});
 			case 'cells': {
 				const column = cells.get(need.key) ?? cells.set(need.key, cache()).get(need.key)!;
-				return column.load(need.ids, (missing) => read.fill(missing, need.path).then((filled) => (id) => filled.get(id) ?? []));
+				return column.load(need.ids, (missing) => read.fill(missing, need.path).then((filled) => (id) => filled.get(id)));
 			}
 			case 'offered':
 				// The offered columns arrive with their names, so a View never shows one it cannot name.
 				return offered.load([need.list], async () => {
-					const columns = present.offeredFrom(await read.commonProperties(need.sample), need);
+					const common = await read.commonProperties(need.sample);
+					if (common instanceof Error) return () => undefined;
+					const columns = present.offeredFrom(common, need);
 					await lookUp(columns.slice(0, present.OFFERED).map((x) => x.p));
 					return () => columns;
 				});
@@ -110,7 +122,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		const folded = fold(commands);
 		const { named } = folded;
 		const base: Omit<View, 'status'> = { named: [], shared: [], lists: [], other: 0, guess: null, question: null, table: { columns: [], rows: [], offered: [], more: 0 }, change: null, query: null };
-		const thingOf = (id: ItemId): Thing => ({ id, label: looks.get(id)?.label || 'Unnamed thing', description: looks.get(id)?.description ?? '', ...(looks.get(id)?.image ? { image: looks.get(id)!.image } : {}) });
+		const thingOf = (id: ItemId): Thing => ({ id, label: looks.get(id) ? looks.get(id)!.label || 'Unnamed thing' : id, description: looks.get(id)?.description ?? '', ...(looks.get(id)?.image ? { image: looks.get(id)!.image } : {}) });
 		if (named.length === 0) { yield { ...base, status: { phase: 'empty', note: 'Name two things on your list.' } }; return; }
 		await lookUp(named);
 		if (named.length === 1) { yield { ...base, named: named.map(thingOf), status: { phase: 'naming', note: `Name one more thing on the same list as ${thingOf(named[0]).label}.` } }; return; }
@@ -150,7 +162,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		const extra = new Map<string, Map<string, boolean>>();
 		if (outside.length) {
 			for (const id of outside) if (!extras.has(key + ' ' + id)) extras.set(key + ' ' + id, membershipOf(read, space, id));
-			for (const id of outside) { const m = await extras.get(key + ' ' + id)!; if (!(m instanceof Error)) extra.set(id, m); }
+			for (const id of outside) { const m = await extras.get(key + ' ' + id)!; if (m instanceof Error) extras.delete(key + ' ' + id); else extra.set(id, m); }
 		}
 		if (stop?.aborted) return;
 		const state = decide(space, folded, extra, { tuning, asking }) as FullDecision;
@@ -162,10 +174,12 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		const first = present.view(space, folded, state, previous, commands.at(-1), loaded, wording, slowNote());
 		if (!prefetched.has(space)) { prefetched.add(space); lookUp(present.likelyThings(space, state)); }
 		yield first;
-		let fetched = false;
+		// A round reads what the View still waits for. What a round could not read is not asked for twice in one run.
+		let fetched = false, asked = '';
 		for (let round = 0; round < 3; round++) {
 			const wanted = present.needs(space, folded, state, previous, loaded);
-			if (!wanted.length) break;
+			if (!wanted.length || JSON.stringify(wanted) === asked) break;
+			asked = JSON.stringify(wanted);
 			fetched = true;
 			await Promise.all(wanted.map(meet));
 			if (stop?.aborted) return;

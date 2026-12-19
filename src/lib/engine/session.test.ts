@@ -161,6 +161,68 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		expect(first.at(-1)!.status.phase).toBe('asking');
 	});
 
+	/** Wikidata's query services behind a switch: while `down`, each of them refuses every query. */
+	function switched(platform: Platform) {
+		const services = { down: false, refused: [] as string[] };
+		const fetch: Platform['fetch'] = (input, init) => {
+			if (!services.down || !ENDPOINTS.includes(String(input))) return platform.fetch(input, init);
+			services.refused.push(`${String(input)} ${String(init?.body)}`);
+			return Promise.resolve(new Response(null, { status: 500 }));
+		};
+		return { services, session: engine({ ...platform, fetch }) };
+	}
+	const quiet = (view: View): View => ({ ...view, status: { ...view.status, slow: undefined } });
+	const last = async (run: AsyncIterable<View>) => (await viewsOf(run)).at(-1)!;
+
+	it.each([
+		['a column it was asked to add', [io, europa, { t: 'column', property: 'P61' }]],
+		['details typed beside the names', [{ ...io, cells: ['1610'] }, { ...europa, cells: ['1610'] }]],
+		['a thing it had not read about', [io, europa, { t: 'answer', thing: 'Q7547', value: 'yes' }]]
+	] satisfies [string, Command[]][])('shows %s as if the query services had never been down, once they are back', async (_, commands) => {
+		const [healthy, during, after] = await played(async (platform) => {
+			const untouched = engine(platform);
+			await viewsOf(untouched.run([io, europa]));
+			const healthy = await last(untouched.run(commands));
+			const { services, session } = switched(platform);
+			await viewsOf(session.run([io, europa]));
+			services.down = true;
+			const during = await last(session.run(commands));
+			services.down = false;
+			return [healthy, during, await last(session.run(commands))];
+		});
+		expect(quiet(during)).not.toEqual(quiet(healthy));
+		expect(quiet(after)).toEqual(quiet(healthy));
+	});
+
+	it('shows a first table as if the query services had never been down, when they went down as it began to ask', async () => {
+		const [healthy, during, after, refused] = await played(async (platform) => {
+			const healthy = await last(engine(platform).run([io, europa]));
+			const { services, session } = switched(platform);
+			let during: View | undefined;
+			for await (const view of session.run([io, europa])) services.down = (during = view).status.phase !== 'reading';
+			services.down = false;
+			return [healthy, during!, await last(session.run([io, europa])), services.refused] as const;
+		});
+		// What a service refused, the run does not ask it again; the next run does.
+		expect(refused.length).toBeGreaterThan(0);
+		expect(new Set(refused).size).toBe(refused.length);
+		expect(quiet(during)).not.toEqual(quiet(healthy));
+		expect(quiet(after)).toEqual(quiet(healthy));
+	});
+
+	it('reads two things again after the query services were down for the whole of a first try', async () => {
+		const [healthy, during, after] = await played(async (platform) => {
+			const healthy = await last(engine(platform).run([io, europa]));
+			const { services, session } = switched(platform);
+			services.down = true;
+			const during = await last(session.run([io, europa]));
+			services.down = false;
+			return [healthy, during, await last(session.run([io, europa]))];
+		});
+		expect(during.status.phase).toBe('error');
+		expect(quiet(after)).toEqual(quiet(healthy));
+	});
+
 	it('ends a run at its next step once it is stopped, wherever that is', async () => {
 		const [whole, stopped] = await played(async (platform) => {
 			const whole = await viewsOf(engine(platform).run([io, europa]));
