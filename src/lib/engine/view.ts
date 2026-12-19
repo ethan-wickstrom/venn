@@ -10,7 +10,7 @@ import type { Bits } from './bits.ts';
 import type { Ahead, Decision, FullDecision } from './decide.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
 import type { Folded } from './fold.ts';
-import type { Later, Looks, Offered, Tools } from './session.ts';
+import type { Looks, Offered, Tools } from './session.ts';
 import type { ListDef, ProvisionalList, Space } from './space.ts';
 import type { Common, Hit, Path } from './wikidata.ts';
 import type { Name, TheData } from './words.ts';
@@ -135,7 +135,7 @@ function rowsOf(space: Space, folded: Folded, state: Decision) {
 }
 
 function columnsOf(space: Space, folded: Folded, tools: Tools): ColumnPath[] {
-	const typed = tools.typedPaths.get(typedKey(folded))?.value ?? [];
+	const typed = tools.typedPaths.get(typedKey(folded)) ?? [];
 	const columns: ColumnPath[] = [];
 	typed.forEach((c, j) => { if (c) columns.push({ key: `typed:${j}`, path: c, from: 'typed' }); });
 	for (const p of folded.columns) columns.push({ key: p, path: { shape: 'out', key: [p] }, from: 'offered' });
@@ -258,7 +258,7 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 		cells: columns.map((c) => cellOf(c, r.id, typedText(r.id, c), tools)),
 	}));
 	const kindLabel = guess?.kind?.kind === 'item' ? name(guess.kind.v) : 'thing';
-	const offered = ((tools.offeredFor as Map<string | undefined, Later<Offered[]>>).get(guess?.key)?.value ?? [])
+	const offered = ((guess && tools.offeredFor.get(guess.key)) ?? [])
 		.filter((x) => !folded.columns.includes(x.p) && !columns.some((c) => c.path.key[0] === x.p))
 		.slice(0, OFFERED).map((x): Column => ({ key: x.p, label: name(x.p).charAt(0).toUpperCase() + name(x.p).slice(1), note: name(x.p), property: x.p, from: 'offered' }));
 	const table: Table = { columns: [{ key: 'name', label: kindLabel.charAt(0).toUpperCase() + kindLabel.slice(1), from: 'name' }, ...columns.map((c) => headerOf(c, looks, kindLabel))], rows, offered, more };
@@ -324,7 +324,7 @@ function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: 
 	for (const f of space.shared.slice(0, 60)) { ids.add(f.p); if (f.kind === 'item') ids.add(f.v); }
 	for (const p of folded.columns) ids.add(p);
 	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
-	for (const x of (guess && tools.offeredFor.get(guess.key)?.value) ?? []) ids.add(x.p);
+	for (const x of (guess && tools.offeredFor.get(guess.key)) ?? []) ids.add(x.p);
 	return [...ids];
 }
 
@@ -336,7 +336,7 @@ function needs(space: Space, folded: Folded, state: FullDecision, previous: Deci
 	const out: Need[] = [];
 	const key = typedKey(folded);
 	const typedRows = folded.named.filter((id) => folded.cellsOf.get(id)?.length);
-	if (typedRows.length && !tools.typedPaths.get(key)?.value) out.push({ t: 'typed', key, rows: typedRows.map((id) => ({ id, texts: folded.cellsOf.get(id)! })) });
+	if (typedRows.length && !tools.typedPaths.get(key)) out.push({ t: 'typed', key, rows: typedRows.map((id) => ({ id, texts: folded.cellsOf.get(id)! })) });
 	const { shown } = rowsOf(space, folded, state);
 	const ids = shown.map((r) => r.id);
 	for (const column of columnsOf(space, folded, tools)) {
@@ -345,7 +345,7 @@ function needs(space: Space, folded: Folded, state: FullDecision, previous: Deci
 		if (missing.length) out.push({ t: 'cells', key: pathKey(column.path), path: column.path, ids: missing });
 	}
 	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
-	if (guess && !tools.offeredFor.get(guess.key)?.value) out.push({ t: 'offered', list: guess.key, sample: shown.filter((r) => r.zone !== 'out').map((r) => r.id).slice(0, 15), defining: guess.facts.map((f) => f.p) });
+	if (guess && !tools.offeredFor.get(guess.key)) out.push({ t: 'offered', list: guess.key, sample: shown.filter((r) => r.zone !== 'out').map((r) => r.id).slice(0, 15), defining: guess.facts.map((f) => f.p) });
 	const nameless = idsWanted(space, folded, state, previous, tools).filter((id) => !tools.looks.get(id));
 	if (nameless.length) out.push({ t: 'looks', ids: nameless });
 	return out;

@@ -20,7 +20,6 @@ import type { TheData } from './words.ts';
 
 /** The label, description and picture of each thing and property the session has looked up. */
 export type Looks = Pick<Cache<string, Look>, 'get'>;
-export interface Later<T> { value: T | null; promise: Promise<void> | null }
 export type Offered = Common & { p: PropertyId };
 
 interface SpaceEntry { progress: Progress; listeners: Set<() => void>; promise: Promise<Space | Error> | null; value?: Space | Error }
@@ -30,8 +29,8 @@ export interface Tools extends DecideTools {
 	looks: Looks;
 	lookUp: (ids: string[]) => Promise<void>;
 	cells: Map<string, Map<string, Filled[]>>;
-	offeredFor: Map<string, Later<Offered[]>>;
-	typedPaths: Map<string, Later<(Path | null)[]>>;
+	offeredFor: Pick<Cache<string, Offered[]>, 'get'>;
+	typedPaths: Pick<Cache<string, (Path | null)[]>, 'get'>;
 	titleOf: TitleOf | null;
 	known: typeof known;
 	theData: TheData | null;
@@ -72,8 +71,8 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 	const extras = new Map<string, ReturnType<typeof membershipOf>>();
 	const looks = cache<string, Look>();
 	const cells: Tools['cells'] = new Map();
-	const offeredFor: Tools['offeredFor'] = new Map();
-	const typedPaths: Tools['typedPaths'] = new Map();
+	const offeredFor = cache<string, Offered[]>();
+	const typedPaths = cache<string, (Path | null)[]>();
 	const prefetched = new WeakSet<Space>();
 	const decisions = new Map<string, FullDecision>();
 	const remember = (commands: Command[], state: FullDecision) => { decisions.set(JSON.stringify(commands), state); if (decisions.size > 8) decisions.delete(decisions.keys().next().value!); };
@@ -101,35 +100,25 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 	}
 
 	/** Starts the read a need asks for, unless it is under way, and settles when what it asked for has arrived. */
-	function meet(need: Need): Promise<unknown> | null {
+	function meet(need: Need): Promise<void> {
 		switch (need.t) {
-			case 'typed': {
-				if (!typedPaths.has(need.key)) {
-					const entry: Later<(Path | null)[]> = { value: null, promise: null };
-					entry.promise = (async () => {
-						const rows = await Promise.all(need.rows.map(async ({ id, texts }) => ({ id, cells: await Promise.all(texts.map(cellMeaning)) })));
-						const found = await read.columns(rows);
-						entry.value = found.map((c) => c.candidates[0] ?? null);
-					})();
-					typedPaths.set(need.key, entry);
-				}
-				return typedPaths.get(need.key)!.promise;
-			}
+			case 'typed':
+				return typedPaths.load([need.key], async () => {
+					const rows = await Promise.all(need.rows.map(async ({ id, texts }) => ({ id, cells: await Promise.all(texts.map(cellMeaning)) })));
+					const paths = (await read.columns(rows)).map((c) => c.candidates[0] ?? null);
+					return () => paths;
+				});
 			case 'cells': {
 				const have = cells.get(need.key) ?? cells.set(need.key, new Map()).get(need.key)!;
 				return read.fill(need.ids, need.path).then((m) => { for (const id of need.ids) have.set(id, m.get(id) ?? []); });
 			}
-			case 'offered': {
-				if (!offeredFor.has(need.list)) {
-					const entry: Later<Offered[]> = { value: null, promise: null };
-					entry.promise = read.commonProperties(need.sample).then((common) => {
-						entry.value = present.offeredFrom(common, need);
-						return lookUp(entry.value.slice(0, present.OFFERED).map((x) => x.p));
-					});
-					offeredFor.set(need.list, entry);
-				}
-				return offeredFor.get(need.list)!.promise;
-			}
+			case 'offered':
+				// The offered columns arrive with their names, so a View never shows one it cannot name.
+				return offeredFor.load([need.list], async () => {
+					const offered = present.offeredFrom(await read.commonProperties(need.sample), need);
+					await lookUp(offered.slice(0, present.OFFERED).map((x) => x.p));
+					return () => offered;
+				});
 			case 'looks':
 				return lookUp(need.ids);
 		}
