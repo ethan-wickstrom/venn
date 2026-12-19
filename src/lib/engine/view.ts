@@ -341,7 +341,7 @@ function needs(space: Space, folded: Folded, state: FullDecision, previous: Deci
 	const ids = shown.map((r) => r.id);
 	for (const column of columnsOf(space, folded, tools)) {
 		const have = tools.cells.get(pathKey(column.path));
-		const missing = ids.filter((id) => !have?.has(id));
+		const missing = ids.filter((id) => !have?.get(id));
 		if (missing.length) out.push({ t: 'cells', key: pathKey(column.path), path: column.path, ids: missing });
 	}
 	const guess = state.guess >= 0 ? space.lists[state.guess] : null;

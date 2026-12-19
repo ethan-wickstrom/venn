@@ -28,7 +28,8 @@ export interface Tools extends DecideTools {
 	read: Reader;
 	looks: Looks;
 	lookUp: (ids: string[]) => Promise<void>;
-	cells: Map<string, Map<string, Filled[]>>;
+	/** By column, then by thing. */
+	cells: Pick<Map<string, Pick<Cache<string, Filled[]>, 'get'>>, 'get'>;
 	offeredFor: Pick<Cache<string, Offered[]>, 'get'>;
 	typedPaths: Pick<Cache<string, (Path | null)[]>, 'get'>;
 	titleOf: TitleOf | null;
@@ -70,7 +71,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 	const spaces = new Map<string, SpaceEntry>();
 	const extras = new Map<string, ReturnType<typeof membershipOf>>();
 	const looks = cache<string, Look>();
-	const cells: Tools['cells'] = new Map();
+	const cells = new Map<string, Cache<string, Filled[]>>();
 	const offeredFor = cache<string, Offered[]>();
 	const typedPaths = cache<string, (Path | null)[]>();
 	const prefetched = new WeakSet<Space>();
@@ -109,8 +110,8 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 					return () => paths;
 				});
 			case 'cells': {
-				const have = cells.get(need.key) ?? cells.set(need.key, new Map()).get(need.key)!;
-				return read.fill(need.ids, need.path).then((m) => { for (const id of need.ids) have.set(id, m.get(id) ?? []); });
+				const column = cells.get(need.key) ?? cells.set(need.key, cache()).get(need.key)!;
+				return column.load(need.ids, (missing) => read.fill(missing, need.path).then((filled) => (id) => filled.get(id) ?? []));
 			}
 			case 'offered':
 				// The offered columns arrive with their names, so a View never shows one it cannot name.
