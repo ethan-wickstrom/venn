@@ -15,25 +15,44 @@
 			await new Promise(resolve => setTimeout(resolve, 50));
 		}
 	}
+	let main;
+	let replies;
+	window.observe = win => {
+		main = win.document.querySelector('main');
+		replies = [];
+		win.addEventListener('error', event => fail(event.message));
+		win.addEventListener('unhandledrejection', event => fail(event.reason));
+		const messages = replies;
+		win.Worker = class extends win.Worker {
+			constructor(...args) {
+				super(...args);
+				this.addEventListener('error', event => fail(event.message));
+				this.addEventListener('message', ({ data }) => {
+					if (data.type === 'view' && data.done) messages.push(data.view);
+				});
+			}
+		};
+	};
+	const ready = () => main?.isConnected && chip() && replies.some(view => view.named[0]?.id === 'Q3123');
+	frame.src = '/project/robots.txt';
+	await until(() => frame.contentWindow.location.pathname === '/project/robots.txt');
 	frame.src = '/project' + hash;
-	await until(chip);
+	await until(ready);
 	const page = frame.contentWindow;
 	const original = page.document;
 	page.location.reload();
-	await until(() => page.document !== original && chip());
+	await until(() => page.document !== original && ready());
 	if (page.location.pathname !== '/project/' || page.location.hash !== hash) throw Error('Session lost');
 	if (page.document.documentElement.scrollWidth > 320) throw Error('Page overflow');
 
-	// A local engine fallback could mask a broken module worker. Ask the loaded entry directly.
-	const entry = () => page.performance.getEntriesByType('resource').find(r => r.name.includes('/workers/worker-'));
-	await until(entry);
-	const worker = new Worker(entry().name, { type: 'module' });
-	const reply = new Promise(resolve => worker.onmessage = event => resolve(event.data));
-	worker.postMessage({ type: 'session', id: 42, commands: [] });
-	const message = await reply;
-	worker.terminate();
-	if (message.id !== 42 || !message.done || message.view.status.phase !== 'empty') throw Error('Unexpected worker reply');
+	const length = page.history.length;
 	chip().click();
 	await until(() => !chip() && page.location.hash.includes('u:Q3123'));
+	const updated = page.location.href;
+	if (page.history.length !== length) throw Error('Edit added a history entry');
+	page.history.back();
+	await until(() => page.location.pathname === '/project/robots.txt');
+	page.history.forward();
+	await until(() => page.location.href === updated && main?.isConnected && !chip());
 	await fetch('/passed');
 </script>

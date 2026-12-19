@@ -1,3 +1,5 @@
+import { goto } from '$app/navigation';
+import { page } from '$app/state';
 import type { Transport } from './bridge.ts';
 import type { FromWorker } from './contract.ts';
 import type { Address } from './page.svelte.ts';
@@ -21,7 +23,7 @@ export const address: Address = {
 	write(fragment) {
 		const url = new URL(location.href);
 		url.hash = fragment;
-		history.replaceState(history.state, '', url);
+		if (url.href !== location.href) void goto(url, { shallow: true, replace: true, state: page.state });
 	},
 	href: () => location.href
 };

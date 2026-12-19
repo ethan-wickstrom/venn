@@ -56,7 +56,9 @@ const server = createServer((req, res) => {
 		}
 		loaded.add(name);
 		res.writeHead(200, { 'Content-Type': types[extname(name)], 'Content-Security-Policy': "connect-src 'self'" });
-		res.end(readFileSync(join('build', name)));
+		const file = readFileSync(join('build', name));
+		// Observe the prerendered DOM and the app's own worker before SvelteKit starts.
+		res.end(name === 'index.html' ? file.toString().replace('<script>', '<script>parent.observe(window);</script><script>') : file);
 	}
 });
 
@@ -75,7 +77,7 @@ try {
 	for (const part of ['.css', '.woff2', '/entry/', '/workers/worker-', '/workers/chunks/']) {
 		assert([...loaded].some(name => name.includes(part)), `No request for ${part}`);
 	}
-	console.log('Passed /project redirect, hydration, hash reload, worker reply and chip removal at 320px.');
+	console.log('Passed /project redirect, main node reuse, hash reload, page worker, chip removal and Back/Forward at 320px.');
 } finally {
 	clearTimeout(timeout);
 	server.close();
