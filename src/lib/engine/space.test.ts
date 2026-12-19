@@ -3,6 +3,90 @@ import type { Fact } from './facts.ts';
 import { assembleSpace, buildSpace, membershipOf, planReads } from './space.ts';
 import { createReader } from './wikidata.ts';
 import { createClient } from './net.ts';
+import { decide } from './decide.ts';
+import { fold } from './fold.ts';
+import { present } from './view.ts';
+import { coverage } from '../words.ts';
+
+it.each([500, 501])('checks question membership across the enumeration budget (third class: %i)', async (size) => {
+	// Three synthetic classes cost 1,500 or 1,501 slots. Q3 also comes from the first class;
+	// Q999 is only in the third. Neither the decision nor the question's membership is stubbed.
+	const folded = fold([{ t: 'name', id: 'Q1' }, { t: 'name', id: 'Q2' }]);
+	const ids = (first: number, n: number) => Array.from({ length: n }, (_, i) => `Q${first + i}`);
+	const groups = new Map([
+		['Q10001', [...folded.named, ...ids(3, 498)]],
+		['Q10002', [...folded.named, ...ids(501, 498)]],
+		['Q10003', [...folded.named, ...ids(3, 200), ...ids(501, 200), ...ids(999, size - 402)]]
+	]);
+	const limited = size === 501;
+	const third = 'P31/P279*=Q10003';
+	const checked = new Set<string>();
+	const targeted: string[] = [];
+	const reader = createReader(createClient({ wait: async () => {}, fetch: async (_, init) => {
+		const query = init?.body instanceof URLSearchParams ? init.body.get('query') : '';
+		const items = query?.match(/VALUES \?x \{ ([^}]+) \}/)?.[1].match(/Q\d+/g) ?? [];
+		const path = query?.includes('?x wdt:P31/wdt:P279* ?a');
+		const entity = (id: string) => ({ value: `http://www.wikidata.org/entity/${id}` });
+		const bindings = items.flatMap((id) => {
+			if (path) targeted.push(id);
+			else if (query?.includes('VALUES ?p { wdt:P31 }')) checked.add(id);
+			return [...groups].filter(([, members]) => members.includes(id)).map(([v]) => path
+				? { x: entity(id), a: entity(v) }
+				: { x: entity(id), p: { value: 'http://www.wikidata.org/prop/direct/P31' }, v: entity(v) });
+		});
+		return Response.json({ results: { bindings } });
+	} }, { endpoints: ['https://example.org'] }));
+	const members = (f: Fact) => {
+		if (f.kind !== 'item') throw Error('Expected class');
+		return groups.get(f.v)!;
+	};
+	const space = await buildSpace({
+		...reader,
+		looks: async () => new Map(folded.named.map((id) => [id, { title: id, label: id, named: true, description: '', fame: 500 }])),
+		ancestorsAll: async () => ({ got: new Map(), gaps: [] }),
+		sharedCategories: async () => ({ got: [], gaps: [] }),
+		keptLists: async () => ({ got: [], gaps: [] }),
+		cappedCounts: async (facts) => ({ got: new Map(facts.map((f) => [f, members(f).length])), gaps: [] }),
+		membersMany: async (sets) => ({ got: {
+			members: sets.map(([f]) => members(f)),
+			fame: new Map([['Q3', 200], ['Q450', 501], ['Q950', 501]])
+		}, gaps: [] }),
+		fameOf: async () => ({ got: new Map(), gaps: [] })
+	}, folded.named);
+	if (space instanceof Error) throw space;
+	expect(space.gaps).toEqual([]);
+	expect(checked.has('Q3')).toBe(true);
+	expect(checked.has('Q999')).toBe(!limited);
+	expect(space.at.has('Q999')).toBe(!limited);
+	const asked = new Set<string>();
+	// Follow actual questions with “unsure” so question order can differ across the boundary.
+	while (!asked.has('Q3') || !asked.has('Q950')) {
+		const decision = decide(space, folded, new Map());
+		if (!decision.phase) throw Error('Expected a full decision');
+		const view = present.view(space, folded, decision, null, undefined,
+			{ looks: new Map(), cells: new Map(), typed: new Map(), offered: new Map() }, { titleOf: null, theData: null }, '');
+		expect(view.guess).toBe(third);
+		expect(view.status.partial).toBeUndefined();
+		expect(coverage(view.status)).toBe(limited ? 'I could check only 402 of 501 matches.' : '');
+		const q = view.question;
+		if (q?.kind !== 'thing') throw Error('Expected a membership question');
+		const id = q.thing.id;
+		expect(asked.has(id)).toBe(false);
+		asked.add(id);
+		expect(checked.has(id)).toBe(true);
+		expect(q.on?.includes(third)).toBe(groups.get('Q10003')!.includes(id));
+		if (id === 'Q3') expect(q.why).toContain('Q3 is on “Q10003s”');
+		if (id === 'Q950') expect(q.why).toContain('but not on “Q10003s”');
+		folded.evidence.answers.set(id, { value: 'unsure', how: 'answer' });
+	}
+	expect(targeted).toEqual([]);
+	if (limited) {
+		const outside = await membershipOf(reader, space, 'Q999');
+		expect(targeted).toEqual(['Q999']);
+		expect(outside.get(third)).toBe(true);
+		expect(outside.get('P31/P279*=Q10001')).toBe(false);
+	}
+});
 
 it('still considers categories and reports their failures when statements have no overlap', async () => {
 	const ids = ['Q1', 'Q2'];
