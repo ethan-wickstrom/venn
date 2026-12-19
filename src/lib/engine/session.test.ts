@@ -1,7 +1,8 @@
 // The engine on Wikidata's recorded answers. `npm run record` asks the live services again and rewrites the
 // recording; do that after a change to any query these tests reach, because a request is found by its exact text.
+// It asks only for what the recording lacks. Delete the recording first to have every answer asked for again.
 
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { READ_STAGES, type Command, type View } from '../contract.ts';
 import { theData, titleOf } from '../data/titles.ts';
@@ -14,7 +15,7 @@ interface Answer {
 
 const FILE = new URL('./session.recorded.json', import.meta.url);
 const RECORDING = process.env.RECORD === '1';
-const answers: Record<string, Answer> = RECORDING ? {} : JSON.parse(readFileSync(FILE, 'utf8'));
+const answers: Record<string, Answer> = existsSync(FILE) ? JSON.parse(readFileSync(FILE, 'utf8')) : {};
 const kept = new Set<string>();
 
 // A SELECT's answer is kept as its variables and one array per row, about a third of the size Wikidata sends.
@@ -208,6 +209,24 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		expect(new Set(refused).size).toBe(refused.length);
 		expect(quiet(during)).not.toEqual(quiet(healthy));
 		expect(quiet(after)).toEqual(quiet(healthy));
+	});
+
+	it('shows a first View without asking again for a name it was just refused, and asks for it after that View', async () => {
+		const [before, atFirstView, atLastView] = await played(async (platform) => {
+			const { services, session } = switched(platform);
+			// Distance from Earth: a property the first run had no reason to read the name of.
+			const withColumn: Command[] = [io, europa, { t: 'column', property: 'P2583' }];
+			await viewsOf(session.run([io, europa]));
+			services.down = true;
+			await viewsOf(session.run(withColumn));
+			const before = services.refused.length;
+			const counts: number[] = [];
+			for await (const _ of session.run(withColumn)) counts.push(services.refused.length);
+			return [before, counts[0]!, counts.at(-1)!];
+		});
+		expect(before).toBeGreaterThan(0);
+		expect(atFirstView).toBe(before);
+		expect(atLastView).toBeGreaterThan(before);
 	});
 
 	it('reads two things again after the query services were down for the whole of a first try', async () => {

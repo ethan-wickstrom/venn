@@ -64,7 +64,13 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		return spaces.get(key)!;
 	};
 
-	const lookUp = (ids: string[]) => looks.load(ids.filter(Boolean), (missing) => read.looks(missing).then((found) => (id) => found.get(id)));
+	// The ids whose look could not be read when it was last asked for. A run's first View does not wait for those again.
+	const unanswered = new Set<string>();
+	const lookUp = (ids: string[]) => looks.load(ids.filter(Boolean), async (missing) => {
+		const found = await read.looks(missing);
+		for (const id of missing) if (found.has(id)) unanswered.delete(id); else unanswered.add(id);
+		return (id) => found.get(id);
+	});
 
 	async function cellMeaning(text: string): Promise<TypedCell | null | Error> {
 		const t = String(text).trim();
@@ -178,7 +184,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		const before = commands.slice(0, -1);
 		const previous = ['answer', 'rule', 'missing', 'drop', 'pick'].includes(commands.at(-1)?.t!) ? recall(before) ?? decide(space, fold(before), extra, { light: true }) : null;
 		const built = space;
-		await settle(() => present.unread(present.idsWanted(built, folded, state, previous, loaded, wording), looks), stop);
+		await settle(() => present.unread(present.idsWanted(built, folded, state, previous, loaded, wording).filter((id) => !unanswered.has(id)), looks), stop);
 		if (stop?.aborted) return;
 		const first = present.view(space, folded, state, previous, commands.at(-1), loaded, wording, slowNote());
 		if (!prefetched.has(space)) { prefetched.add(space); lookUp(present.likelyThings(space, state)); }
