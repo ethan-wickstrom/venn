@@ -70,7 +70,7 @@ export const DEFAULTS = {
 	uniformShare: 0.1,
 	categoryBits: 2, // the cost of stating a category's rule, beyond its kind and one condition
 	tinyBits: 3, // charged to a list with only one member beyond the named things
-	obscureBits: 0, // charged for each condition whose value has no Wikipedia category and that no kept rule names
+	obscureBits: 0, // charged for each condition that no kept rule names, beside unkeptBits
 	unkeptBits: 1, // charged for each condition that no Wikipedia list or category states as a rule
 	ratingBits: 20, // charged for each condition on a content rating property (static.js RATING_PROPS)
 	shelfKeep: 0.8, // a shared category is narrowed to the shared class only when that keeps under this share of it;
@@ -93,12 +93,11 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	if (!shared.length) return empty;
 
 	const outrightly = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
-	const notableValues = DEFAULTS.obscureBits ? read.notable(shared.filter((f) => f.kind === 'item').map((f) => f.v)) : Promise.resolve(new Set<string>());
 	const listed = new Map(Object.entries(STATIC_WEIGHTS));
 	const single = await read.cappedCounts(shared, DEFAULTS.factCap, outrightly);
 	// The recorded sessions are replayed with answers that arrive within microtasks, so which reading stages a run sees
-	// depends on how many turns buildSpace waits between two reports. These turns keep the count it had when the counts
-	// and the members were read beside the slower ways that are gone.
+	// depends on how many turns buildSpace waits between two reports. This turn, the three after the members and the one
+	// after the kept rules keep the count it had before the reads that could not run were removed.
 	await undefined;
 	const rulesLater = read.keptLists(shared.filter((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outrightly(f) || Number.isFinite(single.get(f)))).map((f) => ({ p: f.p, v: (f as ItemFact).v })));
 
@@ -159,7 +158,7 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	span = spans;
 	const rules = await rulesLater;
 	keptValues = new Set(rules.flatMap((r) => r.conditions.map((c) => c.p + '=' + c.v)));
-	const topics = await notableValues;
+	await undefined; // the turn the notable values once took; see the turns after the counts
 
 	const classes = new Map<string, Fact[]>();
 	for (const f of rareFirst.filter((g) => !failed.has(g))) { const k = has.get(f)!.join(); (classes.get(k) ?? classes.set(k, []).get(k)!).push(f); }
@@ -243,7 +242,7 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	const ranksOf = (r: Extent) => better.map((b) => { const rank = 1 + sizeOf(and(r.set, b)); return !r.loaded && rank > 40 ? Math.max(41, r.size / 2) : rank; });
 	const enough = named.length + 1; // a list that holds nothing beyond the named things is left out
 
-	const obscure = (f: Fact) => f.kind === 'item' && f.p !== INSTANCE_OF && !topics.has(f.v) && !isKeptValue(f);
+	const obscure = (f: Fact) => f.kind === 'item' && f.p !== INSTANCE_OF && !isKeptValue(f);
 	const partsOf = (conditions: Fact[]) => {
 		let props = 0, rest = 0, dim = 0, unkept = 0;
 		for (const f of conditions) {

@@ -75,7 +75,7 @@ The engine reads the named things' statements and finds the facts they all share
 
 A list's chance comes from three parts.
 
-1. The prior. A list that a Wikipedia list or category states, or whose members nearly equal a category both named things are in, is the most likely. A list whose conditions each appear in such a rule comes next. A condition whose value has no Wikipedia category of its own, e.g. a film editor or a "15" rating, makes a list less likely, and so does a list only one member larger than the named things. Within these, a list that is cheaper to state is more likely.
+1. The prior. A list that a Wikipedia list or category states, or whose members nearly equal a category both named things are in, is the most likely. A list whose conditions each appear in such a rule comes next. A condition that no Wikipedia list or category states as a rule, e.g. a film editor, makes a list less likely, a condition on a content rating such as "15" much less likely, and so does a list only one member larger than the named things. Within these, a list that is cheaper to state is more likely.
 2. The named things. A small list that holds them is more likely than a large one, because people name members of the list they mean.
 3. The answers. Each answer is wrong with a small chance, larger for things few people know. One wrong answer lowers a list. It does not remove it.
 

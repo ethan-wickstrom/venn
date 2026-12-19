@@ -121,14 +121,6 @@ export function createReader(client: Client) {
 		return out;
 	}
 
-	async function notable(values: string[]): Promise<Set<string>> {
-		const out = new Set<string>();
-		await Promise.all(chunk([...new Set(values)].sort(), 400).map(async (group) => {
-			for (const r of await rows(`SELECT ?v WHERE { VALUES ?v { ${wd(group)} } ?v wdt:P910 ?c . }`, ['v'], 5000, true)) out.add(idOf(r.v));
-		}));
-		return out;
-	}
-
 	async function ancestorsAll(values: string[], limitMs = 8000): Promise<Ancestors> {
 		const props = await hierarchy();
 		if (!values.length) return new Map();
@@ -451,7 +443,7 @@ export function createReader(client: Client) {
 		return found.map((r) => ({ p: idOf(r.p), n: Number(r.n) })).sort((a, b) => b.n - a.n || order(a.p, b.p));
 	}
 
-	return { hierarchy, recordProps, internal, things, labels, looks, ancestorsOf, membersOf, test, fameOf, keptLists, notable, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, hop, linked, commonProperties };
+	return { hierarchy, recordProps, internal, things, labels, looks, ancestorsOf, membersOf, test, fameOf, keptLists, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, hop, linked, commonProperties };
 }
 
 export type Reader = ReturnType<typeof createReader>;
