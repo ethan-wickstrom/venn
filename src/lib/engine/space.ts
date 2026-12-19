@@ -73,8 +73,7 @@ export const DEFAULTS = {
 	obscureBits: 0, // charged for each condition that no kept rule names, beside unkeptBits
 	unkeptBits: 1, // charged for each condition that no Wikipedia list or category states as a rule
 	ratingBits: 20, // charged for each condition on a content rating property (static.js RATING_PROPS)
-	shelfKeep: 0.8, // a shared category is narrowed to the shared class only when that keeps under this share of it;
-	// 1 keeps both copies (s19)
+	shelfKeep: 0.8, // a shared category is narrowed to the shared class only when that keeps under this share of it
 };
 
 export async function buildSpace(read: Reader, named: string[], onProgress: OnProgress = () => {}): Promise<Space | Error> {
@@ -267,11 +266,10 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 		for (const id of c.members) if (at.has(id)) setBit(set, at.get(id)!);
 		let best: Fact | null = null, bestHeld = 0;
 		for (const k of sharedClasses) { const held = sizeOf(and(set, has.get(k)!)); if (held > bestHeld || (held === bestHeld && best && sizeOfFact(k) < sizeOfFact(best))) { best = k; bestHeld = held; } }
-		const whole = set, narrowed = best ? and(set, has.get(best)!) : set;
-		const narrow = DEFAULTS.shelfKeep < 1 ? sizeOf(narrowed) < DEFAULTS.shelfKeep * sizeOf(whole) : false;
-		for (const [variant, part] of (DEFAULTS.shelfKeep >= 1 ? [['', whole], [' (narrowed)', narrowed]] : [[narrow ? ' (narrowed)' : '', narrow ? narrowed : whole]]) satisfies [string, Bits][]) {
-		if (variant && DEFAULTS.shelfKeep >= 1 && same(part, whole)) continue;
-		set = part;
+		const narrowed = best ? and(set, has.get(best)!) : set;
+		const narrow = sizeOf(narrowed) < DEFAULTS.shelfKeep * sizeOf(set);
+		const variant = narrow ? ' (narrowed)' : '';
+		if (narrow) set = narrowed;
 		const size = sizeOf(set);
 		if (size < enough) continue;
 		const shelf = { title: c.title, url: c.url, size: c.members.length };
@@ -284,7 +282,6 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 			key: 'cat:' + c.title + variant, facts: [], implied: [], set, size, loaded: true, kept: { label: c.title, url: c.url }, kind: best ?? narrowest, group: 'kept', category: shelf,
 			memberIds: variant ? new Set(members(set).map((i) => index[i])) : new Set(c.members), prior: 0, sampling: 0, ranks: ranksOf(r), parts: { base: kindCost + COUNT_BITS[1], props: 0, category: true },
 		});
-		}
 	}
 	let more = false;
 	for (const l of lists) if (l.category && !l.memberIds) for (const f of statedConditions(l)) if (f.kind === 'item' && !isKeptValue(f)) { keptValues.add(f.p + '=' + f.v); more = true; }
