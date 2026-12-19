@@ -30,7 +30,7 @@ See the [release checklist](RELEASE.md) for clean builds, source credits, live c
 - `src/lib/worker.ts` runs the engine in a Web Worker. `src/lib/bridge.ts` is the page's side of it: it takes a transport as a parameter, tells the engine to stop a request that a newer one of its kind replaced, and drops stale replies. `src/lib/serve.ts` is the protocol itself, with no Worker in it, so it is tested directly and also runs on the page when a host forbids workers.
 - `src/lib/address.ts` reads and writes the session in the address.
 - `src/lib/ui/` holds the components. A component with more state than a flag keeps it in a machine beside it (`combobox.ts`, `question.ts`, `work.ts`, `notice.ts`) and carries out that machine's effects itself: its timers, focus and scrolling. What leaves the page (the clipboard, a saved file, the live region) comes in as the `outside` prop. Each animated one starts with a storyboard comment and its timing and element constants. `storyboard.ts` holds the timing of one answer, which several components share.
-- `src/app.css` holds the visual system: one typeface family, two sizes, three weights and five warm grays per scheme.
+- `src/app.css` defines the dark palette, type scale, weights, shadows, corner radii and motion curves. `src/routes/+layout.svelte` loads Host Grotesk and Geist Mono for the `--sans` and `--mono` font stacks.
 
 ## Fixtures
 
