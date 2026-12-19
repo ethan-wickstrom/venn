@@ -67,8 +67,10 @@ jobs:
                   raise SystemExit('Invalid artifact page')
           artifacts = [item for page in pages for item in page['artifacts']]
           for item in artifacts:
-              if not isinstance(item, dict) or type(item.get('id')) is not int or item['id'] <= 0 or type(item.get('name')) is not str:
+              if not isinstance(item, dict) or type(item.get('id')) is not int or item['id'] <= 0:
                   raise SystemExit('Invalid artifact identity')
+              if type(item.get('name')) is not str or not item['name'].strip():
+                  raise SystemExit('Invalid artifact name')
           ids = {item['id'] for item in artifacts}
           if not pages or len(ids) != len(artifacts) or any(
               page['total_count'] != len(ids) or not page['artifacts'] for page in pages
