@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { decodeSession } from './address.ts';
 import type { Bridge } from './bridge.ts';
+import { Live } from './machine.svelte.ts';
 import { actor, replay, type Machine } from './machine.ts';
 import { notice } from './ui/notice.ts';
 import { peek } from './page/peek.ts';
@@ -116,6 +117,70 @@ describe('the showing', () => {
 	const first = viewOf([row('Q1', 'sure'), row('Q2', 'doubt'), row('Q3', 'doubt')]);
 	const shown = play([asked, { t: 'viewed', view: first, done: true }]);
 
+	it('publishes running before ask and drains inline replies in order after ask returns', () => {
+		const trace: string[] = [];
+		const live = new Live(machine, (effect, send) => {
+			trace.push(`${effect.t}:${live.state.work.t}:${live.state.beat}`);
+			if (effect.t === 'ask') {
+				send({ t: 'viewed', done: false, view: first });
+				send({ t: 'viewed', done: true, view: emptyView });
+				expect(live.state.view).toBe(emptyView);
+				trace.push(`return:${live.state.work.t}:${live.state.beat}`);
+			} else if (effect.t === 'showed') {
+				expect(effect.before).toBe(first);
+				expect(live.state.view).toBe(emptyView);
+			}
+		});
+		live.send(asked);
+		const final = live.state;
+		live.send({ t: 'viewed', done: true, view: first });
+		expect(live.state).toBe(final);
+		expect(trace).toEqual(['ask:running:0', 'return:running:0', 'showed:idle:1']);
+	});
+	it('finishes cancel and showed before a nested ask while another instance runs immediately', () => {
+		const trace: string[] = [];
+		const peer = new Live(machine, () => trace.push('peer'));
+		const live = new Live(machine, (effect, send) => {
+			trace.push(`${effect.t}:${live.state.work.t}:${live.state.beat}`);
+			if (effect.t === 'cancel') {
+				send(asked);
+				peer.send(asked);
+				trace.push(`back:${live.state.work.t}`);
+			}
+		});
+		live.send(asked);
+		live.send({ t: 'cleared' });
+		expect(trace).toEqual(['ask:running:0', 'cancel:idle:1', 'peer', 'back:idle', 'showed:idle:1', 'ask:running:1']);
+	});
+	it('keeps the cleared state and drops the queued freeze and remaining effects when cancel throws', () => {
+		const trace: string[] = [];
+		const live = new Live(machine, (effect, send) => {
+			trace.push(effect.t);
+			if (effect.t === 'cancel') {
+				send({ t: 'froze', view: first });
+				throw new Error('refused');
+			}
+		});
+		live.send(asked);
+		expect(() => live.send({ t: 'cleared' })).toThrow('refused');
+		expect(live.state.work.t).toBe('idle');
+		live.send(asked);
+		expect([live.state.beat, live.state.work.t, trace]).toEqual([1, 'running', ['ask', 'cancel', 'ask']]);
+	});
+	it('publishes distinct equivalent states even without a mounted reader', async () => {
+		vi.useFakeTimers();
+		try {
+			const live = new Live(machine, () => {});
+			live.send(asked);
+			const before = live.state;
+			live.send(asked);
+			const after = live.state;
+			expect(after).toEqual(before);
+			expect(after).not.toBe(before);
+			await vi.runAllTimersAsync();
+			expect(live.state).toBe(after);
+		} finally { vi.useRealTimers(); }
+	});
 	it('shows a whole View, and says what it showed and what was there before', () => {
 		const next = viewOf([row('Q1', 'sure'), row('Q2', 'sure')]);
 		const [state, effects] = machine.step(play([asked], shown), { t: 'viewed', view: next, done: true });
@@ -220,6 +285,28 @@ describe('the page', () => {
 		question: { kind: 'closing', list: 'moons', text: 'Is this your whole list?' }
 	});
 
+	it('stays pending through an inline retry failure and cancels a scheduled retry on stop', () => {
+		vi.useFakeTimers();
+		try {
+			const trace: string[] = [];
+			const page = new Page(() => ({
+				session(_, __, fail, retry) {
+					trace.push(`${retry}:${page.pending}`);
+					fail('bad');
+					trace.push(`returned:${page.pending}`);
+				},
+				close() { trace.push('close'); },
+				preview() {}, cancel() {}, search() {}
+			}), { read: () => '', write() {}, href: () => '' });
+			page.name(io, []);
+			vi.advanceTimersByTime(1000);
+			expect(page.view.status.phase).toBe('error');
+			page.name(thing('Q2', 'Europa'), []);
+			page.stop();
+			vi.runAllTimers();
+			expect(trace).toEqual(['false:true', 'returned:true', 'true:true', 'returned:true', 'false:true', 'returned:true', 'close']);
+		} finally { vi.useRealTimers(); }
+	});
 	it('withdraws the gas giants result as soon as Earth joins Jupiter and Saturn', () => {
 		const { page, runs } = world();
 		const pair = [thing('Q319', 'Jupiter'), thing('Q193', 'Saturn')];
