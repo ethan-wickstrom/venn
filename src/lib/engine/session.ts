@@ -45,11 +45,8 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		space: spaceOptions = {}, tuning = {}, asking = {}, titleOf = null, theData = null,
 		given = { hierarchy: HIERARCHY, recordProps: RECORD_PROPS, internalClasses: INTERNAL_CLASSES },
 	} = options;
-	let slow = '';
-	let slowDone = false;
-	const client = createClient(platform, { endpoints, headers, parallel, onSlow: (text, done = false) => { slow = text; slowDone = done; } });
-	const slowNote = () => { const text = slow; if (slowDone) { slow = ''; slowDone = false; } return text; };
-	const slowField = () => { const text = slowNote(); return text ? { slow: text } : {}; };
+	const hearing = new Set<(text: string, recovered: boolean) => void>();
+	const client = createClient(platform, { endpoints, headers, parallel, onSlow: (text, recovered = false) => { for (const hear of hearing) hear(text, recovered); } });
 	const read = createReader(client, given);
 	const spaces = new Map<string, SpaceEntry>();
 	const extras = new Map<string, ReturnType<typeof membershipOf>>();
@@ -111,8 +108,8 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		}
 	}
 
-	async function* views(commands: Command[], stop?: AbortSignal): AsyncGenerator<View> {
-		slow = ''; slowDone = false;
+	async function* views(commands: Command[], stop: AbortSignal | undefined, slowNote: () => string): AsyncGenerator<View> {
+		const slowField = () => { const text = slowNote(); return text ? { slow: text } : {}; };
 		const folded = fold(commands);
 		const { named } = folded;
 		const base: Omit<View, 'status'> = { named: [], shared: [], lists: [], other: 0, guess: null, question: null, table: { columns: [], rows: [], offered: [], more: 0 }, change: null, query: null };
@@ -194,5 +191,14 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		return present.suggestions(fresh, theirs, common, looks);
 	}
 
-	return { run: views, search };
+	/** A run hears what a slow or failing service did while it ran, and says once that the service recovered. */
+	async function* run(commands: Command[], stop?: AbortSignal): AsyncGenerator<View> {
+		let slow = '', recovered = false;
+		const hear = (text: string, done: boolean) => { slow = text; recovered = done; };
+		const slowNote = () => { const text = slow; if (recovered) { slow = ''; recovered = false; } return text; };
+		hearing.add(hear);
+		try { yield* views(commands, stop, slowNote); } finally { hearing.delete(hear); }
+	}
+
+	return { run, search };
 }

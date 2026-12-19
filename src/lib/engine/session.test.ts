@@ -5,7 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { READ_STAGES, type Command, type View } from '../contract.ts';
 import { theData, titleOf } from '../data/titles.ts';
-import { createSession, type Platform } from './index.ts';
+import { createSession, ENDPOINTS, type Platform } from './index.ts';
 
 interface Answer {
 	status: number;
@@ -125,6 +125,25 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		});
 		expect(session).toEqual(alone);
 		expect([preview.status.phase, guessed(preview)]).toEqual(['asking', other.title]);
+	});
+
+	it('tells each of two runs at once what a failing service did while it ran', async () => {
+		const [first, second] = await played((platform) => {
+			// Wikidata's first service refuses every query, and its second answers as the first is recorded to.
+			const failing: Platform = {
+				...platform,
+				fetch: (input, init) => {
+					if (!ENDPOINTS.includes(String(input))) return platform.fetch(input, init);
+					return String(input) === ENDPOINTS[0] ? Promise.resolve(new Response(null, { status: 500 })) : platform.fetch(ENDPOINTS[0]!, init);
+				}
+			};
+			const session = engine(failing);
+			return Promise.all([viewsOf(session.run([io, europa])), viewsOf(session.run([io, europa]))]);
+		});
+		const said = (views: View[]) => views.flatMap((view) => view.status.slow ?? []);
+		expect(said(first).length).toBeGreaterThan(0);
+		expect(said(second)).toEqual(said(first));
+		expect(first.at(-1)!.status.phase).toBe('asking');
 	});
 
 	it('ends a run at its next step once it is stopped, wherever that is', async () => {
