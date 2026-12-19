@@ -99,6 +99,11 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		expect([...labels(last, 'yours'), ...labels(last, 'sure')]).not.toContain(last.question?.kind === 'thing' && last.question.thing.label);
 	});
 
+	it('makes its first guess while it is still loading the things to check', async () => {
+		const views = await played((platform) => viewsOf(engine(platform).run([io, europa])));
+		expect(views.find((view) => view.guess)?.status.read?.stage).toBe('loading');
+	});
+
 	it('grows surer of its guess after a No to a thing outside it, and does not ask about that thing again', async () => {
 		const [before, after] = await played(async (platform) => {
 			const session = engine(platform);

@@ -140,7 +140,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 						read: { stage: p.stage, facts, things: p.things ?? 0, lists: lists.length }, ...slowField() } };
 				if (p.index) lookUp([...p.index].sort((a, b) => (p.fame.get(b) ?? 0) - (p.fame.get(a) ?? 0)).slice(0, 300));
 			}
-			if (space === null) await new Promise<void>((go) => { wake = go; });
+			if (space === null && entry.progress.stage === lastStage) await new Promise<void>((go) => { wake = go; });
 			wake = null;
 		} } finally { entry.listeners.delete(listener); }
 		if (space instanceof Error) { yield { ...base, named: named.map(thingOf), status: { phase: 'error', note: 'Wikidata isn’t answering right now. Your examples are saved in this page’s address, so you can try again in a minute.', slow: space.message } }; return; }
