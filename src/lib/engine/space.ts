@@ -33,16 +33,14 @@ export interface ProvisionalList { key: string; facts: Fact[]; size: number; kin
 interface AtStart { stage: 'start'; known?: undefined; shared?: undefined; single?: undefined; provisional?: undefined; seeds?: undefined; things?: undefined; index?: undefined; fame?: undefined }
 interface AtThings extends Omit<AtStart, 'stage' | 'known'> { stage: 'things'; known: Map<string, Known> }
 interface AtShared extends Omit<AtThings, 'stage' | 'shared'> { stage: 'shared'; shared: Fact[] }
-interface AtCounted extends Omit<AtShared, 'stage' | 'single' | 'provisional'> { stage: 'counted'; single: Map<Fact, number>; provisional: () => ProvisionalList[] }
-interface AtLoading extends Omit<AtCounted, 'stage' | 'seeds'> { stage: 'loading'; seeds: number }
+interface AtLoading extends Omit<AtShared, 'stage' | 'single' | 'provisional' | 'seeds'> { stage: 'loading'; single: Map<Fact, number>; provisional: () => ProvisionalList[]; seeds: number }
 interface AtTesting extends Omit<AtLoading, 'stage' | 'things' | 'index' | 'fame'> { stage: 'testing'; things: number; index: string[]; fame: Map<string, number> }
-export type Progress = AtStart | AtThings | AtShared | AtCounted | AtLoading | AtTesting;
+export type Progress = AtStart | AtThings | AtShared | AtLoading | AtTesting;
 
 export type ProgressReport =
 	| [stage: 'things', read: Pick<AtThings, 'known'>]
 	| [stage: 'shared', read: Pick<AtShared, 'known' | 'shared'>]
-	| [stage: 'counted', read: Pick<AtCounted, 'known' | 'shared' | 'single' | 'provisional'>]
-	| [stage: 'loading', read: Pick<AtLoading, 'known' | 'shared' | 'single' | 'seeds'>]
+	| [stage: 'loading', read: Pick<AtLoading, 'known' | 'shared' | 'single' | 'provisional' | 'seeds'>]
 	| [stage: 'testing', read: Pick<AtTesting, 'known' | 'shared' | 'single' | 'things' | 'index' | 'fame'>];
 export type OnProgress = (...report: ProgressReport) => void;
 
@@ -124,7 +122,6 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 		? read.keptLists([], [], shared.filter((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outrightly(f) || Number.isFinite(single.get(f)))).map((f) => ({ p: f.p, v: (f as ItemFact).v })))
 		: null;
 	let rules = early ?? [];
-	onProgress('counted', { known: loaded, shared, single, provisional: () => provisional(shared, single, natural, o) });
 
 	const byProperty = new Map<string, Set<string>>();
 	const offer = (p: string, k: string) => (byProperty.get(p) ?? byProperty.set(p, new Set()).get(p)!).add(k);
@@ -170,7 +167,7 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 	for (const f of loadFirst) { const n = sizeOfFact(f); if (n <= o.factCap && n <= room) { seeds.push([f]); room -= n; } }
 	const large = rareFirst.filter((f) => !seeds.some((s) => s[0] === f));
 	const counted = large.filter((f) => Number.isFinite(sizeOfFact(f)));
-	onProgress('loading', { known: loaded, shared, single, seeds: seeds.length });
+	onProgress('loading', { known: loaded, shared, single, provisional: () => provisional(shared, single, natural, o), seeds: seeds.length });
 
 	const kinds = o.pairs && !o.fast ? large.filter((f) => f.kind === 'item' && f.p === INSTANCE_OF) : [];
 	const conditions = counted.filter((f) => !kinds.includes(f)), pairSizes: PairSize[] = [];

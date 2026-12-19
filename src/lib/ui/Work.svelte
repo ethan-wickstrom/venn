@@ -51,7 +51,6 @@
 			case 'things':
 				return 'Finding what they have in common';
 			case 'shared':
-			case 'counted':
 				return `Counting the things that share each of ${facts === 1 ? 'the fact' : `the ${facts} facts`}`;
 			case 'loading':
 				return 'Gathering the things on the likeliest lists';

@@ -119,7 +119,7 @@ export interface Status {
 
 /** The steps of reading, in order: the named things' entries, the facts they share, how many things share each
  *  fact, the things on the likeliest lists, and the check of every one of those things against the facts. */
-export const READ_STAGES = ['start', 'things', 'shared', 'counted', 'loading', 'testing'] as const;
+export const READ_STAGES = ['start', 'things', 'shared', 'loading', 'testing'] as const;
 export type ReadStage = (typeof READ_STAGES)[number];
 
 export interface View {

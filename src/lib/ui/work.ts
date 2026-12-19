@@ -26,7 +26,6 @@ function done(stage: ReadStage, names: string, facts: number, things: number): s
 		case 'loading':
 			return things > 0 ? `Gathered ${things.toLocaleString('en')} things on the likeliest lists` : '';
 		case 'shared':
-		case 'counted':
 		case 'testing':
 			return '';
 	}
