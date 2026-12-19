@@ -13,7 +13,7 @@ export interface Belief { p: Float64Array; other: number; chance: Float64Array; 
 export interface ListClass { lead: number; members: number[]; mass: number }
 
 export const TUNING = {
-	epsilon: 0.05, // the chance that an answer about a well-known thing is wrong; 0 removes contradicted lists outright
+	epsilon: 0.05, // the chance that an answer about a well-known thing is wrong
 	obscureEpsilon: 0.15, // added to epsilon for a thing nobody knows, scaled by how unknown it is
 	// "Something else" always keeps a chance beside the lists.
 	otherBits: 5, // the prior odds against "something else", in bits: 5 bits is about a 1 in 33 share, as the lists' priors sum to one
@@ -48,7 +48,7 @@ export function jaccard(a: ListDef, b: ListDef) {
 export function believe(space: Space, evidence: Evidence, extra: Map<string, Map<string, boolean>>): Belief {
 	const lists = space.lists;
 	const n = space.named.length;
-	const eps = (id: string) => (TUNING.epsilon === 0 ? 0 : Math.min(0.45, TUNING.epsilon + TUNING.obscureEpsilon * (1 - known(space.fame.get(id) ?? 0)) / 0.85));
+	const eps = (id: string) => Math.min(0.45, TUNING.epsilon + TUNING.obscureEpsilon * (1 - known(space.fame.get(id) ?? 0)) / 0.85);
 	const lg = (x: number) => (x <= 0 ? -Infinity : log2(x));
 
 	const w = new Float64Array(lists.length).fill(-Infinity);
@@ -70,7 +70,7 @@ export function believe(space: Space, evidence: Evidence, extra: Map<string, Map
 			const inside = a.at >= 0 ? (L.set[a.at >>> 5] >>> (a.at & 31)) & 1 : extra.get(a.id)?.get(L.key) ? 1 : 0;
 			s += inside ? a.holds : a.lacks;
 		}
-		for (const r of ruleLists) { const e = TUNING.epsilon === 0 ? 0 : TUNING.epsilon; const fits = jaccard(L, r.list) >= TUNING.same; s += (r.v === 'yes') === fits ? lg(1 - e) : lg(e); }
+		for (const r of ruleLists) { const e = TUNING.epsilon; const fits = jaccard(L, r.list) >= TUNING.same; s += (r.v === 'yes') === fits ? lg(1 - e) : lg(e); }
 		if (picked) s += jaccard(L, picked) >= TUNING.same ? 0 : -40;
 		w[k] = s;
 		if (s > best) best = s;
@@ -93,7 +93,7 @@ export function believe(space: Space, evidence: Evidence, extra: Map<string, Map
 function otherWeight(n: number, evidence: Evidence, ruleLists: RuleList[], picked: ListDef | null) {
 	let w = -TUNING.otherBits - n * (TUNING.otherSeedBits ?? log2(TUNING.otherSize));
 	for (const [, a] of evidence.answers) if (a.value !== 'unsure') w -= 1;
-	for (const r of ruleLists) w += r.v === 'yes' ? log2(TUNING.epsilon || 1e-9) : log2(1 - TUNING.epsilon);
+	for (const r of ruleLists) w += r.v === 'yes' ? log2(TUNING.epsilon) : log2(1 - TUNING.epsilon);
 	if (picked) w -= 40;
 	return w;
 }
