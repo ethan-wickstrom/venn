@@ -128,7 +128,7 @@
 		demo += 1;
 		const by = STEPS[event.key];
 		if (event.key === 'Escape') send({ t: 'dismissed' });
-		else if (by) {
+		else if (by && !event.isComposing) {
 			if (list) event.preventDefault();
 			send({ t: 'stepped', by });
 		} else if (event.key === 'Enter' && query) {
