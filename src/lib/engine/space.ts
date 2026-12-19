@@ -51,7 +51,7 @@ interface KeptBy { rule: KeptList; leads: Fact[]; set: Bits; conditionLeads: Fac
 export interface SpaceOptions {
 	factCap: number; universeCap: number; readingCap: number; pairs: boolean;
 	keptBits: number; mixedBits: number; alpha: number; generalized: number; vagueBits: number; keptBonus: number;
-	uniformShare: number; dropTiny: boolean;
+	uniformShare: number;
 	fast: boolean; categoryBits: number; tinyBits: number; obscureBits: number; unkeptBits: number; ratingBits: number; shelfKeep: number;
 }
 
@@ -74,7 +74,6 @@ export const DEFAULTS: SpaceOptions = {
 	// and with a small share (uniformShare) drawn uniformly. So two famous films are as likely from 40 films as from 8, as
 	// long as they are among the best known of each, which is what people do when they name a few things (D4).
 	uniformShare: 0.1,
-	dropTiny: true, // leave out lists that hold nothing beyond the named things
 	// The quick way to read a space: about six round trips of batched, bounded queries. Facts with more than factCap
 	// members are never counted or loaded, since a list that large is never the one a person names two things from.
 	fast: true,
@@ -270,7 +269,7 @@ export async function buildSpace(read: Reader, named: string[], options: Partial
 
 	const better = named.map((id) => { const f = fame.get(id) ?? 0, b = emptyBits(index.length); for (let i = 0; i < index.length; i++) if ((fame.get(index[i]) ?? 0) > f) setBit(b, i); return b; });
 	const ranksOf = (r: Extent) => better.map((b) => { const rank = 1 + sizeOf(and(r.set, b)); return !r.loaded && rank > 40 ? Math.max(41, r.size / 2) : rank; });
-	const enough = o.dropTiny ? named.length + 1 : 1;
+	const enough = named.length + 1; // a list that holds nothing beyond the named things is left out
 
 	const obscure = (f: Fact) => f.kind === 'item' && f.p !== INSTANCE_OF && !topics.has(f.v) && !isKeptValue(f);
 	const partsOf = (conditions: Fact[]) => {
