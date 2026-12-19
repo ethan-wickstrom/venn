@@ -27,3 +27,10 @@ Adapted from [TigerStyle](https://github.com/tigerbeetle/tigerbeetle/blob/main/d
 - Before writing Effect code, read `repos/effect/LLMS.md`. Check the relevant implementation in `packages/effect/src`, its tests in `packages/effect/test`, and the examples linked from that guide, all under `repos/effect`.
 - Treat `repos/effect` as read-only reference material. Import from the installed `effect` package, never from the subtree. Keep application edits and searches scoped to `src` and `scripts`.
 - When upgrading Effect, update `bun.lock` and [refresh the reference](README.md#effect-reference) in the same stack.
+
+Owner conventions from the project's Effect v4 style guide:
+
+- Default to `Effect.gen` for effectful work. Return failures with `return yield* Effect.fail(...)`. Keep pure calculations synchronous.
+- Discriminate unions with `_tag`. Use `effect/Match` for pattern matching and finish with `Match.exhaustive`. Do not use `switch`, `ts-pattern` or custom matchers.
+- Name callback parameters explicitly. Avoid point-free calls and `flow`.
+- Run effects only at the program entrypoint. Never use `runPromise`.
