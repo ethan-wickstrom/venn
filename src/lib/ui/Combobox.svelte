@@ -13,7 +13,7 @@
 	 * ───────────────────────────────────────────────────────── */
 
 	import { Live } from '#lib/machine.svelte.ts';
-	import { combobox, queryOf, shown } from './combobox.ts';
+	import { arrowStep, combobox, queryOf, shown } from './combobox.ts';
 	import type { Suggestion } from '#lib/contract.ts';
 	import { composing } from './keys.ts';
 	import Initial from './Initial.svelte';
@@ -26,8 +26,6 @@
 		look: 400, // ms the suggestions stay up before the pick
 		patience: 4000 // ms to wait for suggestions before picking without them
 	};
-
-	const STEPS: Record<string, 1 | -1> = { ArrowDown: 1, ArrowUp: -1 };
 
 	let {
 		label,
@@ -126,11 +124,11 @@
 
 	function onkeydown(event: KeyboardEvent) {
 		demo += 1;
-		const by = STEPS[event.key];
+		const arrow = arrowStep(event, !!list);
 		if (event.key === 'Escape') send({ t: 'dismissed' });
-		else if (by && !event.isComposing) {
-			if (list) event.preventDefault();
-			send({ t: 'stepped', by });
+		else if (arrow) {
+			if (arrow.cancel) event.preventDefault();
+			send({ t: 'stepped', by: arrow.by });
 		} else if (event.key === 'Enter' && query) {
 			event.preventDefault();
 			if (composing(event)) return;

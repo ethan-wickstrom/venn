@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { decodeSession, encodeSession } from './address.ts';
 import { createBridge, type Transport } from './bridge.ts';
 import { answerTo, namedIn, pastOf, revised, subjectOf } from './commands.ts';
-import { cellsOf, combobox, shown, type Event, type State as Box } from './ui/combobox.ts';
+import { arrowStep, cellsOf, combobox, shown, type Event, type State as Box } from './ui/combobox.ts';
 import { mergeRows } from './page/showing.ts';
 import type { Command, FromWorker, Phase, Question, ToWorker, View } from './contract.ts';
 import type { Fact } from './engine/facts.ts';
@@ -558,6 +558,15 @@ describe('the combobox', () => {
 	const play = (events: Event<string>[], from: Box<string> = empty) => events.reduce((box, event) => step(box, event)[0], from);
 	const typed = (text: string): Event<string> => ({ t: 'typed', text });
 	const found = (query: string, ...items: string[]): Event<string> => ({ t: 'found', query, items });
+
+	it.each([['ArrowDown', 1], ['ArrowUp', -1]] as const)('leaves %s to the input method during composition', (key, by) => {
+		expect(arrowStep({ key, isComposing: true }, true)).toBeNull();
+		const ordinary = { key, isComposing: false };
+		const withProcessCode = { ...ordinary, keyCode: 229 };
+		expect(arrowStep(ordinary, true)).toEqual({ by, cancel: true });
+		expect(arrowStep(withProcessCode, true)).toEqual({ by, cancel: true });
+		expect(arrowStep(ordinary, false)).toEqual({ by, cancel: false });
+	});
 
 	it('searches when the query changes, and not when only the details after the comma do', () => {
 		const [box, effects] = step(empty, typed('Alien'));

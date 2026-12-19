@@ -42,6 +42,13 @@ export const cellsOf = (text: string): string[] =>
 export const shown = <Item>(box: State<Item>): Answer<Item> | null =>
 	box.closed || !box.answer || 'failed' in box.answer ? null : box.answer;
 
+export function arrowStep({ key, isComposing }: Pick<KeyboardEvent, 'key' | 'isComposing'>, open: boolean) {
+	if (isComposing) return null;
+	if (key === 'ArrowDown') return { by: 1, cancel: open } as const;
+	if (key === 'ArrowUp') return { by: -1, cancel: open } as const;
+	return null;
+}
+
 function step<Item>(box: State<Item>, event: Event<Item>): [State<Item>, Effect<Item>[]] {
 	switch (event.t) {
 		case 'typed': {
