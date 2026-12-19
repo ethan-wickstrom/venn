@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
 
-const types: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.html': 'text/html', '.json': 'application/json', '.png': 'image/png', '.txt': 'text/plain' };
+const types: Record<string, string> = { '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.html': 'text/html', '.json': 'application/json', '.txt': 'text/plain' };
 const files = new Set<string>();
 let bytes = 0;
 assert(lstatSync('build').isDirectory());
@@ -15,7 +15,7 @@ for (const name of readdirSync('build', { recursive: true, encoding: 'utf8' })) 
 	const stat = lstatSync(join('build', name));
 	if (stat.isDirectory()) continue;
 	assert(stat.isFile() && stat.nlink === 1, `Unexpected link: ${name}`);
-	assert.match(name, /^(index\.html|NOTICE\.txt|notices\.json|og\.png|robots\.txt|_app\/(version\.json|immutable\/[\w/-]+[.\w-]*\.(js|css|woff2)))$/);
+	assert.match(name, /^(index\.html|NOTICE\.txt|notices\.json|robots\.txt|_app\/(version\.json|immutable\/[\w/-]+[.\w-]*\.(js|css|woff2)))$/);
 	files.add(name);
 	bytes += stat.size;
 }
