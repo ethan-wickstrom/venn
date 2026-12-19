@@ -9,8 +9,11 @@
 	"scripts": {
 		"dev": "vite dev",
 		"build": "vite build",
+		"postbuild": "node --input-type=module -e \"import { copyFileSync } from 'node:fs'; copyFileSync('node_modules/@paper-design/shaders/NOTICE', 'build/NOTICE.txt')\"",
+		"check:pages": "node scripts/check-pages.ts",
+		"verify": "npm run check && npm test && npm run build && npm run check:pages",
 		"preview": "vite preview",
-		"prepare": "svelte-kit sync || echo ''",
+		"prepare": "svelte-kit sync",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"test:unit": "vitest",

@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<iframe width="320" height="909"></iframe>
+<script type="module">
+	const fail = reason => fetch('/failed?reason=' + encodeURIComponent(reason));
+	window.addEventListener('error', event => fail(event.message));
+	window.addEventListener('unhandledrejection', event => fail(event.reason));
+	const frame = document.querySelector('iframe');
+	const hash = '#s=n:Q3123&l=Q3123:Io';
+	const chip = () => frame.contentDocument.querySelector('button[aria-label="Remove Io"]');
+	async function until(test) {
+		const deadline = Date.now() + 5000;
+		while (!test()) {
+			if (Date.now() > deadline) throw Error(`Timed out: ${test}`);
+			await new Promise(resolve => setTimeout(resolve, 50));
+		}
+	}
+	frame.src = '/project' + hash;
+	await until(chip);
+	const page = frame.contentWindow;
+	const original = page.document;
+	page.location.reload();
+	await until(() => page.document !== original && chip());
+	if (page.location.pathname !== '/project/' || page.location.hash !== hash) throw Error('Session lost');
+	if (page.document.documentElement.scrollWidth > 320) throw Error('Page overflow');
+
+	// A local engine fallback could mask a broken module worker. Ask the loaded entry directly.
+	const entry = () => page.performance.getEntriesByType('resource').find(r => r.name.includes('/workers/worker-'));
+	await until(entry);
+	const worker = new Worker(entry().name, { type: 'module' });
+	const reply = new Promise(resolve => worker.onmessage = event => resolve(event.data));
+	worker.postMessage({ type: 'session', id: 42, commands: [] });
+	const message = await reply;
+	worker.terminate();
+	if (message.id !== 42 || !message.done || message.view.status.phase !== 'empty') throw Error('Unexpected worker reply');
+	chip().click();
+	await until(() => !chip() && page.location.hash.includes('u:Q3123'));
+	await fetch('/passed');
+</script>

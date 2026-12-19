@@ -5,6 +5,7 @@ import { sveltekit } from '@sveltejs/kit/vite';
 export default defineConfig({
 	plugins: [
 		sveltekit({
+			...(process.env.SITE_REVISION && { version: { name: process.env.SITE_REVISION } }),
 			compilerOptions: {
 				runes: ({ filename }) =>
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
@@ -13,6 +14,8 @@ export default defineConfig({
 		})
 	],
 	worker: { format: 'es' },
+	build: { license: { fileName: 'notices.json' } },
+	server: { watch: { ignored: ['**/.amp/**'] } },
 	test: {
 		expect: { requireAssertions: true },
 		projects: [

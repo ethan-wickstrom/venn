@@ -1,6 +1,7 @@
 import type { Transport } from './bridge.ts';
 import type { FromWorker } from './contract.ts';
 import type { Address } from './page.svelte.ts';
+import { createSession } from './source.ts';
 
 export const engine: Transport = {
 	spawn(receive, failed) {
@@ -10,7 +11,7 @@ export const engine: Transport = {
 		return { post: (message) => worker.postMessage(message), stop: () => worker.terminate() };
 	},
 	async local() {
-		const [{ serve }, { createSession }] = await Promise.all([import('./serve.ts'), import('./source.ts')]);
+		const { serve } = await import('./serve.ts');
 		return serve(await createSession());
 	}
 };
