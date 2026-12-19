@@ -1,19 +1,20 @@
-# The page
+# Guess a list
 
-One prerendered SvelteKit page. A person names two things, answers a few questions and gets the whole list as a table. The design is in `../design/screen.md`.
+Name two things and answer questions about what belongs with them. A worker compares Wikidata sets and Wikipedia categories, then suggests a list you can edit and export. Counts and suggestions depend on the available records and query limits.
 
 ## Run it
 
+Use the Node version in `.node-version` and its bundled npm. The release check uses an existing Chrome installation. Set `CHROME_BIN` if Chrome is outside the macOS default location or Linux `PATH`.
+
 ```sh
-npm install
+npm ci             # clean checkout only: replaces node_modules
 npm run dev        # the page with hot reload
-npm run build      # writes the static site to build/
-npm test           # the tests
-npm run record     # asks Wikidata again for the answers the engine's tests replay
-npm run check      # types and Svelte checks
+npm run verify     # type check, offline tests, static build, and Chrome under /project/
 ```
 
-The build uses relative addresses only, so `build/` runs from any folder, e.g. a GitHub Pages project path. The session is kept after the `#` in the address.
+Serve `build/` over HTTP at a directory URL ending in `/`. The page uses relative assets. The session follows `#` in the URL, so anyone with a copied link can see your examples and answers. Live searches and queries go directly to external services.
+
+See the [release checklist](RELEASE.md) for clean builds, source credits, live checks, and manual publication. Pushes and pull requests only verify the site.
 
 ## How it is put together
 
@@ -31,19 +32,12 @@ The build uses relative addresses only, so `build/` runs from any folder, e.g. a
 
 ## Fixtures
 
-`src/lib/fixtures/recorded.json` holds engine states recorded for four pairs of things. `session.ts` replays them through the same contract, and `scenes.ts` names one state for every phase. Open a scene with `#fixture=<name>`, e.g. `#fixture=asking`, `#fixture=guessed`, `#fixture=error`.
+Run `VITE_FIXTURES=1 npm run dev` to use `src/lib/fixtures/recorded.json` instead of the live engine. Open a scene with `#fixture=asking`, `#fixture=guessed`, or `#fixture=error`. Never publish this build.
 
-`npm run fixtures` rebuilds the recording from `../sketches/data.json`. It asks Wikidata's query service and the Commons API for pictures, credits and statement IDs, one request at a time.
+`npm run fixtures` needs `../sketches/data.json` from outside this checkout. Separately, `npm run record` requests missing live answers for `src/lib/engine/session.recorded.json`. Both rewrite data. Review the diff separately from engine changes. Neither runs in CI.
 
 ## Effect reference
 
 `repos/effect` is a [squashed subtree](https://effect.website/blog/the-one-weird-git-trick-that-makes-coding-agents-more-effect-ive) for offline source and test lookup. It adds about 87 MiB per checkout at 4.2.1. Squashing keeps upstream history out of the stack, but each update still stores changed files. Preserve the squash commit and its `git-subtree-*` trailers.
 
-After installing and committing the new exact version, run these commands from a clean Git checkout at that commit. In jj, use a separate Git worktree and import the resulting merge before continuing the stack.
-
-```sh
-tag="effect@$(node -p "require('./node_modules/effect/package.json').version")"
-git subtree pull --prefix=repos/effect --squash https://github.com/Effect-TS/effect.git "$tag"
-test "$(git rev-parse HEAD:repos/effect)" = "$(git rev-parse 'FETCH_HEAD^{tree}')"
-npm run check && npm test && npm run build
-```
+Import the installed package only. For an upgrade, update the exact dependency and both lockfiles. Refresh the read-only squash from the matching upstream `effect@<version>` tag in the same stack. Compare the complete reference tree with that tag, including file modes and links. Matching package versions alone cannot establish this. Run `npm run verify` before advancing `main`.
