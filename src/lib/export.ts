@@ -16,7 +16,7 @@ export function toCsv(header: string[], rows: string[][]): string {
 	return [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
 }
 
-export function tableText({ table, status }: View, links = false, groups?: ReadonlyMap<string, string>): { header: string[]; rows: string[][] } {
+export function tableText({ table, status }: View, links = false): { header: string[]; rows: string[][] } {
 	const { partial, limit } = status;
 	const notes = [
 		table.more > 0 && `Omitted: ${table.more} rows`,
@@ -38,7 +38,7 @@ export function tableText({ table, status }: View, links = false, groups?: Reado
 			const cell = row.cells[index];
 			return links ? [cell?.text ?? '', cell?.url ?? ''] : [cell?.text ?? ''];
 		}),
-		groups?.get(row.id) ?? groupLabel(row.zone, status.partial),
+		groupLabel(row.zone, status.partial),
 		...(notes ? [notes] : []),
 		`https://www.wikidata.org/wiki/${row.id}`
 	]);

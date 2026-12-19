@@ -33,21 +33,21 @@ function statement(raw: unknown, property: string) {
 
 export function matches(data: unknown, {property, value}: FactSource) {
 	if (!object(data) || data.error || data.warnings || !object(data.claims)) throw Error('Unavailable claims');
-	const rows = data.claims[property] ?? [];
+	const rows = Object.hasOwn(data.claims, property) ? data.claims[property] : [];
 	if (!Array.isArray(rows)) throw Error('Invalid claims');
 	const claims = rows.map((row: unknown) => statement(row, property));
 	const best = claims.some(c => c.rank === 'preferred') ? 'preferred' : 'normal';
 	return claims.filter(c => c.value === value).map(c => ({ ...c, best: c.rank === best }));
 }
 
-export type Read = {kind:'found'; claims: ReturnType<typeof matches>; labels: Map<string, string>} | {kind:'unavailable'};
+export type Read = {kind:'found'; claims: ReturnType<typeof matches>; labels: Map<string, string>} | {kind:'unavailable'; paused?: boolean};
 
-// One queue per result. Reopening a disclosure reuses its read, including a failed read.
-export function statementReader(signal: AbortSignal, request = fetch) {
+// Share pending and valid responses. The disclosure owns the decision to retry a failure.
+export function statementReader(signal: AbortSignal, request = fetch, onPause?: () => void) {
 	const pending = new Map<string, Promise<unknown>>();
 	let tail = Promise.resolve();
 	let paused = false;
-	function load(query: Record<string,string>) {
+	function load(query: Record<string,string>, validate: (data: unknown) => void) {
 		const key = new URLSearchParams({format:'json', origin:'*', maxlag:'5', ...query}).toString();
 		const cached = pending.get(key);
 		if (cached) return cached;
@@ -61,26 +61,31 @@ export function statementReader(signal: AbortSignal, request = fetch) {
 				if (response.status === 429 || response.status === 503 || response.headers.has('Retry-After')) paused = true;
 				if (!response.ok) return;
 				const data: unknown = await response.json();
-				if (object(data) && data.error) paused = true;
+				if (object(data) && object(data.error) && ['maxlag','ratelimited','readonly'].includes(String(data.error.code))) paused = true;
+				validate(data);
 				return data;
 			} catch {
 				return undefined;
 			}
 		});
-		tail = task.then(() => {});
+		tail = task.then(data => {
+			if (data === undefined) pending.delete(key);
+			if (paused) onPause?.();
+		});
 		pending.set(key, task);
 		return task;
 	}
 	return async (item: ItemId, source: FactSource): Promise<Read> => {
-		const data = await load({ action:'wbgetclaims', entity:item, property:source.property });
-		let claims;
-		try { claims = matches(data, source); }
-		catch { return {kind:'unavailable'}; }
+		const data = await load({ action:'wbgetclaims', entity:item, property:source.property }, data => matches(data, source));
+		if (data === undefined) return paused ? {kind:'unavailable', paused:true} : {kind:'unavailable'};
+		const claims = matches(data, source);
 		const labels = new Map<string, string>();
 		const context = claims.flatMap(c => c.context);
 		const ids = [...new Set(context.flatMap(c => [c.key, c.value]).filter(id => /^[QP]\d+$/.test(id)))].slice(0, 50);
 		if (ids.length) {
-			const result = await load({action:'wbgetentities', ids:ids.join('|'), props:'labels', languages:'en'});
+			const result = await load({action:'wbgetentities', ids:ids.join('|'), props:'labels', languages:'en'}, data => {
+				if (!object(data) || data.error || !object(data.entities)) throw Error('Unavailable labels');
+			});
 			if (object(result) && object(result.entities)) {
 				for (const id of ids) {
 					const item = result.entities[id];

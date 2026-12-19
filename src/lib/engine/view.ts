@@ -87,13 +87,19 @@ function titled(list: Titled, looks: Looks, titleOf: TitleOf | null): Title {
  * Wikipedia's lists and categories use most (director, award, genre), with technical ones (aspect ratio, color) last.
  * natural(f) is the prior's cost of a fact when the space is built; before that, the property weights decide.
  */
-function sharedFacts(shared: Fact[], single: Map<Fact, number>, looks: Looks, natural: Natural = null, theData: TheData | null = null): View['shared'] {
+function sharedFacts(shared: Fact[], single: Map<Fact, number>, looks: Looks, natural: Natural = null, theData: TheData | null = null, space?: Pick<Space, 'named' | 'known'>): View['shared'] {
 	const size = (f: Fact) => single.get(f) ?? Infinity;
 	return shownShared(shared, single, looks, natural, theData).map(({ fact, label }) => ({
 		label, count: Number.isFinite(size(fact)) ? size(fact) : -1,
 		kind: fact.kind === 'item' && fact.p === INSTANCE_OF,
 		// A target for a fresh, direct check, not a claim that the original match was direct.
-		source: fact.kind === 'item' ? { property: fact.p, value: fact.v } : undefined
+		source: fact.kind === 'item' ? {
+			property: fact.p, value: fact.v, valueLabel: looks.get(fact.v)?.label,
+			indirect: space?.named.filter(id => {
+				const values = space.known.get(id)?.items.get(fact.p);
+				return values && !values.has(fact.v);
+			})
+		} : undefined
 	}));
 }
 
@@ -320,7 +326,7 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 	return {
 		status: { phase, note, ...(slow ? { slow } : {}), partial, limit },
 		named,
-		shared: sharedFacts(space.shared, space.single, looks, space.natural, wording.theData),
+		shared: sharedFacts(space.shared, space.single, looks, space.natural, wording.theData, space),
 		lists,
 		other: belief.other,
 		guess: phase === 'nothing' ? null : guess?.key ?? null,

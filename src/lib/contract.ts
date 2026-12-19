@@ -35,7 +35,7 @@ export interface Suggestion extends Thing {
 	shared: string[]; // facts it shares with the things already named, in plain words, e.g. ["directed by Ridley Scott"]
 }
 
-export interface FactSource { property: string; value: string }
+export interface FactSource { property: string; value: string; valueLabel?: string; indirect?: string[] }
 
 /** A candidate list. */
 export interface List {

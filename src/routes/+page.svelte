@@ -11,6 +11,7 @@
 	import Aura from '#lib/ui/Aura.svelte';
 	import { accepted, thumbnail } from '#lib/view.ts';
 	import Question from '#lib/ui/Question.svelte';
+	import Tally from '#lib/ui/Tally.svelte';
 	import Shared from '#lib/ui/Shared.svelte';
 	import Result from '#lib/ui/Result.svelte';
 	import Reading from '#lib/ui/Reading.svelte';
@@ -165,6 +166,7 @@
 					folded={started}
 					closed={accepted(page.view)}
 				/>
+				{#if accepted(page.view)}<Tally {page} />{/if}
 				{#if started}
 					<Question bind:this={question} {page} onmissing={askMissing} onnotquite={showOthers} {outside} />
 				{/if}
@@ -406,7 +408,7 @@
 			margin-block-start: auto;
 		}
 		.started .talk:has(.rule) > :global(.naming) {
-			margin-block: 0 auto;
+			margin-block: 0;
 		}
 
 		@supports (animation-timeline: scroll()) {

@@ -25,7 +25,7 @@
 	import { fromKeyboard, noteInput, reveal as arrive } from '#lib/motion.ts';
 	import { fileName, tableText, toCsv, toTsv } from '#lib/export.ts';
 	import { accepted as acceptedIn, kept } from '#lib/view.ts';
-	import { consequence } from '#lib/words.ts';
+	import { consequence, coverage } from '#lib/words.ts';
 	import { composing } from './keys.ts';
 	import { Notice, type Outside } from './notice.svelte.ts';
 	import Picture from './Picture.svelte';
@@ -226,12 +226,12 @@
 	const notice = new Notice(() => outside);
 
 	function copyTable() {
-		const { header, rows } = tableText(page.view, withLinks, page.groups);
+		const { header, rows } = tableText(page.view, withLinks);
 		notice.copy(toTsv(header, rows), 'Copied the table. It pastes into a spreadsheet as cells.');
 	}
 
 	function download() {
-		const { header, rows } = tableText(page.view, withLinks, page.groups);
+		const { header, rows } = tableText(page.view, withLinks);
 		outside.save(fileName(page.guess?.title ?? 'list'), toCsv(header, rows));
 		notice.tell('Downloaded the table as a CSV file.');
 	}
@@ -307,6 +307,7 @@
 	{#if accepted}
 		<div class="ask done">
 			<p class="caption count"><span class="here"></span>Export</p>
+			{#if coverage(page.view.status)}<p class="export-warning">{coverage(page.view.status)}</p>{/if}
 			<p class="lede">
 				{rowCount.toLocaleString('en')}
 				{rowCount === 1 ? 'row' : 'rows'} with links to Wikidata.{#if page.view.table.more} {page.view.table.more} more not included.{/if}
@@ -321,6 +322,10 @@
 				>
 			</p>
 			<label class="links"><input type="checkbox" bind:checked={withLinks} /> Include Wikidata links for details</label>
+			<details class="export-note">
+				<summary>What’s in the Group column?</summary>
+				<p>Group shows list membership, not who suggested a row. A Yes answer can share a group with suggested matches. Detail links open properties, not individual statements.</p>
+			</details>
 			<p class="will">
 				{#if notice.text}<span aria-hidden="true">{notice.text}</span>{:else if picked}Not done? <button
 						type="button"
@@ -421,6 +426,9 @@
 		text-wrap: pretty;
 	}
 
+	.export-warning { border-inline-start: 3px solid var(--accent); padding-inline-start: 0.75rem; }
+	.export-note { font-size: 0.9375rem; color: var(--gray); }
+	.export-note summary { cursor: pointer; padding-block: 0.35rem; }
 	.links {
 		display: flex;
 		align-items: center;

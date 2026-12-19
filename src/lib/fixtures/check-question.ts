@@ -84,7 +84,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		document.querySelector<HTMLButtonElement>('.answers.closing button')!.click();
 		const picked = sceneView(scenes.picked);
 		reply({ type: 'view', id: request(), view: { ...picked, status: { ...picked.status, partial: 'list' } }, done: true });
-		await until(() => !!visible('.guess.done') && !!visible('.warning'), 'Partial confirmation');
+		await until(() => !!visible('.result h2') && !!visible('.warning'), 'Partial confirmation');
 		page.restart();
 		page.start({ t: 'session', commands: scenes.picked.commands, labels: {} });
 		const original = request();
@@ -93,7 +93,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		const retry = requests.at(-1);
 		if (retry?.type !== 'session' || !retry.retry) throw new Error('Did not request fresh data');
 		reply({ type: 'view', id: retry.id, view: picked, done: true });
-		await until(() => !!visible('.guess.done') && !visible('.warning') && page.recovered, 'Result updated after retry');
+		await until(() => !!visible('.result h2') && !visible('.warning') && page.recovered, 'Result updated after retry');
 		if (verifyExports) {
 			await verifyExports(false);
 			page.restart();

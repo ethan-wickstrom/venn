@@ -9,31 +9,26 @@
 	let { page }: { page: Page } = $props();
 	const view = $derived(page.view);
 	const rows = $derived(kept(view.table.rows));
-	const counts = $derived.by(() => {
-		const totals = new Map<string, number>();
-		for (const row of rows) {
-			const group = page.groups!.get(row.id)!;
-			totals.set(group, (totals.get(group) ?? 0) + 1);
-		}
-		return [...totals];
-	});
+	function title(fact: typeof view.shared[number]) {
+		const source = fact.source;
+		if (source?.property === 'P364') return `Original language: ${source.valueLabel || source.value}`;
+		if (source?.property === 'P495') return `Country of origin: ${source.valueLabel || source.value}`;
+		if (source?.property === 'P750') return `Distributor: ${source.valueLabel || source.value}`;
+		return sentenceCase(fact.label);
+	}
 	const facts = $derived(view.shared.filter(f => f.source).slice(0, 3));
 	const life = new AbortController();
 	onDestroy(() => life.abort());
-	const check = statementReader(life.signal);
-	let reads = $state<Record<string, Promise<Read>[]>>({});
+	let paused = $state(false);
+	const check = statementReader(life.signal, fetch, () => { paused = true; });
+	let reads = $state<Record<string, { result: Promise<Read>; retried: boolean }[]>>({});
 	function inspect(source: FactSource) {
-		reads[`${source.property}:${source.value}`] ??= view.named.slice(0, 3).map(item => check(item.id, source));
+		reads[`${source.property}:${source.value}`] ??= view.named.slice(0, 3).map(item => ({result:check(item.id, source), retried:false}));
 	}
 </script>
 
 <section class="result" aria-label="List summary">
 	<h2>{rows.length.toLocaleString('en')} {rows.length === 1 ? 'entry' : 'entries'} in your table</h2>
-	<div class="breakdown">
-		{#each counts as [label, count]}
-			<p>{label} <strong>{count}</strong></p>
-		{/each}
-	</div>
 	<p class="scope" class:warning={!!coverage(view.status) || view.table.more > 0}>
 		{coverage(view.status) || 'The sources may not list every match.'}
 		{#if view.table.more}Another {view.table.more} entries are outside this table.{/if}
@@ -43,31 +38,42 @@
 			<summary>What your {view.named.length} examples have in common</summary>
 			<p>This comparison covers only {series(view.named.map(item => item.label))}. The list title tells you what qualifies.</p>
 			{#if facts.length}
-				<p class="note">Open a detail to compare matching statements on Wikidata. Records may have changed since the list was made. A missing citation doesn’t tell us whether a statement is true.</p>
+				<p class="note">Open a detail to check Wikidata now. Records may have changed. A reference isn’t proof, and a missing reference doesn’t make a statement false.</p>
 				{#each facts as fact}
 					{@const source = fact.source!}
 					{@const key = `${source.property}:${source.value}`}
 					<details class="fact" ontoggle={e => { if (e.currentTarget.open) inspect(source); }}>
-						<summary>{sentenceCase(fact.label)}</summary>
+						<summary>{title(fact)}</summary>
+						<p class="note">Direct statement lookup · {source.property} → {source.value}</p>
 						{#each view.named as item, index}
 							{@const url = `https://www.wikidata.org/wiki/${item.id}`}
 							<div class="entry">
-								<a href="{url}#{source.property}" target="_blank" rel="noreferrer">{item.label}</a>
-								<div role="status">
+								<a href="{url}#{source.property}" target="_blank" rel="noreferrer">{item.label} · {item.id}</a>
+								<div role="status" aria-label="{item.label}: {title(fact)}">
+									{#if source.indirect?.includes(item.id)}<p>The original comparison didn’t show this value directly. The connection may be indirect.</p>{/if}
 									{#if index >= 3}Open Wikidata to check this example.
 									{:else if reads[key]}
-										{#await reads[key][index]}
+										{@const attempt = reads[key][index]}
+										{#await attempt.result}
 											Checking Wikidata…
 										{:then read}
 											{#if read.kind === 'unavailable'}
-												Couldn’t load this detail. Open {item.label} above to check the record.
+												{read.paused ? 'Detail requests paused.' : 'Couldn’t load this detail.'} Open {item.label} to check the record.
+												{#if !read.paused && !attempt.retried}
+													<button type="button" class="press" aria-disabled={paused} onclick={e => {
+														if (attempt.retried || paused) return;
+														e.currentTarget.closest('.entry')?.querySelector('a')?.focus();
+														attempt.retried = true;
+														attempt.result = check(item.id, source);
+													}}>{paused ? 'Retries paused' : `Retry ${item.label}`}</button>
+												{/if}
 											{:else if !read.claims.length}
-												No direct match found now. The connection may be indirect or the record may have changed.
+												No direct match found now. This doesn’t rule out an indirect connection or a change to the record.
 											{:else}
 												{#each read.claims as claim, i}
 													<p>
-														{#each claim.context as field}{sentenceCase(read.labels.get(field.key) ?? field.key)}: {read.labels.get(field.value) ?? field.value}<br />{:else}No conditions listed<br />{/each}
-														{#if !claim.best}{claim.rank === 'deprecated' ? 'Deprecated' : 'Another value is preferred'} · {/if}
+														{#each claim.context as field}{sentenceCase(read.labels.get(field.key) ?? field.key)}: {read.labels.get(field.value) ?? field.value}<br />{/each}
+														{sentenceCase(claim.rank)} rank{!claim.best && claim.rank === 'normal' ? ' (another statement has preferred rank)' : ''} ·
 														{claim.references.length || 'No'} {claim.references.length === 1 ? 'reference' : 'references'} listed ·
 														<a href="{url}#{encodeURIComponent(claim.id)}" target="_blank" rel="noreferrer" aria-label="{item.label}, statement {i+1}, {claim.rank} rank">Statement {i+1}</a>
 													</p>
@@ -84,7 +90,7 @@
 			{#if facts.length < view.shared.length}
 				<details class="other">
 					<summary>Other shared details</summary>
-					<ul>{#each view.shared.filter(f => !facts.includes(f)) as fact}<li>{sentenceCase(fact.label)}</li>{/each}</ul>
+					<ul>{#each view.shared.filter(f => !facts.includes(f)) as fact}<li>{title(fact)}</li>{/each}</ul>
 					{#each view.named as item}<a href="https://www.wikidata.org/wiki/{item.id}" target="_blank" rel="noreferrer">{item.label}</a>{' '}{/each}
 				</details>
 			{/if}
@@ -95,8 +101,8 @@
 <style>
 	.result { margin-block-end: 1.25rem; overflow-wrap: anywhere; }
 	h2 { font-size: var(--large); font-weight: var(--display-weight); line-height: 1.15; letter-spacing: -0.025em; }
-	.breakdown { display: flex; flex-wrap: wrap; gap: 0.35rem 1.5rem; margin-block: 1rem 0.65rem; color: var(--ink-soft); }
-	strong { font-weight: var(--strong); color: var(--ink); margin-inline-start: 0.25rem; }
+	.scope { margin-block-start: 0.75rem; }
+	.fact .note { margin-bottom: 0.75rem; }
 	.scope, .note { color: var(--gray); font-size: 0.9375rem; }
 	.warning { padding-inline-start: 0.75rem; border-inline-start: 3px solid var(--accent); color: var(--ink); }
 	.examples { margin-top: 1rem; border-block: var(--hair) solid var(--line-strong); }

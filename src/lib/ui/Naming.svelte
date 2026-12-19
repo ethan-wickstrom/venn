@@ -184,7 +184,7 @@
 		<p role="alert">{page.status.note}</p>
 	{/if}
 
-	{#if coverage(page.view.status)}
+	{#if !closed && coverage(page.view.status)}
 		<p class="warning">{coverage(page.view.status)}</p>
 	{/if}
 	{#if page.recovered}
