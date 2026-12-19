@@ -6,8 +6,8 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      publish_sha:
-        description: Paste the full reviewed main commit SHA to publish. Leave blank to verify only.
+      review:
+        description: Leave blank to verify. Owner only, paste the reviewed run/SHA/ID/ZIP/tar receipt to publish.
         type: string
         required: false
 
@@ -15,14 +15,12 @@ permissions: {}
 
 jobs:
   verify:
+    if: github.event_name != 'workflow_dispatch' || inputs.review == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
       actions: read
-    outputs:
-      artifact_id: ${{ steps.review.outputs.artifact_id }}
-      digest: ${{ steps.review.outputs.digest }}
     env:
       SITE_REVISION: ${{ github.sha }}
       VITE_FIXTURES: '0'
@@ -47,20 +45,43 @@ jobs:
         id: upload
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         with:
+          name: pages-review
           path: build
-          retention-days: 35
+          retention-days: 7
       - name: Identify the archive for review
-        id: review
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           EXPECTED_ID: ${{ steps.upload.outputs.artifact_id }}
         shell: python
         run: &check_archive |
-          import json, os, re, subprocess
+          import hashlib, io, json, os, re, subprocess, zipfile
+          from pathlib import Path
 
           env = os.environ
-          path = f"repos/{env['GITHUB_REPOSITORY']}/actions/runs/{env['GITHUB_RUN_ID']}/artifacts?per_page=100"
+          repo = env['GITHUB_REPOSITORY']
+          job = env['GITHUB_JOB']
+          run = env['GITHUB_RUN_ID']
+          sha = env['GITHUB_SHA']
+          if not re.fullmatch(r'[0-9a-f]{64}', sha) or sha == '0' * 64:
+              raise SystemExit('Expected the full SHA-256 commit ID for venn')
+          if job == 'verify' and env['SITE_REVISION'] != sha:
+              raise SystemExit('Build revision differs from the dispatch')
+          base = f'repos/{repo}/actions'
+          if job != 'verify':
+              receipt = re.fullmatch(r'([1-9][0-9]*)/([0-9a-f]{64})/([1-9][0-9]*)/([0-9a-f]{64})/([0-9a-f]{64})', env['REVIEW'])
+              if not receipt or receipt[2] != sha or receipt[1] == run or env['GITHUB_RUN_ATTEMPT'] != '1':
+                  raise SystemExit('Require a fresh dispatch for a reviewed main revision')
+              source = json.loads(subprocess.check_output(['gh', 'api', f'{base}/runs/{receipt[1]}'], timeout=60))
+              if (str(source['id']) != receipt[1] or source['run_attempt'] != 1 or source['event'] != 'workflow_dispatch'
+                  or source['path'] != '.github/workflows/pages.yml' or source['conclusion'] != 'success'
+                  or source['head_repository']['full_name'] != repo or source['head_branch'] != 'main' or source['head_sha'] != sha):
+                  raise SystemExit('Wrong source run')
+          if job == 'stage':
+              run, expected_id, expected_zip = receipt[1], receipt[3], receipt[4]
+          else:
+              expected_id = env['EXPECTED_ID']
+          path = f'{base}/runs/{run}/artifacts?per_page=100'
           pages = json.loads(subprocess.check_output(['gh', 'api', path, '--paginate', '--slurp'], timeout=60))
           for page in pages:
               if not isinstance(page, dict) or type(page.get('total_count')) is not int or not isinstance(page.get('artifacts'), list):
@@ -77,31 +98,81 @@ jobs:
           ):
               raise SystemExit('Incomplete or inconsistent artifact listing')
 
-          matches = [item for item in artifacts if item['name'] == 'github-pages']
+          name = 'github-pages' if job == 'publish' else 'pages-review'
+          matches = [item for item in artifacts if item['name'] == name]
           if len(matches) != 1:
-              raise SystemExit('Expected exactly one github-pages archive')
+              raise SystemExit(f'Expected exactly one {name} archive')
           archive = matches[0]
           identity = archive['id']
-          digest = archive['digest']
-          if str(identity) != env['EXPECTED_ID'] or archive['expired'] is not False:
+          digest = archive.get('digest')
+          if str(identity) != expected_id or archive['expired'] is not False:
               raise SystemExit('Missing, replaced or expired Pages archive')
           if not re.fullmatch(r'sha256:[0-9a-f]{64}', digest or ''):
               raise SystemExit('Missing or invalid archive digest')
-          if env['GITHUB_JOB'] == 'verify':
-              with open(env['GITHUB_OUTPUT'], 'a') as output:
-                  print(f'artifact_id={identity}\ndigest={digest}', file=output)
+          if job == 'publish':
+              expected_zip = env['EXPECTED_ZIP']
+          if job != 'verify' and digest != 'sha256:' + expected_zip:
+              raise SystemExit('Unexpected ZIP digest')
+          data = subprocess.check_output(['gh', 'api', f'{base}/artifacts/{identity}/zip'], timeout=120)
+          actual = hashlib.sha256(data).hexdigest()
+          if digest != 'sha256:' + actual:
+              raise SystemExit('Downloaded ZIP differs from listing')
+          with zipfile.ZipFile(io.BytesIO(data)) as bundle:
+              if bundle.namelist() != ['artifact.tar'] or bundle.getinfo('artifact.tar').file_size > 1_073_741_824:
+                  raise SystemExit('Expected one Pages tar')
+              tar = bundle.read('artifact.tar')
+          content = hashlib.sha256(tar).hexdigest()
+          if job == 'verify':
+              if Path(env['RUNNER_TEMP'], 'artifact.tar').read_bytes() != tar:
+                  raise SystemExit('Uploaded tar differs from the packaged build')
               with open(env['GITHUB_STEP_SUMMARY'], 'a') as summary:
-                  print(f'Review `github-pages` ZIP ID `{identity}` · `{digest}`', file=summary)
-          elif digest != env['EXPECTED_DIGEST']:
-              raise SystemExit('Archive digest differs from the review summary')
+                  print(f'Review `{run}/{sha}/{identity}/{actual}/{content}`', file=summary)
+          elif content != receipt[5]:
+              raise SystemExit('Tar differs from review')
+          elif job == 'stage':
+              Path(env['RUNNER_TEMP'], 'artifact.tar').write_bytes(tar)
+          else:
+              original = json.loads(subprocess.check_output(['gh', 'api', f'{base}/artifacts/{receipt[3]}'], timeout=60))
+              if (original['expired'] is not False or original['digest'] != 'sha256:' + receipt[4]
+                  or str(original['id']) != receipt[3] or str(original['workflow_run']['id']) != receipt[1]
+                  or original['workflow_run']['head_sha'] != sha):
+                  raise SystemExit('Review no longer valid')
+              head = json.loads(subprocess.check_output(['gh', 'api', f'repos/{repo}/git/ref/heads/main'], timeout=60))
+              if head['object']['sha'] != sha:
+                  raise SystemExit('main moved')
+              print(f'Review {env["REVIEW"]} -> Pages ID {identity} {digest}')
+
+  stage:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.review != '' && github.repository == 'ethan-wickstrom/venn' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+    outputs:
+      artifact_id: ${{ steps.copy.outputs.artifact-id }}
+      zip: ${{ steps.copy.outputs.artifact-digest }}
+    steps:
+      - name: Recover the reviewed tar by ID
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW: ${{ inputs.review }}
+        shell: python
+        run: *check_archive
+      - id: copy
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          if-no-files-found: error
+          retention-days: 1
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_sha == github.sha
-    needs: verify
+    needs: stage
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency: github-pages
     permissions:
+      contents: read
       actions: read
       pages: write
       id-token: write
@@ -112,8 +183,9 @@ jobs:
       - name: Recheck the reviewed archive before deployment
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_ID: ${{ needs.verify.outputs.artifact_id }}
-          EXPECTED_DIGEST: ${{ needs.verify.outputs.digest }}
+          REVIEW: ${{ inputs.review }}
+          EXPECTED_ID: ${{ needs.stage.outputs.artifact_id }}
+          EXPECTED_ZIP: ${{ needs.stage.outputs.zip }}
         shell: python
         run: *check_archive
       - id: release

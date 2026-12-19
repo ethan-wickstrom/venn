@@ -13,12 +13,12 @@ Adapted from [TigerStyle](https://github.com/tigerbeetle/tigerbeetle/blob/main/d
 
 ## Before you change things
 
-- Read the [README](README.md), [engine guide](src/lib/engine/README.md) and [release checklist](RELEASE.md). Use `jj` for repository operations. Get owner approval before pushing, dispatching with a SHA or publishing.
+- Read the [README](README.md), [engine guide](src/lib/engine/README.md) and [release checklist](RELEASE.md). Use `jj` for repository operations. Get owner approval before pushing, dispatching or publishing. Leave the release dispatch to the owner after final source, artifact and action review.
 - Before changing WDQS endpoints, queries or pacing in `src/lib/engine/{wdqs,net,wikidata,view}.ts`, read the [migration guide](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/WDQS_backend_update/Migrate) and [timeline](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/WDQS_backend_update/Learn).
 
 ## Verify
 
-- Run `bun run verify`. For workflow edits, also run `actionlint .github/workflows/pages.yml`. The offline gate test exercises both jobs with simulated listings, not hosted approval or deployment. Never refresh recordings to make an assertion pass.
+- Run `bun run verify`. For workflow edits, also run `actionlint .github/workflows/pages.yml`. The offline gate test simulates artifact handoff across verify, stage and publish. It cannot test hosted permissions or deployment. Never refresh recordings to make an assertion pass.
 - Keep search, row details and column lookup in separate one-input forms without submit buttons. Let the browser distinguish an IME commit from submission. A synthetic key event cannot verify that distinction.
 - For visual changes, use [fixtures](README.md#fixtures) and inspect desktop and narrow screenshots of the affected states.
 
