@@ -112,7 +112,7 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 			return lastError ?? new Error('every query service answered "too many requests"');
 		});
 		memo.set(key, answer);
-		answer.then((value) => { if (value instanceof Error && !(value instanceof TooSlow)) memo.delete(key); });
+		answer.then((value) => { if (value instanceof Error) memo.delete(key); });
 		return answer;
 	}
 

@@ -154,6 +154,14 @@ describe('the engine’s requests', () => {
 		expect(await client.sparql('SELECT ?n {}', 100, true)).toBeInstanceOf(TooSlow);
 		expect(asked).toEqual([ENDPOINTS[0]]);
 	});
+	it('sends a query that ran out of time again when it is asked again, unless the query was optional', async () => {
+		const late = Object.assign(new Error('late'), { name: 'TimeoutError' });
+		const { platform, asked } = scripted((_, nth) => (nth === 0 ? late : { status: 200, json: rows }));
+		const client = createClient(platform, { endpoints: ENDPOINTS });
+		expect(await client.sparql('SELECT ?n {}', 100)).toBeInstanceOf(TooSlow);
+		expect(await client.sparql('SELECT ?n {}', 100)).toEqual([{ n: '39' }]);
+		expect(asked).toEqual([ENDPOINTS[0], ENDPOINTS[0]]);
+	});
 });
 
 describe('the bridge', () => {
