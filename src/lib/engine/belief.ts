@@ -17,8 +17,7 @@ export const TUNING = {
 	obscureEpsilon: 0.15, // added to epsilon for a thing nobody knows, scaled by how unknown it is
 	// "Something else" always keeps a chance beside the lists.
 	otherBits: 5, // the prior odds against "something else", in bits: 5 bits is about a 1 in 33 share, as the lists' priors sum to one
-	otherSize: 1000, // the size of a typical list the space does not hold, for the named things' likelihood
-	otherSeedBits: 3, // when set, the bits each named thing costs under "something else", in place of log2(otherSize)
+	otherSeedBits: 3, // the bits each named thing costs under "something else"
 	same: 0.9, // two lists whose Jaccard index is at least this give the same table to a person
 	recordEpsilon: 0.25, // how often a 'missing' or 'drop' correction is about the record rather than the list (3 to 1)
 };
@@ -91,7 +90,7 @@ export function believe(space: Space, evidence: Evidence, extra: Map<string, Map
 }
 
 function otherWeight(n: number, evidence: Evidence, ruleLists: RuleList[], picked: ListDef | null) {
-	let w = -TUNING.otherBits - n * (TUNING.otherSeedBits ?? log2(TUNING.otherSize));
+	let w = -TUNING.otherBits - n * TUNING.otherSeedBits;
 	for (const [, a] of evidence.answers) if (a.value !== 'unsure') w -= 1;
 	for (const r of ruleLists) w += r.v === 'yes' ? log2(TUNING.epsilon) : log2(1 - TUNING.epsilon);
 	if (picked) w -= 40;
