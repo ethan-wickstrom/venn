@@ -48,6 +48,9 @@ async function played<T>(scenario: (platform: Platform) => Promise<T>): Promise<
 				const json = live.ok ? await live.json() : null;
 				answers[key] = { status: live.status, body: json === null || query === null ? json : pack(json) };
 			}
+			// A recorded answer comes in a turn of its own, as an answer from the network does. Without that the engine's
+			// awaits would run in an order no network gives, and the order would change with every await added or removed.
+			await new Promise((resolve) => setImmediate(resolve));
 			const { status, body } = answers[key];
 			return { ok: status === 200, status, headers: new Headers(), json: async () => (key.startsWith('POST') ? unpack(body as ReturnType<typeof pack>) : body) } as Response;
 		};
