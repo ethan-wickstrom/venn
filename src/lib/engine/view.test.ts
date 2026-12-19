@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ItemId } from '../contract.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
-import { present } from './view.ts';
+import { present, type Need } from './view.ts';
+import type { Common } from './wikidata.ts';
 
 describe('suggestions while a name is typed', () => {
 	const thing = (id: string, items: Record<string, string[]>): Known => ({ id, items: new Map(Object.entries(items).map(([p, values]) => [p, new Set(values)])), years: new Map() });
@@ -36,6 +37,19 @@ describe('suggestions while a name is typed', () => {
 	it('leaves the suggestions as they were found when nothing is named', () => {
 		const found = [hit('Q1', 'Io'), hit('Q2', 'iOS')];
 		expect(present.suggestions(found, new Map(), [], looks)).toEqual(found.map((suggestion) => ({ ...suggestion, shared: [] })));
+	});
+});
+
+describe('the columns a list is offered', () => {
+	it('offers what more of the things have first, then a thing, a date and an amount in turn, each time the one Wikidata made first', () => {
+		const counted = (p: string, n: number, kind: Common['kind']): Common => ({ p, n, kind });
+		// Of five films. Three of them must have a property, and the director defines the list.
+		const need: Extract<Need, { t: 'offered' }> = { t: 'offered', list: 'films', sample: ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'], defining: ['P57'] };
+		const common = [
+			counted('P2047', 5, 'amount'), counted('P161', 5, 'item'), counted('P577', 5, 'date'), counted('P58', 5, 'item'), counted('P2142', 5, 'amount'),
+			counted('P585', 4, 'date'), counted('P166', 4, 'item'), counted('P57', 5, 'item'), counted('P31', 5, 'item'), counted('P1411', 2, 'item')
+		];
+		expect(present.offeredFrom(common, need).map((x) => x.p)).toEqual(['P58', 'P577', 'P2047', 'P161', 'P2142', 'P166', 'P585']);
 	});
 });
 

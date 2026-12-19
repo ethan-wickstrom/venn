@@ -48,7 +48,11 @@ export type TypedCell = ItemCell | YearCell;
 export interface TypedRow { id: string; cells: (TypedCell | null)[] }
 export interface Column { kind: 'item' | 'year' | null; candidates: Candidate[]; constant: string | null }
 export interface Filled { value: string; item: boolean; holder: string; property: string }
-export interface Common { p: string; n: number }
+/** The kinds of detail a column can hold, by the name Wikibase gives each kind of property. */
+const DETAIL_KINDS = { WikibaseItem: 'item', Time: 'date', Quantity: 'amount' } as const;
+export type DetailKind = (typeof DETAIL_KINDS)[keyof typeof DETAIL_KINDS];
+/** A property, how many of the things asked about have it, and the kind of detail it holds. */
+export interface Common { p: string; n: number; kind: DetailKind }
 
 /** The parameters that ask for an answer's next page. */
 type Continue = Record<string, string>;
@@ -437,10 +441,10 @@ export function createReader(client: Client) {
 	/** How many of the things have each property, without the properties that describe Wikidata's record and not the thing. */
 	async function commonProperties(ids: string[]): Promise<Common[] | Error> {
 		if (!ids.length) return [];
-		const found = await select(`SELECT ?p (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { ${wd(ids)} } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (wikibase:WikibaseItem, wikibase:Time, wikibase:Quantity)) } GROUP BY ?p`, ['p', 'n'], 15000);
+		const found = await select(`SELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { ${wd(ids)} } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (${Object.keys(DETAIL_KINDS).map((name) => 'wikibase:' + name).join(', ')})) } GROUP BY ?p ?type`, ['p', 'type', 'n'], 15000);
 		if (found instanceof Error) return found;
-		const record = await recordProps();
-		return found.map((r) => ({ p: idOf(r.p), n: Number(r.n) })).filter((x) => !record.has(x.p)).sort((a, b) => b.n - a.n || order(a.p, b.p));
+		const record = await recordProps(), kinds: Record<string, DetailKind | undefined> = DETAIL_KINDS;
+		return found.flatMap((r) => { const p = idOf(r.p), kind = kinds[r.type.slice(r.type.lastIndexOf('#') + 1)]; return kind && !record.has(p) ? [{ p, n: Number(r.n), kind }] : []; });
 	}
 
 	return { things, looks, test, fameOf, keptLists, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, commonProperties };

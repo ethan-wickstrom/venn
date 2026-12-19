@@ -12,7 +12,7 @@ import type { Ahead, Decision, FullDecision } from './decide.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
 import type { Folded } from './fold.ts';
 import type { ListDef, ProvisionalList, Space } from './space.ts';
-import type { Common, Filled, Hit, Look, Path } from './wikidata.ts';
+import type { Common, DetailKind, Filled, Hit, Look, Path } from './wikidata.ts';
 import type { Name, TheData } from './words.ts';
 
 /** A list's title and the phrase a sentence uses. `natural` marks the name of a group named for its members. */
@@ -394,10 +394,22 @@ function sampleOf(space: Space, list: ListDef): string[] {
 	return [...space.named, ...members].slice(0, 15);
 }
 
-/** The properties most of a sample of the list's things have, without the ones that define the list. */
+/** The place each kind of detail takes when the kinds take turns. */
+const TURN: Record<DetailKind, number> = { item: 0, date: 1, amount: 2 };
+
+/**
+ * The properties most of a sample of the list's things have, without the ones that define the list, in the order to
+ * offer them. What more of the things have comes first. Among equals the kinds of detail take turns, a thing, a date,
+ * an amount, and within a kind the property Wikidata made first comes first. Wikidata made its plainest properties
+ * first, but its first things before its first dates and those before its first amounts, so age alone would offer
+ * the plainest amounts (population, mass) after many less plain things.
+ */
 function offeredFrom(common: Common[], need: Extract<Need, { t: 'offered' }>): Offered[] {
 	const defining = new Set(need.defining);
-	return common.filter((x) => x.n >= Math.max(2, need.sample.length * 0.6) && !defining.has(x.p) && x.p !== INSTANCE_OF) as Offered[];
+	const age = (x: Common) => Number(x.p.slice(1));
+	const oldestFirst = (common.filter((x) => x.n >= Math.max(2, need.sample.length * 0.6) && !defining.has(x.p) && x.p !== INSTANCE_OF) as Offered[]).sort((a, b) => b.n - a.n || age(a) - age(b));
+	const round = new Map(oldestFirst.map((x, i) => [x, oldestFirst.slice(0, i).filter((y) => y.n === x.n && y.kind === x.kind).length]));
+	return oldestFirst.sort((a, b) => b.n - a.n || round.get(a)! - round.get(b)! || TURN[a.kind] - TURN[b.kind]);
 }
 
 /** The facts every one of these things has. */

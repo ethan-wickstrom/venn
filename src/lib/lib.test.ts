@@ -200,9 +200,9 @@ describe('the engine’s requests', () => {
 	});
 	it('counts the properties things have, without the ones that describe Wikidata’s record of them', async () => {
 		// Topic has template (P1424) is about the record. Mass (P2067) is about the thing.
-		const count = (property: string, n: number) => ({ p: { value: `http://www.wikidata.org/entity/${property}` }, n: { value: String(n) } });
+		const count = (property: string, n: number) => ({ p: { value: `http://www.wikidata.org/entity/${property}` }, type: { value: 'http://wikiba.se/ontology#Quantity' }, n: { value: String(n) } });
 		const { platform } = scripted(() => ({ status: 200, json: { results: { bindings: [count('P1424', 4), count('P2067', 3)] } } }));
-		expect(await createReader(createClient(platform, { endpoints: ENDPOINTS })).commonProperties(['Q3123', 'Q3143', 'Q3169', 'Q3134'])).toEqual([{ p: 'P2067', n: 3 }]);
+		expect(await createReader(createClient(platform, { endpoints: ENDPOINTS })).commonProperties(['Q3123', 'Q3143', 'Q3169', 'Q3134'])).toEqual([{ p: 'P2067', n: 3, kind: 'amount' }]);
 	});
 });
 
