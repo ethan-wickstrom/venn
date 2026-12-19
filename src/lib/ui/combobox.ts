@@ -1,3 +1,4 @@
+import * as Match from 'effect/Match';
 import type { Machine } from '#lib/machine.ts';
 
 export interface Answer<Item> {
@@ -50,42 +51,44 @@ export function arrowStep({ key, isComposing }: Pick<KeyboardEvent, 'key' | 'isC
 }
 
 function step<Item>(box: State<Item>, event: Event<Item>): [State<Item>, Effect<Item>[]] {
-	switch (event._tag) {
-		case 'typed': {
+	return Match.value(event).pipe(
+		Match.withReturnType<[State<Item>, Effect<Item>[]]>(),
+		Match.tag('typed', (event) => {
 			const next = { ...box, text: event.text, closed: false };
 			const query = queryOf(event.text);
 			if (query === queryOf(box.text)) return [next, []];
 			if (query === '') return [{ ...next, answer: null }, [{ _tag: 'unsearch' }]];
 			return [{ ...next, answer: null }, [{ _tag: 'unsearch' }, { _tag: 'search', query }]];
-		}
-		case 'failed':
+		}),
+		Match.tag('failed', (event) => {
 			if (event.query !== queryOf(box.text)) return [box, []];
 			return [{ ...box, answer: { query: event.query, failed: true } }, []];
-		case 'retry':
+		}),
+		Match.tag('retry', () => {
 			if (!box.answer || !('failed' in box.answer)) return [box, []];
 			return [{ ...box, answer: null, closed: false }, [{ _tag: 'search', query: box.answer.query }]];
-		case 'found':
+		}),
+		Match.tag('found', (event) => {
 			if (event.query !== queryOf(box.text)) return [box, []];
 			return [{ ...box, answer: { query: event.query, items: event.items }, markedAt: 0 }, []];
-		case 'focused':
-			return [{ ...box, closed: false }, []];
-		case 'blurred':
-			return [{ ...box, closed: true }, []];
-		case 'stepped': {
+		}),
+		Match.tag('focused', () => [{ ...box, closed: false }, []]),
+		Match.tag('blurred', () => [{ ...box, closed: true }, []]),
+		Match.tag('stepped', (event) => {
 			const list = shown(box);
 			if (!list) return [event.by === 1 && box.answer ? { ...box, closed: false } : box, []];
 			const count = Math.max(1, list.items.length);
 			const markedAt = (box.markedAt + event.by + count) % count;
 			return [{ ...box, markedAt }, [{ _tag: 'reveal', at: markedAt }]];
-		}
-		case 'pointed':
-			return [{ ...box, markedAt: event.at }, []];
-		case 'picked':
+		}),
+		Match.tag('pointed', (event) => [{ ...box, markedAt: event.at }, []]),
+		Match.tag('picked', (event) => {
 			if (!shown(box)?.items.includes(event.item)) return [box, []];
 			return [{ ...box, text: '', answer: null }, [{ _tag: 'unsearch' }, { _tag: 'pick', item: event.item, cells: cellsOf(box.text) }]];
-		case 'dismissed':
-			return shown(box) ? [{ ...box, closed: true }, []] : step(box, { _tag: 'typed', text: '' });
-	}
+		}),
+		Match.tag('dismissed', () => shown(box) ? [{ ...box, closed: true }, []] : step(box, { _tag: 'typed', text: '' })),
+		Match.exhaustive
+	);
 }
 
 export const combobox = <Item>(): Machine<State<Item>, Event<Item>, Effect<Item>> => ({

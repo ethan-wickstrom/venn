@@ -1,3 +1,4 @@
+import * as Match from 'effect/Match';
 import type { Machine } from '#lib/machine.ts';
 
 /* The message beside the control that copied or saved something */
@@ -25,18 +26,17 @@ export type Effect =
 	| { _tag: 'stay'; ms: number; turn: number };
 
 function step(state: State, event: Event): [State, Effect[]] {
-	switch (event._tag) {
-		case 'told': {
+	return Match.value(event).pipe(
+		Match.withReturnType<[State, Effect[]]>(),
+		Match.tag('told', (event) => {
 			const turn = state.turn + 1;
 			return [{ text: event.message, turn }, [{ _tag: 'say', message: event.message }, { _tag: 'stay', ms: NOTICE.stay, turn }]];
-		}
-		case 'copying':
-			return [state, [{ _tag: 'copy', text: event.text, done: event.done }]];
-		case 'refused':
-			return step(state, { _tag: 'told', message: REFUSED });
-		case 'stayed':
-			return [event.turn === state.turn ? { ...state, text: '' } : state, []];
-	}
+		}),
+		Match.tag('copying', (event) => [state, [{ _tag: 'copy', text: event.text, done: event.done }]]),
+		Match.tag('refused', () => step(state, { _tag: 'told', message: REFUSED })),
+		Match.tag('stayed', (event) => [event.turn === state.turn ? { ...state, text: '' } : state, []]),
+		Match.exhaustive
+	);
 }
 
 export const notice: Machine<State, Event, Effect> = { initial: { text: '', turn: 0 }, step };

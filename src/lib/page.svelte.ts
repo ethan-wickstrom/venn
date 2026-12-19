@@ -3,6 +3,7 @@
 // events, carries one machine's effects to another, and performs
 // the effects that leave the page through the two things it is made with.
 
+import * as Match from 'effect/Match';
 import { encodeSession, type Opening } from './address.ts';
 import type { Bridge } from './bridge.ts';
 import { answerTo, askedIn, namedIn, pastOf } from './commands.ts';
@@ -33,19 +34,18 @@ export class Page {
 	recovered = $state(false);
 
 	readonly #session = new Live(session, (effect) => {
-		switch (effect._tag) {
-			case 'changed':
+		Match.value(effect).pipe(
+			Match.tag('changed', (effect) => {
 				this.#address.write(encodeSession(effect));
 				this.#run(effect.commands);
-				return;
-			default:
-				effect._tag satisfies never;
-		}
+			}),
+			Match.exhaustive
+		);
 	});
 
 	readonly #showing = new Live(showing<{ commands: Command[]; retry: boolean }>(), (effect, send) => {
-		switch (effect._tag) {
-			case 'ask':
+		Match.value(effect).pipe(
+			Match.tag('ask', (effect) => {
 				this.#engine().session(
 					effect.ask.commands,
 					(view, done) => {
@@ -61,11 +61,11 @@ export class Page {
 					() => this.#failed(effect.ask.retry),
 					effect.ask.retry
 				);
-				return;
-			case 'cancel':
+			}),
+			Match.tag('cancel', () => {
 				this.#bridge?.cancel('session');
-				return;
-			case 'showed':
+			}),
+			Match.tag('showed', (effect) => {
 				this.#session.send({ _tag: 'learned', labels: labelsIn(effect.view, effect.before), things: effect.view.named });
 				if (this.#showing.state.work._tag !== 'idle' || !this.commands.length) return;
 				this.recovered = effect.before.status.partial === 'list' && !effect.view.status.partial;
@@ -77,23 +77,21 @@ export class Page {
 						}, () => {}, true);
 					}, 1000);
 				}
-				return;
-			default:
-				effect satisfies never;
-		}
+			}),
+			Match.exhaustive
+		);
 	});
 
 	readonly #peek = new Live(peek<ListKey, ItemId, Command[]>(), (effect, send) => {
-		switch (effect._tag) {
-			case 'ask':
+		Match.value(effect).pipe(
+			Match.tag('ask', (effect) => {
 				this.#engine().preview(effect.ask, (view) => send({ _tag: 'previewed', list: effect.list, ids: new Set(view.table.rows.map((row) => row.id)) }));
-				return;
-			case 'cancel':
+			}),
+			Match.tag('cancel', () => {
 				this.#bridge?.cancel('preview');
-				return;
-			default:
-				effect satisfies never;
-		}
+			}),
+			Match.exhaustive
+		);
 	});
 
 	/** `connect` reaches the engine and is called when the first request goes out. */
@@ -156,21 +154,20 @@ export class Page {
 	});
 
 	start(opening: Opening): void {
-		switch (opening._tag) {
-			case 'unread':
+		Match.value(opening).pipe(
+			Match.tag('unread', () => {
 				this.#session.send({ _tag: 'unreadable' });
-				return;
-			case 'scene':
+			}),
+			Match.tag('scene', (opening) => {
 				this.#session.send({ _tag: 'opened', commands: opening.commands, labels: opening.labels });
 				this.#showing.send({ _tag: 'froze', view: opening.view });
-				return;
-			case 'session':
+			}),
+			Match.tag('session', (opening) => {
 				this.#session.send({ _tag: 'opened', commands: opening.commands, labels: opening.labels });
 				if (opening.commands.length > 0) this.#run(opening.commands);
-				return;
-			default:
-				opening satisfies never;
-		}
+			}),
+			Match.exhaustive
+		);
 	}
 	stop(): void {
 		clearTimeout(this.#repairTimer);

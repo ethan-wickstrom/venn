@@ -12,6 +12,7 @@
 	 * When reading ends, the log folds into one line that says how much was checked and how long it took.
 	 * With reduced motion the dots hold still and lines change at once.
 	 * ───────────────────────────────────────────────────────── */
+	import * as Match from 'effect/Match';
 	import { untrack } from 'svelte';
 	import { Live } from '#lib/machine.svelte.ts';
 	import { series } from '#lib/words.ts';
@@ -56,18 +57,14 @@
 	});
 
 	function doing(step: ReadStage): string {
-		switch (step) {
-			case 'start':
-				return `Looking up ${names}`;
-			case 'things':
-				return 'Finding what they have in common';
-			case 'shared':
-				return 'Checking how common those similarities are';
-			case 'loading':
-				return 'Gathering possible matches';
-			case 'testing':
-				return reader.state.things === 0 ? 'Checking your examples' : `Checking ${reader.state.things.toLocaleString('en')} possible ${reader.state.things === 1 ? 'match' : 'matches'}`;
-		}
+		return Match.value(step).pipe(
+			Match.when('start', () => `Looking up ${names}`),
+			Match.when('things', () => 'Finding what they have in common'),
+			Match.when('shared', () => 'Checking how common those similarities are'),
+			Match.when('loading', () => 'Gathering possible matches'),
+			Match.when('testing', () => reader.state.things === 0 ? 'Checking your examples' : `Checking ${reader.state.things.toLocaleString('en')} possible ${reader.state.things === 1 ? 'match' : 'matches'}`),
+			Match.exhaustive
+		);
 	}
 
 	const live = $derived(reading ? doing(reading.stage) : '');

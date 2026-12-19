@@ -13,6 +13,7 @@
 	 * Answers given with the keys move nothing: the next question replaces this one at once. With reduced motion
 	 * the same holds for every answer, and the past answer appears in place.
 	 * ───────────────────────────────────────────────────────── */
+	import * as Match from 'effect/Match';
 	import { cubicOut } from 'svelte/easing';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import { crossfade, fade } from 'svelte/transition';
@@ -74,27 +75,26 @@
 	const timers: Record<'swap' | 'late', ReturnType<typeof setTimeout> | undefined> = { swap: undefined, late: undefined };
 
 	const live = new Live(questionCard(TIMING), (effect, send) => {
-		switch (effect._tag) {
-			case 'wait':
+		Match.value(effect).pipe(
+			Match.tag('wait', (effect) => {
 				clearTimeout(timers[effect.timer]);
 				timers[effect.timer] = setTimeout(
 					() => send({ _tag: 'due', timer: effect.timer, ticket: effect.ticket, pending: page.pending }),
 					effect.ms
 				);
-				return;
-			case 'revealed':
+			}),
+			Match.tag('revealed', (effect) => {
 				page.aim = null;
 				if (effect.question === null && card?.contains(document.activeElement)) queueMicrotask(() => card?.focus());
-				return;
-			case 'choose':
+			}),
+			Match.tag('choose', (effect) => {
 				choices[effect.index]?.press();
-				return;
-			case 'answer':
+			}),
+			Match.tag('answer', (effect) => {
 				page.answer(effect.question, effect.value);
-				return;
-			default:
-				effect satisfies never;
-		}
+			}),
+			Match.exhaustive
+		);
 	});
 	const face = $derived(live.state.card);
 	const current = $derived(page.view.question);
@@ -195,17 +195,13 @@
 
 	const WORD: Record<Answer, string> = { yes: 'yes', no: 'no', unsure: 'not sure' };
 	function words({ command, label }: Past): string {
-		switch (command.t) {
-			case 'answer':
-			case 'rule':
-				return `${label}, ${WORD[command.value]}`;
-			case 'pick':
-				return 'This is my list';
-			case 'drop':
-				return `Removed ${label}`;
-			case 'missing':
-				return `Added ${label}`;
-		}
+		return Match.value(command).pipe(
+			Match.discriminator('t')('answer', 'rule', (command) => `${label}, ${WORD[command.value]}`),
+			Match.discriminator('t')('pick', () => 'This is my list'),
+			Match.discriminator('t')('drop', () => `Removed ${label}`),
+			Match.discriminator('t')('missing', () => `Added ${label}`),
+			Match.exhaustive
+		);
 	}
 	const keyOf = (entry: Past): string =>
 		entry.command.t === 'answer' ? entry.command.thing : `${entry.command.t}-${entry.at}`;

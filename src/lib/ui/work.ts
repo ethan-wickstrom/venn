@@ -1,3 +1,4 @@
+import * as Match from 'effect/Match';
 import type { Machine } from '#lib/machine.ts';
 import { READ_STAGES, type ReadStage } from '#lib/contract.ts';
 
@@ -18,17 +19,13 @@ export type Event = { _tag: 'status'; stage: ReadStage | null; things: number; n
 export type Effect = { _tag: 'summary'; text: string };
 
 function done(stage: ReadStage, names: string, facts: number, things: number): string {
-	switch (stage) {
-		case 'start':
-			return `Looked for information about ${names}`;
-		case 'things':
-			return facts > 0 ? `Found ${facts === 1 ? 'one clue' : `${facts} clues`} to compare` : '';
-		case 'loading':
-			return things > 0 ? `Found ${things.toLocaleString('en')} more ${things === 1 ? 'entry' : 'entries'} to check` : '';
-		case 'shared':
-		case 'testing':
-			return '';
-	}
+	return Match.value(stage).pipe(
+		Match.when('start', () => `Looked for information about ${names}`),
+		Match.when('things', () => facts > 0 ? `Found ${facts === 1 ? 'one clue' : `${facts} clues`} to compare` : ''),
+		Match.when('loading', () => things > 0 ? `Found ${things.toLocaleString('en')} more ${things === 1 ? 'entry' : 'entries'} to check` : ''),
+		Match.whenOr('shared', 'testing', () => ''),
+		Match.exhaustive
+	);
 }
 
 function step(state: State, event: Event): [State, Effect[]] {

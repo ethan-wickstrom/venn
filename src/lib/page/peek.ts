@@ -1,3 +1,4 @@
+import * as Match from 'effect/Match';
 import type { Machine } from '../machine.ts';
 
 /** A look at what one of several lists would hold, while a person points at it. `Ask` is whatever finds that out. */
@@ -14,14 +15,13 @@ export type Event<Key, Id, Ask> =
 export type Effect<Key, Ask> = { _tag: 'ask'; list: Key; ask: Ask } | { _tag: 'cancel' };
 
 function step<Key, Id, Ask>(state: State<Key, Id>, event: Event<Key, Id, Ask>): [State<Key, Id>, Effect<Key, Ask>[]] {
-	switch (event._tag) {
-		case 'pointed':
-			return [{ _tag: 'asking', list: event.list, size: event.size }, [{ _tag: 'cancel' }, { _tag: 'ask', list: event.list, ask: event.ask }]];
-		case 'previewed':
-			return [state._tag === 'asking' && state.list === event.list ? { ...state, _tag: 'shown', ids: event.ids } : state, []];
-		case 'left':
-			return state._tag === 'away' ? [state, []] : [{ _tag: 'away' }, [{ _tag: 'cancel' }]];
-	}
+	return Match.value(event).pipe(
+		Match.withReturnType<[State<Key, Id>, Effect<Key, Ask>[]]>(),
+		Match.tag('pointed', (event) => [{ _tag: 'asking', list: event.list, size: event.size }, [{ _tag: 'cancel' }, { _tag: 'ask', list: event.list, ask: event.ask }]]),
+		Match.tag('previewed', (event) => [state._tag === 'asking' && state.list === event.list ? { ...state, _tag: 'shown', ids: event.ids } : state, []]),
+		Match.tag('left', () => state._tag === 'away' ? [state, []] : [{ _tag: 'away' }, [{ _tag: 'cancel' }]]),
+		Match.exhaustive
+	);
 }
 
 export const peek = <Key, Id, Ask>(): Machine<State<Key, Id>, Event<Key, Id, Ask>, Effect<Key, Ask>> => ({ initial: { _tag: 'away' }, step });

@@ -1,3 +1,4 @@
+import * as Match from 'effect/Match';
 import type { Machine } from '../machine.ts';
 import type { ItemId, Row, Status, View } from '../contract.ts';
 import { emptyView } from '../view.ts';
@@ -70,16 +71,17 @@ function show<Ask>(state: State, view: View, work: Work): [State, Effect<Ask>[]]
 }
 
 function step<Ask>(state: State, event: Event<Ask>): [State, Effect<Ask>[]] {
-	switch (event._tag) {
-		case 'asked': {
+	return Match.value(event).pipe(
+		Match.withReturnType<[State, Effect<Ask>[]]>(),
+		Match.tag('asked', (event) => {
 			const current = event.replace ? { ...state, view: emptyView, rows: [], fresh: new Set<ItemId>() } : state;
 			return [{ ...current, work: { _tag: 'running', progress: null } }, [{ _tag: 'ask', ask: event.ask }]];
-		}
-		case 'cleared': {
+		}),
+		Match.tag('cleared', () => {
 			const [cleared, effects] = show<Ask>(state, emptyView, { _tag: 'idle' });
 			return [cleared, state.work._tag === 'running' ? [{ _tag: 'cancel' }, ...effects] : effects];
-		}
-		case 'viewed':
+		}),
+		Match.tag('viewed', (event) => {
 			if (state.work._tag !== 'running') return [state, []];
 			if (event.done) return show(state, event.view, { _tag: 'idle' });
 			if (state.view.table.rows.length > 0)
@@ -87,7 +89,8 @@ function step<Ask>(state: State, event: Event<Ask>): [State, Effect<Ask>[]] {
 					? [{ ...state, work: { _tag: 'running', progress: event.view.status } }, []]
 					: [state, []];
 			return [{ ...state, view: event.view, work: { _tag: 'running', progress: null } }, []];
-		case 'repaired':
+		}),
+		Match.tag('repaired', (event) => {
 			// An answer must still refer to the exact card the person saw. The engine keeps
 			// the repaired space for the next command even when we cannot replace this view.
 			if (state.work._tag !== 'idle' || state.view.question || !state.view.status.partial || event.view.status.phase === 'error') return [state, []];
@@ -98,14 +101,15 @@ function step<Ask>(state: State, event: Event<Ask>): [State, Effect<Ask>[]] {
 				if (after.length >= before.length || !after.every(kind => before.includes(kind))) return [state, []];
 			}
 			return show(state, event.view, state.work);
-		case 'failed':
+		}),
+		Match.tag('failed', (event) => {
 			if (state.work._tag !== 'running') return [state, []];
 			return [{ ...state, view: { ...state.view, status: { ...state.view.status, phase: 'error', note: event.message }, question: null }, work: { _tag: 'idle' } }, []];
-		case 'froze':
-			return show(state, event.view, { _tag: 'frozen' });
-		case 'swept':
-			return [state.rows.some((row) => row.leaving) ? { ...state, rows: state.rows.filter((row) => !row.leaving) } : state, []];
-	}
+		}),
+		Match.tag('froze', (event) => show(state, event.view, { _tag: 'frozen' })),
+		Match.tag('swept', () => [state.rows.some((row) => row.leaving) ? { ...state, rows: state.rows.filter((row) => !row.leaving) } : state, []]),
+		Match.exhaustive
+	);
 }
 
 export const showing = <Ask>(): Machine<State, Event<Ask>, Effect<Ask>> => ({

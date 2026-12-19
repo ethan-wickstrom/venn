@@ -1,3 +1,4 @@
+import * as Match from 'effect/Match';
 import type { Machine } from '#lib/machine.ts';
 import type { Answer, Question } from '#lib/contract.ts';
 
@@ -46,8 +47,9 @@ export const questionCard = (timing: Timing): Machine<State, Event, Effect> => (
 	initial: { card: { _tag: 'empty' }, answeredAt: -Infinity, next: null, tickets: 0 },
 	step(state, event): Step {
 		const { card } = state;
-		switch (event._tag) {
-			case 'changed': {
+		return Match.value(event).pipe(
+			Match.withReturnType<Step>(),
+			Match.tag('changed', (event) => {
 				const wait = event.smooth ? Math.max(0, timing.questionIn - (event.now - state.answeredAt)) : 0;
 				if (wait === 0 || card._tag === 'empty') return reveal(state, event.question);
 				const ticket = state.tickets + 1;
@@ -55,13 +57,14 @@ export const questionCard = (timing: Timing): Machine<State, Event, Effect> => (
 					{ ...state, next: { question: event.question, ticket }, tickets: ticket },
 					[{ _tag: 'wait', timer: 'swap', ms: wait, ticket }]
 				];
-			}
-			case 'pressed':
+			}),
+			Match.tag('pressed', (event) => {
 				if (event.pending) return [state, []];
 				if (shownOf(card) !== event.current) return reveal(state, event.current);
 				if (card._tag !== 'open') return [state, []];
 				return [{ ...state, card: { ...card, pressed: event.index } }, [{ _tag: 'choose', index: event.index }]];
-			case 'answered': {
+			}),
+			Match.tag('answered', (event) => {
 				if (card._tag === 'empty') return [state, []];
 				const ticket = state.tickets + 1;
 				const working = card._tag === 'answered' && card.working;
@@ -77,12 +80,14 @@ export const questionCard = (timing: Timing): Machine<State, Event, Effect> => (
 						{ _tag: 'answer', question: card.question, value: event.value }
 					]
 				];
-			}
-			case 'due':
+			}),
+			Match.tag('due', (event) => {
 				if (event.timer === 'swap')
 					return state.next?.ticket === event.ticket ? reveal(state, state.next.question) : [state, []];
 				if (card._tag !== 'answered' || card.late !== event.ticket) return [state, []];
 				return [{ ...state, card: { ...card, working: event.pending } }, []];
-		}
+			}),
+			Match.exhaustive
+		);
 	}
 });

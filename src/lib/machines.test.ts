@@ -55,15 +55,21 @@ describe('a running machine', () => {
 });
 
 describe('the machines', () => {
+	const pure = (specifier: string) => specifier === 'effect/Match' ||
+		(/^(?:\.\.?\/|#lib\/)/.test(specifier) && ['machine.ts', 'contract.ts', 'commands.ts', 'view.ts'].includes(specifier.split('/').at(-1)!));
+
+	it('reject the Effect barrel and all but the exact matcher import', () => {
+		expect(['effect', 'effect/Effect', 'effect/Match', 'effect/Match/index', 'effect/view.ts', 'other/Match'].filter((path) => pure(path))).toEqual(['effect/Match']);
+	});
+
 	it('know no other machine, and nothing that performs an effect', () => {
-		const pure = ['machine.ts', 'contract.ts', 'commands.ts', 'view.ts'];
 		const lib = new URL('./', import.meta.url);
 		const imports = (readdirSync(lib, { recursive: true }) as string[])
 			.filter((file) => /(?<!\.svelte|\.test)\.ts$/.test(file))
-			.map((file) => ({ file, from: [...readFileSync(new URL(file, lib), 'utf8').matchAll(/from '([^']+)'/g)].map((match) => match[1]!.split('/').at(-1)!) }))
-			.filter(({ from }) => from.includes('machine.ts'));
+			.map((file) => ({ file, from: [...readFileSync(new URL(file, lib), 'utf8').matchAll(/\b(?:from\s+|import\s*(?:\(\s*)?)["']([^"']+)["']/g)].map((match) => match[1]!) }))
+			.filter(({ from }) => from.some((path) => path.endsWith('/machine.ts')));
 		expect(imports.map(({ file }) => file)).toEqual(expect.arrayContaining(['page/session.ts', 'ui/combobox.ts']));
-		expect(imports.flatMap(({ file, from }) => from.filter((module) => !pure.includes(module)).map((module) => `${file} imports ${module}`))).toEqual([]);
+		expect(imports.flatMap(({ file, from }) => from.filter((module) => !pure(module)).map((module) => `${file} imports ${module}`))).toEqual([]);
 	});
 });
 

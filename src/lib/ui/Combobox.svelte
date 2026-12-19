@@ -12,6 +12,7 @@
 	 * With reduced motion Naming.svelte names the things in one step and this never runs.
 	 * ───────────────────────────────────────────────────────── */
 
+	import * as Match from 'effect/Match';
 	import { Live } from '#lib/machine.svelte.ts';
 	import { arrowStep, combobox, queryOf, shown } from './combobox.ts';
 	import type { Suggestion } from '#lib/contract.ts';
@@ -47,27 +48,25 @@
 	let generation = 0;
 
 	const live = new Live(combobox<Suggestion>(), (effect, send) => {
-		switch (effect._tag) {
-			case 'search': {
+		Match.value(effect).pipe(
+			Match.tag('search', (effect) => {
 				const request = ++generation;
 				timer = setTimeout(() => search(effect.query,
 					(items) => { if (request === generation) send({ _tag: 'found', query: effect.query, items }); },
 					() => { if (request === generation) send({ _tag: 'failed', query: effect.query }); }), WAIT);
-				return;
-			}
-			case 'unsearch':
+			}),
+			Match.tag('unsearch', () => {
 				generation++;
 				clearTimeout(timer);
-				return;
-			case 'reveal':
+			}),
+			Match.tag('reveal', (effect) => {
 				listbox?.children[effect.at]?.scrollIntoView({ block: 'nearest' });
-				return;
-			case 'pick':
+			}),
+			Match.tag('pick', (effect) => {
 				onpick(effect.item, effect.cells);
-				return;
-			default:
-				effect satisfies never;
-		}
+			}),
+			Match.exhaustive
+		);
 	});
 	const send = live.send;
 	const box = $derived(live.state);

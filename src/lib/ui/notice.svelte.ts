@@ -1,3 +1,4 @@
+import * as Match from 'effect/Match';
 import { Live } from '#lib/machine.svelte.ts';
 import { notice } from './notice.ts';
 
@@ -13,24 +14,23 @@ export class Notice {
 
 	constructor(outside: () => Outside) {
 		this.#live = new Live(notice, (effect, send) => {
-			switch (effect._tag) {
-				case 'say':
+			Match.value(effect).pipe(
+				Match.tag('say', (effect) => {
 					outside().say(effect.message);
-					return;
-				case 'copy':
+				}),
+				Match.tag('copy', (effect) => {
 					void outside()
 						.copy(effect.text)
 						.then(
 							() => send({ _tag: 'told', message: effect.done }),
 							() => send({ _tag: 'refused' })
 						);
-					return;
-				case 'stay':
+				}),
+				Match.tag('stay', (effect) => {
 					setTimeout(() => send({ _tag: 'stayed', turn: effect.turn }), effect.ms);
-					return;
-				default:
-					effect satisfies never;
-			}
+				}),
+				Match.exhaustive
+			);
 		});
 	}
 
