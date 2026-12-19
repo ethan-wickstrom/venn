@@ -37,12 +37,15 @@
 			if (next === entered) return;
 			const swap = async () => {
 				entered = ready;
+				if (import.meta.env.DEV) performance.mark('question-entry', { detail: { entered, hidden: document.hidden } });
 				await tick();
 			};
 			if (!next || !document.startViewTransition || still() || document.hidden) return void swap();
-			// The tab can become hidden between starting the transition and taking its snapshots.
-			void document.startViewTransition(swap).ready.catch((error: unknown) => {
-				if (document.hidden && error instanceof DOMException && error.name === 'InvalidStateError') return;
+			const transition = document.startViewTransition(swap);
+			void transition.ready.catch((error: unknown) => {
+				// A hidden tab can skip the animation, but the update must still succeed.
+				if (document.hidden && error instanceof DOMException && error.name === 'InvalidStateError')
+					return transition.updateCallbackDone;
 				throw error;
 			});
 		});
