@@ -102,6 +102,26 @@ async function viewsOf(run: AsyncIterable<View>): Promise<View[]> {
 
 const io: Command = { t: 'name', id: 'Q3123' };
 const europa: Command = { t: 'name', id: 'Q3143' };
+
+it('starts facts and reports progress while labels are blocked; cancelling detaches the reader', async () => {
+	let release!: () => void;
+	const gate = new Promise<void>((resolve) => { release = resolve; });
+	const queries: string[] = [];
+	const session = engine({ wait: async () => {}, fetch: async (_, init) => {
+		queries.push(String(init?.body instanceof URLSearchParams && init.body.get('query')));
+		await gate;
+		return Response.json({ results: { bindings: [] } });
+	} });
+	const stop = new AbortController();
+	const run = session.run([io, europa], stop.signal)[Symbol.asyncIterator]();
+	try {
+		expect((await run.next()).value.status.read.stage).toBe('start');
+		expect(queries.some((query) => query.includes('SELECT ?x ?p ?v'))).toBe(true);
+		const waiting = run.next();
+		stop.abort();
+		expect((await waiting).done).toBe(true);
+	} finally { release(); }
+});
 const labels = (view: View, zone: string) => view.table.rows.filter((row) => row.zone === zone).map((row) => row.label);
 const guessed = (view: View) => view.lists.find((list) => list.key === view.guess)?.title;
 

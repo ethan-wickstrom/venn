@@ -12,7 +12,7 @@ import type { FullDecision } from './decide.ts';
 import type { Platform } from './net.ts';
 import type { Progress, Space } from './space.ts';
 import type { Loaded, Need, Offered, TitleOf, Wording } from './view.ts';
-import type { Filled, Hit, Look, Path, TypedCell } from './wikidata.ts';
+import type { Filled, Hit, FoundLook, Path, TypedCell } from './wikidata.ts';
 import type { TheData } from './words.ts';
 
 const allRead = <T>(parts: (T | Error)[]): parts is T[] => !parts.some((part) => part instanceof Error);
@@ -55,14 +55,14 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 	const spaces = new Map<string, SpaceEntry>();
 	const worked = new WeakMap<Space, Worked>();
 	const workOn = (space: Space) => worked.get(space) ?? worked.set(space, { decisions: new Map(), outside: new Map(), offered: cache(), prefetched: false }).get(space)!;
-	const looks = cache<string, Look>();
+	const looks = cache<string, FoundLook>();
 	const cells = new Map<string, Cache<string, Filled[]>>();
 	const typed = cache<string, (Path | null)[]>();
 	const wording: Wording = { titleOf, theData };
 
 	const readSpace = (named: string[]): SpaceEntry => {
 		const entry: SpaceEntry = { progress: { stage: 'start' }, listeners: new Set(), promise: null, resting: false, pause: FIRST_PAUSE_MS };
-		entry.promise = buildSpace(read, named, (stage, partial) => { entry.progress = { ...entry.progress, stage, ...partial } as Progress; for (const l of entry.listeners) l(); });
+		entry.promise = buildSpace({ ...read, looks: cachedLooks }, named, (stage, partial) => { entry.progress = { ...entry.progress, stage, ...partial } as Progress; for (const l of entry.listeners) l(); });
 		entry.promise.then((value) => { entry.value = value; });
 		return entry;
 	};
@@ -102,6 +102,16 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		for (const id of missing) if (found.has(id)) unanswered.delete(id); else unanswered.add(id);
 		return (id) => found.get(id);
 	});
+
+	async function cachedLooks(ids: string[]) {
+		await lookUp(ids);
+		const found = new Map<string, FoundLook>();
+		for (const id of ids) {
+			const look = looks.get(id);
+			if (look) found.set(id, look);
+		}
+		return found;
+	}
 
 	async function cellMeaning(text: string): Promise<TypedCell | null | Error> {
 		const t = String(text).trim();
@@ -169,13 +179,14 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		const base: Omit<View, 'status'> = { named: [], shared: [], lists: [], other: 0, guess: null, question: null, table: { columns: [], rows: [], offered: [], more: 0 }, change: null, query: null };
 		const thingOf = (id: ItemId): Thing => ({ id, label: looks.get(id) ? looks.get(id)!.label || 'Unnamed thing' : id, description: looks.get(id)?.description ?? '', ...(looks.get(id)?.image ? { image: looks.get(id)!.image } : {}) });
 		if (named.length === 0) { yield { ...base, status: { phase: 'empty', note: 'Name two things on your list.' } }; return; }
-		await lookUp(named);
+		if (named.length === 1) await lookUp(named);
 		if (named.length === 1) { yield { ...base, named: named.map(thingOf), status: { phase: 'naming', note: `Name one more thing on the same list as ${thingOf(named[0]).label}.` } }; return; }
 
 		const entry = spaceFor(named);
 		let space: Space | Error | null = entry.value ?? null, wake: (() => void) | null = null;
 		const listener = () => wake?.();
 		entry.listeners.add(listener);
+		stop?.addEventListener('abort', listener);
 		entry.promise!.then((s) => { space = s; wake?.(); });
 		const names = named.map((id) => thingOf(id).label);
 		const both = names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
@@ -197,9 +208,9 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 						read: { stage: p.stage, facts, things: p.things ?? 0, lists: lists.length }, ...slowField() } };
 				if (p.index) lookUp([...p.index].sort((a, b) => (p.fame.get(b) ?? 0) - (p.fame.get(a) ?? 0)).slice(0, 300));
 			}
-			if (space === null && entry.progress.stage === lastStage) await new Promise<void>((go) => { wake = go; });
+			if (space === null && !stop?.aborted && entry.progress.stage === lastStage) await new Promise<void>((go) => { wake = go; });
 			wake = null;
-		} } finally { entry.listeners.delete(listener); }
+		} } finally { entry.listeners.delete(listener); stop?.removeEventListener('abort', listener); }
 		if (space instanceof Error) { yield { ...base, named: named.map(thingOf), status: { phase: 'error', note: 'Wikidata isn’t answering right now. Your examples are saved in this page’s address, so you can try again in a minute.', slow: space.message } }; return; }
 
 		const outside = [...folded.evidence.answers.keys()].filter((id) => !(space as Space).at.has(id));
