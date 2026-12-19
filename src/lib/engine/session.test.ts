@@ -319,6 +319,23 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		expect(quiet(after)).toEqual(quiet(healthy));
 	});
 
+	it('lets an explicit retry repair the displayed list during backoff, even after the old timer fires', async () => {
+		await played(async (platform) => {
+			const { services, session, idle } = switched(platform);
+			services.flaky = true;
+			const commands = [io, europa];
+			expect((await last(session.run(commands))).status.partial).toBe('list');
+			await last(session.run(commands));
+			await idle();
+			services.flaky = false;
+			const repaired = await last(session.run(commands, undefined, true));
+			expect(repaired.guess).toBeTruthy();
+			expect(repaired.status.partial).toBeUndefined();
+			await services.pauses[0]!.end();
+			expect((await last(session.run(commands))).status.partial).toBeUndefined();
+		});
+	});
+
 	it('leaves a list alone for a while after a read that did no better, and for twice as long after the next', async () => {
 		const [refusedIn, pauses] = await played(async (platform) => {
 			const { services, session, idle } = switched(platform);

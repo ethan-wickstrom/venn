@@ -17,11 +17,11 @@ import type { TheData } from './words.ts';
 
 const allRead = <T>(parts: (T | Error)[]): parts is T[] => !parts.some((part) => part instanceof Error);
 
-/**
- * One read of a space. `resting` says that no other read of the space may start now: one is under way, or one just
- * brought nothing new and `pause` has not passed.
- */
-interface SpaceEntry { progress: Progress; listeners: Set<() => void>; promise: Promise<Space | Error> | null; value?: Space | Error; resting: boolean; pause: number }
+interface Reading { progress: Progress; listeners: Set<() => void>; promise: Promise<Space | Error> }
+type SpaceEntry =
+	| { t: 'loading'; read: Reading }
+	| { t: 'ready' | 'backoff'; space: Space; pause: number }
+	| { t: 'refreshing'; space: Space; read: Reading };
 
 /** How long a space is left alone after the first read of it that brought nothing new. Each such read after that doubles it. */
 const FIRST_PAUSE_MS = 10_000;
@@ -40,7 +40,7 @@ export interface SessionOptions {
 
 export interface EngineSession {
 	/** A run ends early, without its last View, once `stop` is aborted. */
-	run(commands: Command[], stop?: AbortSignal): AsyncIterable<View>;
+	run(commands: Command[], stop?: AbortSignal, retry?: boolean): AsyncIterable<View>;
 	search(text: string, named: string[]): Promise<Suggestion[]>;
 }
 
@@ -60,39 +60,37 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 	const typed = cache<string, (Path | null)[]>();
 	const wording: Wording = { titleOf, theData };
 
-	const readSpace = (named: string[]): SpaceEntry => {
-		const entry: SpaceEntry = { progress: { stage: 'start' }, listeners: new Set(), promise: null, resting: false, pause: FIRST_PAUSE_MS };
-		entry.promise = buildSpace({ ...read, looks: cachedLooks }, named, (stage, partial) => { entry.progress = { ...entry.progress, stage, ...partial } as Progress; for (const l of entry.listeners) l(); });
-		entry.promise.then((value) => { entry.value = value; });
-		return entry;
+	const readSpace = (named: string[]): Reading => {
+		const listeners = new Set<() => void>();
+		let progress: Progress = { stage: 'start' };
+		const promise = buildSpace({ ...read, looks: cachedLooks }, named, (stage, partial) => {
+			progress = { ...progress, stage, ...partial } as Progress;
+			for (const notify of listeners) notify();
+		});
+		return { get progress() { return progress; }, listeners, promise };
 	};
 
-	const spaceFor = (named: string[]) => {
+	const spaceFor = (named: string[], retry: boolean): Space | Reading => {
 		const key = [...named].sort().join(' ');
 		const kept = spaces.get(key);
-		if (!kept) {
-			const entry = readSpace(named);
-			spaces.set(key, entry);
-			// A space that could not be read at all is not kept, so the next run reads it again.
-			entry.promise!.then((value) => { if (value instanceof Error) spaces.delete(key); });
-			return entry;
-		}
-		// A space that lacks something is read again behind the run that finds it so. The client keeps every answer it
-		// got, so the new read asks only for what is missing and knows all that the old one knew. It takes the space's
-		// place unless it lacks the very same things. Then the space is left alone for a while, twice as long each time,
-		// so a query that no service will ever answer is not asked with every run.
-		const space = kept.value;
-		if (space && !(space instanceof Error) && space.gaps.length > 0 && !kept.resting) {
-			kept.resting = true;
-			const again = readSpace(named);
-			again.promise!.then(async (value) => {
-				if (!(value instanceof Error) && lacking(value) !== lacking(space)) { spaces.set(key, again); return; }
+		if (kept?.t === 'loading') return kept.read;
+		if (kept?.t === 'refreshing') return retry ? kept.read : kept.space;
+		if (kept && (!kept.space.gaps.length || (kept.t === 'backoff' && !retry))) return kept.space;
+
+		const read = readSpace(named);
+		spaces.set(key, kept ? { t: 'refreshing', space: kept.space, read } : { t: 'loading', read });
+		read.promise.then(async (value) => {
+			if (!(value instanceof Error) && (!kept || lacking(value) !== lacking(kept.space))) {
+				spaces.set(key, { t: 'ready', space: value, pause: FIRST_PAUSE_MS });
+			} else if (kept) {
+				const resting: SpaceEntry = { t: 'backoff', space: kept.space, pause: kept.pause * 2 };
+				spaces.set(key, resting);
 				await platform.wait(kept.pause);
-				kept.pause *= 2;
-				kept.resting = false;
-			});
-		}
-		return kept;
+				if (spaces.get(key) === resting) spaces.set(key, { ...resting, t: 'ready' });
+			} else spaces.delete(key);
+		});
+		// Ordinary answers can use the current list. An explicit retry waits for the replacement.
+		return kept && !retry ? kept.space : read;
 	};
 
 	// The ids whose look could not be read when it was last asked for. A run's first View does not wait for those again.
@@ -172,7 +170,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		return true;
 	}
 
-	async function* views(commands: Command[], stop: AbortSignal | undefined, slowNote: () => string): AsyncGenerator<View> {
+	async function* views(commands: Command[], stop: AbortSignal | undefined, slowNote: () => string, retry: boolean): AsyncGenerator<View> {
 		const slowField = () => { const text = slowNote(); return text ? { slow: text } : {}; };
 		const folded = fold(commands);
 		const { named } = folded;
@@ -182,35 +180,39 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		if (named.length === 1) await lookUp(named);
 		if (named.length === 1) { yield { ...base, named: named.map(thingOf), status: { phase: 'naming', note: `Name one more thing on the same list as ${thingOf(named[0]).label}.` } }; return; }
 
-		const entry = spaceFor(named);
-		let space: Space | Error | null = entry.value ?? null, wake: (() => void) | null = null;
-		const listener = () => wake?.();
-		entry.listeners.add(listener);
-		stop?.addEventListener('abort', listener);
-		entry.promise!.then((s) => { space = s; wake?.(); });
-		const names = named.map((id) => thingOf(id).label);
-		const both = names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
-		let lastStage = '';
-		try { while (space === null) {
-			if (stop?.aborted) return;
-			const p = entry.progress;
-			if (p.stage !== lastStage) {
-				lastStage = p.stage;
-				const facts = p.shared?.length ?? 0;
-				const note = !p.shared ? `Reading what ${both} have in common.` : p.stage === 'testing' ? `Reading what ${both} have in common. ${facts} facts, ${p.things} things to check.` : `Reading what ${both} have in common. ${facts} facts so far.`;
-				const early = p.provisional ? p.provisional() : [];
-				const inLists = early.flatMap((l) => [...l.facts.flatMap((f) => (f.kind === 'item' ? [f.p, f.v] : [f.p])), ...(l.kind ? [l.kind.v] : [])]);
-				await settle(() => present.unread([...inLists, ...present.sharedIds(p.shared ?? [], p.single ?? new Map(), looks, null, theData)], looks), (need) => lookUp(need.ids), stop);
-				const lists = present.provisionalLists(early, looks, titleOf);
-				const lead = lists[0];
-				yield { ...base, named: named.map(thingOf), shared: p.shared ? present.sharedFacts(p.shared, p.single ?? new Map(), looks, null, theData) : [], lists, guess: lead?.key ?? null,
-					status: { phase: 'reading', note: lead ? `${note} My first guess is ${lowerFirst(lead.title)}.` : note,
-						read: { stage: p.stage, facts, things: p.things ?? 0, lists: lists.length }, ...slowField() } };
-				if (p.index) lookUp([...p.index].sort((a, b) => (p.fame.get(b) ?? 0) - (p.fame.get(a) ?? 0)).slice(0, 300));
-			}
-			if (space === null && !stop?.aborted && entry.progress.stage === lastStage) await new Promise<void>((go) => { wake = go; });
-			wake = null;
-		} } finally { entry.listeners.delete(listener); stop?.removeEventListener('abort', listener); }
+		const entry = spaceFor(named, retry);
+		let space: Space | Error | null = null;
+		if (!('promise' in entry)) space = entry;
+		else {
+			let wake: (() => void) | null = null;
+			const listener = () => wake?.();
+			entry.listeners.add(listener);
+			stop?.addEventListener('abort', listener);
+			entry.promise.then((s) => { space = s; wake?.(); });
+			const names = named.map((id) => thingOf(id).label);
+			const both = names.length === 2 ? `${names[0]} and ${names[1]}` : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+			let lastStage = '';
+			try { while (space === null) {
+				if (stop?.aborted) return;
+				const p = entry.progress;
+				if (p.stage !== lastStage) {
+					lastStage = p.stage;
+					const facts = p.shared?.length ?? 0;
+					const note = !p.shared ? `Reading what ${both} have in common.` : p.stage === 'testing' ? `Reading what ${both} have in common. ${facts} facts, ${p.things} things to check.` : `Reading what ${both} have in common. ${facts} facts so far.`;
+					const early = p.provisional ? p.provisional() : [];
+					const inLists = early.flatMap((l) => [...l.facts.flatMap((f) => (f.kind === 'item' ? [f.p, f.v] : [f.p])), ...(l.kind ? [l.kind.v] : [])]);
+					await settle(() => present.unread([...inLists, ...present.sharedIds(p.shared ?? [], p.single ?? new Map(), looks, null, theData)], looks), (need) => lookUp(need.ids), stop);
+					const lists = present.provisionalLists(early, looks, titleOf);
+					const lead = lists[0];
+					yield { ...base, named: named.map(thingOf), shared: p.shared ? present.sharedFacts(p.shared, p.single ?? new Map(), looks, null, theData) : [], lists, guess: lead?.key ?? null,
+						status: { phase: 'reading', note: lead ? `${note} My first guess is ${lowerFirst(lead.title)}.` : note,
+							read: { stage: p.stage, facts, things: p.things ?? 0, lists: lists.length }, ...slowField() } };
+					if (p.index) lookUp([...p.index].sort((a, b) => (p.fame.get(b) ?? 0) - (p.fame.get(a) ?? 0)).slice(0, 300));
+				}
+				if (space === null && !stop?.aborted && entry.progress.stage === lastStage) await new Promise<void>((go) => { wake = go; });
+				wake = null;
+			} } finally { entry.listeners.delete(listener); stop?.removeEventListener('abort', listener); }
+		}
 		if (space instanceof Error) { yield { ...base, named: named.map(thingOf), status: { phase: 'error', note: 'Wikidata isn’t answering right now. Your examples are saved in this page’s address, so you can try again in a minute.', slow: space.message } }; return; }
 
 		const built = space;
@@ -247,7 +249,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		const hits = await read.searchNames(text, 8);
 		if (hits instanceof Error) throw hits;
 		const fresh = hits.filter((h) => !named.includes(h.id)) as (Hit & { id: ItemId })[];
-		const known = new Map([...spaces.values()].flatMap(({ progress }) => [...(progress.known ?? [])]));
+		const known = new Map([...spaces.values()].flatMap((entry) => [...(entry.t === 'loading' ? entry.read.progress.known ?? [] : entry.space.known)]));
 		const common = named.every((id) => known.has(id))
 			? present.commonFacts(named.map((id) => known.get(id)!)).filter((f) => looks.get(f.v) && looks.get(f.p))
 			: [];
@@ -255,12 +257,12 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 	}
 
 	/** A run hears what a slow or failing service did while it ran, and says once that the service recovered. */
-	async function* run(commands: Command[], stop?: AbortSignal): AsyncGenerator<View> {
+	async function* run(commands: Command[], stop?: AbortSignal, retry = false): AsyncGenerator<View> {
 		let slow = '', recovered = false;
 		const hear = (text: string, done: boolean) => { slow = text; recovered = done; };
 		const slowNote = () => { const text = slow; if (recovered) { slow = ''; recovered = false; } return text; };
 		hearing.add(hear);
-		try { yield* views(commands, stop, slowNote); } finally { hearing.delete(hear); }
+		try { yield* views(commands, stop, slowNote, retry); } finally { hearing.delete(hear); }
 	}
 
 	return { run, search };

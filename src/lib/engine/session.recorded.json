@@ -12111,6 +12111,175 @@
 			]
 		}
 	},
+	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:Q14031 wd:Q1527983 wd:Q1535340 wd:Q219207 wd:Q24942281 wd:Q3060 wd:Q3076 wd:Q3680049 wd:Q378590 wd:Q3884985 wd:Q3884987 wd:Q3884988 wd:Q48546 wd:Q5518614 wd:Q58424542 wd:Q744654 wd:Q945984 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
+		"status": 200,
+		"body": {
+			"vars": [
+				"x",
+				"english",
+				"every",
+				"article",
+				"about",
+				"picture",
+				"editions"
+			],
+			"rows": [
+				[
+					"http://www.wikidata.org/entity/Q3060",
+					"rings of Jupiter",
+					null,
+					"Rings of Jupiter",
+					"rings of the planet Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/PIA01627%20Ringe.jpg",
+					"58"
+				],
+				[
+					"http://www.wikidata.org/entity/Q3076",
+					"Comet Shoemaker–Levy 9",
+					null,
+					"Comet Shoemaker–Levy 9",
+					"comet",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Shoemaker-Levy%209%20on%201994-05-17.png",
+					"59"
+				],
+				[
+					"http://www.wikidata.org/entity/Q14031",
+					"Trapezium Cluster",
+					null,
+					"Trapezium Cluster",
+					"open cluster of star",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Trapezium%20cluster%20optical%20and%20infrared%20comparison.jpg",
+					"26"
+				],
+				[
+					"http://www.wikidata.org/entity/Q48546",
+					"Juno",
+					null,
+					"Juno (spacecraft)",
+					"NASA spacecraft orbiting the planet Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/JUNO%20-%20PIA13746.jpg",
+					"64"
+				],
+				[
+					"http://www.wikidata.org/entity/Q219207",
+					"Galilean transformation",
+					null,
+					"Galilean transformation",
+					"transform between the coordinates of two reference frames which differ only by constant relative motion within the constructs of Newtonian physics",
+					null,
+					"42"
+				],
+				[
+					"http://www.wikidata.org/entity/Q378590",
+					"main ring",
+					null,
+					null,
+					"one of the planetary rings of Jupiter",
+					null,
+					"2"
+				],
+				[
+					"http://www.wikidata.org/entity/Q744654",
+					"solar variation",
+					null,
+					"Solar variation",
+					"change in the amount of radiation emitted by the Sun",
+					null,
+					"23"
+				],
+				[
+					"http://www.wikidata.org/entity/Q945984",
+					"halo ring",
+					null,
+					null,
+					"one of the planetary rings of Jupiter",
+					null,
+					"2"
+				],
+				[
+					"http://www.wikidata.org/entity/Q1527983",
+					"square-cube law",
+					null,
+					"Square–cube law",
+					"scientific principle",
+					null,
+					"15"
+				],
+				[
+					"http://www.wikidata.org/entity/Q1535340",
+					null,
+					null,
+					null,
+					"physical sentence",
+					null,
+					"2"
+				],
+				[
+					"http://www.wikidata.org/entity/Q3680049",
+					"gossamer rings",
+					null,
+					null,
+					"two faint outer rings of Jupiter",
+					null,
+					"2"
+				],
+				[
+					"http://www.wikidata.org/entity/Q3884985",
+					"jovicentric orbit",
+					null,
+					"Zenocentric orbit",
+					"orbit around the planet Jupiter",
+					null,
+					"2"
+				],
+				[
+					"http://www.wikidata.org/entity/Q3884987",
+					"jovisynchronous orbit",
+					null,
+					null,
+					"synchronous orbit around the planet Jupiter",
+					null,
+					"1"
+				],
+				[
+					"http://www.wikidata.org/entity/Q3884988",
+					"jovistationary orbit",
+					null,
+					null,
+					"type of synchronous orbit around Jupiter",
+					null,
+					"1"
+				],
+				[
+					"http://www.wikidata.org/entity/Q5518614",
+					"Galileo's escapement",
+					null,
+					"Galileo's escapement",
+					"Experiments of Galileo Galileo",
+					null,
+					"6"
+				],
+				[
+					"http://www.wikidata.org/entity/Q24942281",
+					"Galilean micrometer",
+					null,
+					null,
+					"apparatus invented by Galileo",
+					null,
+					"1"
+				],
+				[
+					"http://www.wikidata.org/entity/Q58424542",
+					"Starbase 1",
+					null,
+					null,
+					"fictional space station",
+					null,
+					"0"
+				]
+			]
+		}
+	},
 	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:Q204999 wd:Q376170 wd:Q382992 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
 		"status": 200,
 		"body": {
@@ -12150,6 +12319,31 @@
 					"British astronomer",
 					"http://commons.wikimedia.org/wiki/Special:FilePath/David%20Jewitt.jpg",
 					"36"
+				]
+			]
+		}
+	},
+	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:Q24571 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
+		"status": 200,
+		"body": {
+			"vars": [
+				"x",
+				"english",
+				"every",
+				"article",
+				"about",
+				"picture",
+				"editions"
+			],
+			"rows": [
+				[
+					"http://www.wikidata.org/entity/Q24571",
+					"Pisces–Cetus Supercluster Complex",
+					null,
+					"Pisces–Cetus Supercluster Complex",
+					"a galaxy filament: largest known structures in universe: massive, thread-like formations",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Nearsc.gif",
+					"23"
 				]
 			]
 		}
