@@ -128,7 +128,7 @@
 </script>
 
 <div class="naming" style:view-transition-name="naming">
-	<h2 class="sr-only">Your things</h2>
+	<h2 class:sr-only={!closed} class="gray">{closed ? 'Your examples' : 'Your things'}</h2>
 	<!-- The named things and the input are one field, as in a list of recipients. A press on its empty part
 	     puts the caret in the input. -->
 	<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
@@ -194,6 +194,7 @@
 </div>
 
 <style>
+	h2 { font-size: 1rem; font-weight: var(--regular); }
 	.warning {
 		border-inline-start: 3px solid currentColor;
 		padding-inline-start: 0.875rem;

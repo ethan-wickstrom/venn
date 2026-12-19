@@ -12,10 +12,11 @@
 	import { accepted, thumbnail } from '#lib/view.ts';
 	import Question from '#lib/ui/Question.svelte';
 	import Shared from '#lib/ui/Shared.svelte';
+	import Result from '#lib/ui/Result.svelte';
 	import Reading from '#lib/ui/Reading.svelte';
 	import Table from '#lib/ui/Table.svelte';
 	import Work from '#lib/ui/Work.svelte';
-	import { announcement } from '#lib/words.ts';
+	import { announcement, listQualifier } from '#lib/words.ts';
 
 	const page = new Page(() => createBridge(engine), address);
 
@@ -135,6 +136,12 @@
 			<Aura urls={pictures} {thinking} />
 			<div class="talk">
 				<header>
+					{#if accepted(page.view) && page.guess}
+						{@const origin = listQualifier(page.guess, page.view.lists)}
+						<p class="gray">Your list</p>
+						<button type="button" class="press restart" onclick={startOver}>Start over</button>
+						<h1 class="rule">{page.guess.title}{origin ? ` (${origin})` : ''}</h1>
+					{:else}
 					<h1>
 						Think of a list anyone could look up.
 						<span class="then">Name two things on it, and I’ll guess the rest.</span>
@@ -143,6 +150,7 @@
 						<button type="button" class="press restart" onclick={startOver}>Start over</button>
 					{:else if page.restarted}
 						<p class="restart">Started over. <button type="button" class="press" onclick={undo}>Undo</button></p>
+					{/if}
 					{/if}
 				</header>
 
@@ -167,6 +175,11 @@
 			{#if blank}
 				<Preview />
 			{:else}
+				{#if accepted(page.view)}
+					{#key page.view}
+						<Result {page} />
+					{/key}
+				{:else}
 				<div class="head" class:split={started}>
 					{#if started}
 						<div class="said">
@@ -184,6 +197,7 @@
 						{/key}
 					</div>
 				</div>
+				{/if}
 				{#if started}
 					<Table {page} {outside} {summary} />
 				{/if}
@@ -340,6 +354,16 @@
 		white-space: nowrap;
 	}
 
+	.started h1.rule {
+		flex-basis: 100%;
+		margin-block-start: 0.75rem;
+		color: var(--ink);
+		font-size: var(--display);
+		letter-spacing: -0.025em;
+		line-height: 1.1;
+		overflow-wrap: anywhere;
+	}
+
 	.restart {
 		font-size: 0.9375rem;
 		color: var(--gray);
@@ -380,6 +404,9 @@
 
 		.started .talk > :global(.naming) {
 			margin-block-start: auto;
+		}
+		.started .talk:has(.rule) > :global(.naming) {
+			margin-block: 0 auto;
 		}
 
 		@supports (animation-timeline: scroll()) {

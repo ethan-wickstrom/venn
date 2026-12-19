@@ -226,12 +226,12 @@
 	const notice = new Notice(() => outside);
 
 	function copyTable() {
-		const { header, rows } = tableText(page.view, withLinks);
+		const { header, rows } = tableText(page.view, withLinks, page.groups);
 		notice.copy(toTsv(header, rows), 'Copied the table. It pastes into a spreadsheet as cells.');
 	}
 
 	function download() {
-		const { header, rows } = tableText(page.view, withLinks);
+		const { header, rows } = tableText(page.view, withLinks, page.groups);
 		outside.save(fileName(page.guess?.title ?? 'list'), toCsv(header, rows));
 		notice.tell('Downloaded the table as a CSV file.');
 	}
@@ -306,10 +306,10 @@
 
 	{#if accepted}
 		<div class="ask done">
-			<p class="caption count"><span class="here"></span>Your list</p>
+			<p class="caption count"><span class="here"></span>Export</p>
 			<p class="lede">
 				{rowCount.toLocaleString('en')}
-				{rowCount === 1 ? 'row' : 'rows'}, each linked to the record it came from.
+				{rowCount === 1 ? 'row' : 'rows'} with links to Wikidata.{#if page.view.table.more} {page.view.table.more} more not included.{/if}
 			</p>
 			<div class="answers exports">
 				<button type="button" class="tap" onclick={copyTable}>Copy table</button>

@@ -1,4 +1,20 @@
 import type { List, Row, View } from './contract.ts';
+import type { Folded } from './engine/fold.ts';
+
+/** Display provenance is independent of the engine's membership scores and row actions. */
+export function resultGroups(view: View, { named, evidence }: Folded) {
+	const groups = new Map<string, string>();
+	for (const row of view.table.rows) {
+		const answer = evidence.answers.get(row.id);
+		const label = row.zone === 'out' ? 'Removed'
+			: named.includes(row.id) ? 'Your examples'
+			: answer?.how === 'missing' ? 'You added'
+			: answer?.value === 'yes' ? 'You confirmed'
+			: row.zone === 'doubt' ? 'Possible matches' : 'Suggested matches';
+		groups.set(row.id, label);
+	}
+	return groups;
+}
 
 export const emptyView: View = {
 	status: { phase: 'empty', note: '' },

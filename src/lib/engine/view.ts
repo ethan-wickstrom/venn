@@ -89,7 +89,12 @@ function titled(list: Titled, looks: Looks, titleOf: TitleOf | null): Title {
  */
 function sharedFacts(shared: Fact[], single: Map<Fact, number>, looks: Looks, natural: Natural = null, theData: TheData | null = null): View['shared'] {
 	const size = (f: Fact) => single.get(f) ?? Infinity;
-	return shownShared(shared, single, looks, natural, theData).map(({ fact, label }) => ({ label, count: Number.isFinite(size(fact)) ? size(fact) : -1, kind: fact.kind === 'item' && fact.p === INSTANCE_OF }));
+	return shownShared(shared, single, looks, natural, theData).map(({ fact, label }) => ({
+		label, count: Number.isFinite(size(fact)) ? size(fact) : -1,
+		kind: fact.kind === 'item' && fact.p === INSTANCE_OF,
+		// A target for a fresh, direct check, not a claim that the original match was direct.
+		source: fact.kind === 'item' ? { property: fact.p, value: fact.v } : undefined
+	}));
 }
 
 /**
