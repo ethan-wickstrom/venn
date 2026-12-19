@@ -74,39 +74,52 @@
 		line: `So your list is the ${SCOTT}, and I fill in the rest.`
 	};
 
-	const still = $derived(prefersReducedMotion.current);
-	let frame = $state<Frame>(prefersReducedMotion.current ? END : FRAMES[0].frame);
+	let mounted = $state(false);
+	onMount(() => { mounted = true; });
+	const still = $derived(!mounted || prefersReducedMotion.current);
+	let frame = $state<Frame>(FRAMES[0].frame);
+	const shown = $derived(still ? END : frame);
 
 	let timers: ReturnType<typeof setTimeout>[] = [];
-	let played = $state(prefersReducedMotion.current);
+	let replay = $state<HTMLButtonElement>();
+	let explanation: HTMLParagraphElement;
 
 	function play() {
 		timers.forEach(clearTimeout);
-		played = false;
 		frame = FRAMES[0].frame;
 		timers = [...FRAMES.slice(1), { at: TIMING.said, frame: END }].map(({ at, frame: next }) =>
 			setTimeout(() => (frame = next), at)
 		);
-		timers.push(setTimeout(() => (played = true), TIMING.said + 400));
 	}
 
-	onMount(() => {
-		if (!prefersReducedMotion.current) play();
+	$effect.pre(() => {
+		if (still && replay === document.activeElement) explanation.focus({ preventScroll: true });
+	});
+
+	$effect(() => {
+		if (!still && document.activeElement === explanation) replay?.focus({ preventScroll: true });
+	});
+
+	$effect(() => {
+		if (!still) play();
 		return () => timers.forEach(clearTimeout);
 	});
 </script>
 
 <div class="preview">
 	<div class="show" aria-hidden="true">
-		<Diagram lists={frame.lists} guess="scott" yours={frame.yours} asked={frame.asked} aim={frame.aim} rows={frame.rows ?? 0} {still} />
-		{#key frame.line}
-			<p class="line">{frame.line}</p>
-		{/key}
+		<Diagram lists={shown.lists} guess="scott" yours={shown.yours} asked={shown.asked} aim={shown.aim} rows={shown.rows ?? 0} {still} />
+		{#if !still}
+			{#key frame.line}
+				<p class="line">{frame.line}</p>
+			{/key}
+		{/if}
 	</div>
+	<p bind:this={explanation} class:sr-only={!still} class:line={still} tabindex="-1">
+		Alien and Blade Runner are science fiction films directed by Ridley Scott. He also directed Gladiator, which isn’t science fiction. If you say yes to Gladiator, I’ll guess films he directed.
+	</p>
 	{#if !still}
-		<button type="button" class="press again" class:shown={played} tabindex={played ? 0 : -1} aria-hidden={!played} onclick={play}
-			>Watch it again</button
-		>
+		<button bind:this={replay} type="button" class="press again" onclick={play}>Replay example</button>
 	{/if}
 </div>
 
@@ -128,16 +141,9 @@
 	}
 
 	.again {
+		min-block-size: 2rem;
 		font-size: 0.875rem;
 		color: var(--gray);
-		opacity: 0;
-		pointer-events: none;
-		transition: opacity 300ms var(--ease-out);
-	}
-
-	.again.shown {
-		opacity: 1;
-		pointer-events: auto;
 	}
 
 	.preview :global(.diagram) {
