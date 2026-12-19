@@ -7,6 +7,41 @@ import { createReader } from './wikidata.ts';
 import { getBit } from './bits.ts';
 import { where, type YearFact } from './facts.ts';
 
+it.each([
+	{ body: '{}', message: /Missing key/, notices: 1 },
+	{ body: '{', message: /JSON|property name/i, notices: 1 },
+	{ body: '{"results":{"bindings":[{}]}}', message: /row 0 of the answer does not bind \?x/, notices: 0 }
+])('reports a shared WDQS failure for $body and lets the next read recover', async ({ body, message, notices }) => {
+	const onSlow = vi.fn();
+	const fetch = vi.fn(async () => Response.json({ results: { bindings: [] } })).mockResolvedValueOnce(new Response(body));
+	const client = createClient({ wait: async () => {}, fetch }, { onSlow });
+	const read = () => client.sparql('same', ['x']);
+	const [first, second] = await Promise.all([read(), read()]);
+	expect(first).toBeInstanceOf(Error);
+	expect(first instanceof Error && first.message).toMatch(message);
+	expect(second).toBe(first);
+	expect(onSlow).toHaveBeenCalledTimes(notices);
+	if (notices) expect(onSlow).toHaveBeenCalledWith('One lookup failed. I’m continuing with the answers I have.');
+	expect(fetch).toHaveBeenCalledTimes(1);
+	const rows = await read();
+	expect(rows).toEqual([]);
+	expect(await read()).toBe(rows);
+	expect(fetch).toHaveBeenCalledTimes(2);
+	await client.close();
+});
+
+it('shares a decoded GET across overlapping and later reads', async () => {
+	const client = createClient({ wait: async () => {}, fetch: async () => Response.json(1) });
+	const decode = vi.fn((body: unknown) => ({ body }));
+	const read = () => client.get('https://example.org/', decode);
+	const [first, second] = await Promise.all([read(), read()]);
+	expect(first).toEqual({ body: 1 });
+	expect(second).toBe(first);
+	expect(await read()).toBe(first);
+	expect(decode).toHaveBeenCalledTimes(1);
+	await client.close();
+});
+
 it('includes the last second of the final year in both membership paths and exports', async () => {
 	const fact: YearFact = { kind: 'year', p: 'P575', lo: 1609, hi: 1610 };
 	const dates = ['1608-12-31T23:59:59Z', '1609-01-01T00:00:00Z', '1610-12-31T23:59:59Z', '1611-01-01T00:00:00Z', '1610-01-01T00:00:00Z'];

@@ -59,14 +59,25 @@ function throttled(error: unknown) {
 		(error.code === 'maxlag' || error.code === 'ratelimited');
 }
 
-type Read = { url: string } | { query: string; limitMs: number; optional: boolean };
+type Read = { url: string } | { query: string; need: readonly (keyof Row)[]; limitMs: number; optional: boolean };
 export type Failure =
 	| { _tag: 'Transport'; cause: Error }
 	| { _tag: 'Deadline'; cause: Error }
 	| { _tag: 'InvalidAnswer'; cause: Error }
 	| { _tag: 'Paused'; cause: Error };
 
-interface Answer { body: unknown; recovered: boolean }
+type Decoder<T> = (body: unknown) => T;
+interface Decoded<T> { parse: Decoder<T>; result: Effect.Effect<T, Failure> }
+type Answer = { columns: string; rows: Row[] } | { body: unknown; decoded: WeakMap<Decoder<unknown>, Decoded<unknown>> };
+
+function matches<T>(entry: Decoded<unknown>, parse: Decoder<T>): entry is Decoded<T> {
+	return entry.parse === parse;
+}
+
+function binds<K extends keyof Row>(answer: Answer, need: readonly K[]): answer is { columns: string; rows: Bound<K>[] } {
+	return 'columns' in answer && answer.columns === need.join(',');
+}
+
 const Lookup = Context.Service<Effect.Effect<Answer, Failure>>('engine/Lookup');
 export const recover = <A>(read: Effect.Effect<A, Failure>) => Effect.catch(read, failure => Effect.succeed(failure.cause));
 
@@ -97,7 +108,7 @@ export const createClient = Effect.fnUntraced(function*({ fetch, wait, beforeQue
 		return { gate, delay };
 	}
 
-	function background<T>(key: string, read: Read, parse: (body: unknown) => T | Error): Effect.Effect<T, Failure> {
+	function background<T>(key: string, read: Read, use: (answer: Answer) => Effect.Effect<T, Failure>): Effect.Effect<T, Failure> {
 		const lookup = Effect.gen(function*() {
 			const graph = 'query' in read;
 			const url = graph ? endpoint : read.url;
@@ -140,7 +151,12 @@ export const createClient = Effect.fnUntraced(function*({ fetch, wait, beforeQue
 					continue;
 				}
 				if (result.error) return yield* Effect.fail<Failure>({ _tag: 'InvalidAnswer', cause: result.error });
-				return { body: result.body, recovered: graph && attempt > 0 };
+				if (!graph) return { body: result.body, decoded: new WeakMap<Decoder<unknown>, Decoded<unknown>>() };
+				const rows = yield* Effect.try({ try: () => selectResults(result.body).results.bindings, catch: failed });
+				const checked = bound(rows, read.need);
+				if (checked instanceof Error) return yield* Effect.fail<Failure>({ _tag: 'InvalidAnswer', cause: checked });
+				if (attempt) onSlow('Wikidata’s query service is answering again.', true);
+				return { columns: read.need.join(','), rows: checked };
 			}
 			return yield* Effect.fail<Failure>({ _tag: 'Paused', cause: paused });
 		});
@@ -153,32 +169,15 @@ export const createClient = Effect.fnUntraced(function*({ fetch, wait, beforeQue
 					Match.exhaustive
 				);
 			}));
-			// The cache shares JSON, not a caller's choice of result type. A late decoder failure
-			// can evict only its own response, never the result of a newer request.
-			const readAnswer = Effect.gen(function*() {
-				const answer = yield* Effect.provideService(Cache.get(memo, key), Lookup, observed);
-				const decode = Effect.gen(function*() {
-					const decoded = yield* Effect.try({ try: () => parse(answer.body), catch: cause => ({
-						_tag: 'InvalidAnswer', cause: cause instanceof Error ? cause : new Error(String(cause))
-					} satisfies Failure) });
-					const value = yield* Effect.promise(() => Promise.resolve(decoded));
-					if (value instanceof Error) return yield* Effect.fail<Failure>({ _tag: 'InvalidAnswer', cause: value });
-					if (answer.recovered) {
-						answer.recovered = false;
-						onSlow('Wikidata’s query service is answering again.', true);
-					}
-					return value;
-				});
-				return yield* Effect.onError(decode, () => Cache.invalidateWhen(memo, key, current => current === answer));
-			});
+			const readAnswer = Effect.flatMap(Effect.provideService(Cache.get(memo, key), Lookup, observed), use);
 			const producer = yield* Effect.forkIn(readAnswer, owner, { startImmediately: true });
 			return yield* Fiber.join(producer);
 		});
 	}
 
 	function sparql<K extends keyof Row>(body: string, need: readonly K[], limitMs = 30000, optional = false) {
-		return background(`sparql ${need.join(',')} ${body}`, { query: body, limitMs, optional },
-			value => bound(selectResults(value).results.bindings, need));
+		return background(`sparql ${need.join(',')} ${body}`, { query: body, need, limitMs, optional }, answer =>
+			binds(answer, need) ? Effect.succeed(answer.rows) : Effect.die('Mismatched SPARQL cache entry'));
 	}
 
 	// Interactive requests must not queue behind inference or its retry delays.
@@ -201,8 +200,25 @@ export const createClient = Effect.fnUntraced(function*({ fetch, wait, beforeQue
 	}
 	const api = <T>(params: Record<string, string>, parse: (value: unknown) => T) => search(API + '?' + new URLSearchParams({ format: 'json', origin: '*', ...params }), parse);
 
-	function get<T>(url: string, parse: (value: unknown) => T) {
-		return background('get ' + url, { url }, parse);
+	function get<T>(url: string, parse: Decoder<T>) {
+		const key = 'get ' + url;
+		return background(key, { url }, Effect.fnUntraced(function*(answer: Answer) {
+			if (!('decoded' in answer)) return yield* Effect.die('Mismatched GET cache entry');
+			// A URL can have different readers. Share a result only with the same decoder.
+			const entry = answer.decoded.get(parse);
+			if (entry && matches(entry, parse)) return yield* entry.result;
+			const decode = Effect.gen(function*() {
+				const decoded = yield* Effect.try({ try: () => parse(answer.body), catch: cause => ({
+					_tag: 'InvalidAnswer', cause: cause instanceof Error ? cause : new Error(String(cause))
+				} satisfies Failure) });
+				const value = yield* Effect.promise(() => Promise.resolve(decoded));
+				if (value instanceof Error) return yield* Effect.fail<Failure>({ _tag: 'InvalidAnswer', cause: value });
+				return value;
+			});
+			const result = yield* Effect.cached(Effect.onError(decode, () => Cache.invalidateWhen(memo, key, current => current === answer)));
+			answer.decoded.set(parse, { parse, result });
+			return yield* result;
+		}));
 	}
 
 	return { sparql, api, get, search };
