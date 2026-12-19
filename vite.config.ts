@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config';
 import adapter from '@sveltejs/adapter-static';
 import { sveltekit } from '@sveltejs/kit/vite';
+import { runtimeNotices } from './scripts/runtime-notices.ts';
 
 export default defineConfig({
 	plugins: [
@@ -11,7 +12,8 @@ export default defineConfig({
 					filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 			},
 			adapter: adapter()
-		})
+		}),
+		runtimeNotices
 	],
 	// Discover the lazy engine's dependencies before a session starts.
 	optimizeDeps: { include: ['effect/Effect', 'effect/Schema'] },
