@@ -124,7 +124,7 @@ export function createReader(client: Client) {
 			return out;
 		}
 		await Promise.all(chunk([...new Set(ids)].sort(), 300).map(async (group) => {
-			const found = await select(`SELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { ${wd(group)} } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = "en") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = "mul") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = "en") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000`, ['x'], 20000);
+			const found = await select(`SELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { ${wd(group)} } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = "en") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = "mul") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = "en") } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000`, ['x'], 20000);
 			if (found instanceof Error) return;
 			for (const r of found) {
 				const id = idOf(r.x);

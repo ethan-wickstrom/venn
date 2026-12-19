@@ -23,12 +23,11 @@
 	import { tick, untrack } from 'svelte';
 	import type { Column, Zone } from '#lib/contract.ts';
 	import type { Page, ShownRow } from '#lib/page.svelte.ts';
-	import { author, filePage } from '#lib/view.ts';
 	import { display, groupLabel, nameHead, phrase, sentenceCase } from '#lib/words.ts';
 	import Count from './Count.svelte';
 	import { composing } from './keys.ts';
 	import { Notice, type Outside } from './notice.svelte.ts';
-	import Picture from './Picture.svelte';
+	import Initial from './Initial.svelte';
 	import { TIMING as ANSWER } from './storyboard.ts';
 	import { unfold } from './unfold.ts';
 
@@ -51,7 +50,7 @@
 	let adding = $state(false);
 	let find = $state('');
 	let opened = $state<string | null>(null);
-	let deeper = $state<'query' | 'sources' | 'credits' | 'how' | null>(null);
+	let deeper = $state<'query' | 'sources' | 'how' | null>(null);
 	const notice = new Notice(() => outside);
 
 	const moving = $derived(!prefersReducedMotion.current);
@@ -93,7 +92,6 @@
 		return list;
 	});
 	const asked = $derived(!page.pending && view.question?.kind === 'thing' ? view.question.thing.id : null);
-	const pictured = $derived(live.filter((row) => row.image).length * 2 >= live.length && live.length > 0);
 	const offered = $derived(view.table.offered.filter((column) => column.property));
 	const found = $derived(
 		find.trim()
@@ -101,7 +99,6 @@
 			: offered.filter((column) => !column.searchOnly).slice(0, 6)
 	);
 	const sources = $derived([...new Set(live.flatMap((row) => row.cells.map((cell) => cell.source)))]);
-	const credited = $derived(live.filter((row) => row.image));
 	const left = $derived(view.change?.left.length ?? 0);
 
 	$effect(() => {
@@ -176,7 +173,7 @@
 				{:else if page.fresh.has(row.id)}
 					<span class="sr-only">Changed by your last answer.</span>
 				{/if}
-				{#if pictured}<Picture thing={row} keep />{/if}
+				<Initial label={row.label} />
 				<span class="label">
 					<a href="https://www.wikidata.org/wiki/{row.id}" target="_blank" rel="noreferrer" title="{row.description}. Open its Wikidata item."
 						>{display(row.label)}</a
@@ -403,11 +400,6 @@
 			<button type="button" class="press" aria-expanded={deeper === 'sources'} onclick={() => (deeper = deeper === 'sources' ? null : 'sources')}
 				>Sources</button
 			>
-			{#if credited.length > 0}
-				<button type="button" class="press" aria-expanded={deeper === 'credits'} onclick={() => (deeper = deeper === 'credits' ? null : 'credits')}
-					>Credits</button
-				>
-			{/if}
 			<button type="button" class="press" aria-expanded={deeper === 'how'} onclick={() => (deeper = deeper === 'how' ? null : 'how')}
 				>How it works</button
 			>
@@ -443,22 +435,6 @@
 					Names open Wikidata entries. Detail links can lead to a section with several values.
 					Check the references under the value you need. Some values have none.
 				</p>
-			</div>
-		{:else if deeper === 'credits'}
-			<div class="panel" transition:unfold>
-				<p>The pictures come from Wikimedia Commons.</p>
-				<ul class="credits">
-					{#each credited as row (row.id)}
-						<li>
-							{row.label}:
-							{#if row.credit}
-								<a href={row.credit.url} target="_blank" rel="noreferrer">{author(row.credit.author)}</a>, {row.credit.license}
-							{:else if row.image && filePage(row.image)}
-								<a href={filePage(row.image)} target="_blank" rel="noreferrer">author and license on its Commons page</a>
-							{/if}
-						</li>
-					{/each}
-				</ul>
 			</div>
 		{:else if deeper === 'how'}
 			<div class="panel" transition:unfold>
@@ -732,7 +708,7 @@
 		display: flex;
 		gap: 0.6875rem;
 		align-items: start;
-		--picture: 1.5rem;
+		--disc: 1.5rem;
 	}
 
 	.mark {
@@ -758,10 +734,6 @@
 		border-color: var(--mark);
 		background: none;
 		opacity: 0.6;
-	}
-
-	th.name .in :global(.picture) {
-		margin-block: -0.125rem;
 	}
 
 	.about {
@@ -1003,16 +975,6 @@
 		background: var(--wash);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
-	}
-
-	.credits {
-		columns: 2 14rem;
-		column-gap: 1.5rem;
-		color: var(--gray);
-	}
-
-	.credits li {
-		break-inside: avoid;
 	}
 
 	@container (width < 30rem) {

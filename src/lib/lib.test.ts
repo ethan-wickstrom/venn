@@ -365,7 +365,7 @@ describe('the fixtures', () => {
 		expect(views.some((view) => view.query)).toBe(true);
 		expect(views.some((view) => view.lists.some((list) => list.source?.size))).toBe(true);
 		expect(new Set(rows.map((row) => row.only))).toEqual(new Set([undefined, 'wikidata', 'wikipedia']));
-		expect(rows.some((row) => row.image && row.credit)).toBe(true);
+		expect(rows.some((row) => 'image' in row || 'credit' in row)).toBe(false);
 		expect(rows.some((row) => row.cells.some((cell) => cell.url?.includes('$')))).toBe(true);
 	});
 	it('keep every row as wide as the header and sorted by zone', () => {

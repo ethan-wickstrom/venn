@@ -16,7 +16,7 @@
 	import { combobox, queryOf, shown } from './combobox.ts';
 	import type { Suggestion } from '#lib/contract.ts';
 	import { composing } from './keys.ts';
-	import Picture from './Picture.svelte';
+	import Initial from './Initial.svelte';
 
 	const WAIT = 120; // ms without typing before the page asks for suggestions
 
@@ -78,7 +78,6 @@
 	const query = $derived(queryOf(box.text));
 	const list = $derived(shown(box));
 	const marked = $derived(list?.items[box.markedAt]);
-	const pictured = $derived(list?.items.some((item) => item.image) ?? false);
 
 	const fresh = (item: Suggestion): string[] =>
 		item.shared.filter((fact) => !item.description.toLowerCase().includes(fact.toLowerCase()));
@@ -185,7 +184,7 @@
 							onpointermove={() => send({ t: 'pointed', at })}
 							onclick={() => send({ t: 'picked', item })}
 						>
-							<Picture thing={item} keep={pictured} />
+							<Initial label={item.label} />
 							<span class="words">
 								<span class="name">{item.label}</span>
 								<span class="gray">{item.description}</span>
@@ -276,11 +275,7 @@
 		padding: 0.5rem 0.625rem;
 		border-radius: 0.5rem;
 		cursor: pointer;
-		--picture: 2.25rem;
-	}
-
-	li :global(.picture) {
-		border-radius: 0.375rem;
+		--disc: 2.25rem;
 	}
 
 	li[aria-selected='true'] {

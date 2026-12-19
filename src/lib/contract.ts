@@ -26,8 +26,6 @@ export interface Thing {
 	id: ItemId;
 	label: string;
 	description: string; // Wikidata's short description, e.g. "1979 film by Ridley Scott"
-	image?: string; // a thumbnail URL from Wikimedia Commons at a standard width (60 or 120 px), when the item has one
-	credit?: { author: string; license: string; url: string }; // who made the picture, its license, and its file page
 }
 
 /** One suggestion while typing a name. */

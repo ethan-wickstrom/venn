@@ -28,15 +28,4 @@ export const accepted = (view: View): boolean => view.status.phase === 'guessed'
 
 export const kept = <R extends Row>(rows: readonly R[]): R[] => rows.filter((row) => row.zone !== 'out' && row.exception !== 'dropped');
 
-/**
- * A Commons thumbnail address at another standard width. Commons serves only standard widths, so the page asks
- * for 60 px and, on dense screens, 120 px, and never for a width in between.
- */
-export const thumbnail = (url: string, width: 60 | 120 | 250): string => url.replace(/\/\d+px-/, `/${width}px-`);
-
-export function filePage(url: string): string | null {
-	const match = /\/commons\/thumb\/[0-9a-f]\/[0-9a-f]{2}\/([^/]+)\//.exec(url);
-	return match ? `https://commons.wikimedia.org/wiki/File:${match[1]}` : null;
-}
-
-export const author = (name: string): string => name.replace(/^(.+?)\1$/, '$1').replace(/\.\s*$/, '').trim();
+export const initial = (label: string) => (label.replace(/^(the|a|an)\s+/i, '').match(/[\p{L}\p{N}]/u)?.[0] ?? '·').toUpperCase();

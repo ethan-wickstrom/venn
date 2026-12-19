@@ -23,7 +23,7 @@
 	 * ───────────────────────────────────────────────────────── */
 	import { fade } from 'svelte/transition';
 	import { ASKED, AVATAR, BOX, circles, cluster, common, fill, placeFor, type Shape, type Thing } from '#lib/reading.ts';
-	import { thumbnail } from '#lib/view.ts';
+	import { initial } from '#lib/view.ts';
 	import { TUNE } from '#lib/tune.svelte.ts';
 	import Ring from './Ring.svelte';
 
@@ -126,7 +126,6 @@
 	const drop = (_node: Element) =>
 		still ? { duration: 0 } : { duration: 240, css: (t: number, u: number) => `opacity: ${t}; translate: 0 ${u * 14}px` };
 	const springy = (t: number) => 1 - Math.cos(t * Math.PI * 2.2) * Math.exp(-6 * t);
-	const initial = (label: string) => (label.replace(/^(the|a|an)\s+/i, '').match(/[\p{L}\p{N}]/u)?.[0] ?? '·').toUpperCase();
 </script>
 
 {#if shown.length > 0 || yours.length > 0}
@@ -147,9 +146,6 @@
 					/>
 				</g>
 			{/each}
-			<defs>
-				<clipPath id="{id}-round" clipPathUnits="objectBoundingBox"><circle cx="0.5" cy="0.5" r="0.5" /></clipPath>
-			</defs>
 			{#if thinking && yours.length > 0}
 				<g class="halo" style:--breath="{TUNE.halo.breath}ms" style:--low={TUNE.halo.low} style:--high={TUNE.halo.high} aria-hidden="true">
 					{#each shown.length === 0 ? HALO : HALO.slice(0, 1) as ring, index (index)}
@@ -175,19 +171,7 @@
 					<g class="thing" class:asked={thing.asked} class:refused={thing.refused} class:still class:aiming={thing.asked && aim !== null} style:transform="translate({thing.x}px, {thing.y}px)">
 						<g in:pop out:drop>
 							<circle class="disc" r={size} />
-							{#if !thing.image}
-								<text class="initial" dy="0.35em" text-anchor="middle" font-size={size * 1.05}>{initial(thing.label)}</text>
-							{:else}
-								<image
-									href={thumbnail(thing.image, 60)}
-									x={-size}
-									y={-size}
-									width={size * 2}
-									height={size * 2}
-									preserveAspectRatio="xMidYMid slice"
-									clip-path="url(#{id}-round)"
-								/>
-							{/if}
+							<text class="initial" dy="0.35em" text-anchor="middle" font-size={size * 1.05}>{initial(thing.label)}</text>
 							<circle class="ring-mark" r={size + 2.5} />
 							{#if thing.asked}
 								<text class="name" y={size + 17} text-anchor="middle">{thing.label}?</text>
@@ -249,11 +233,6 @@
 
 	.refused .initial {
 		fill: var(--gray);
-	}
-
-	.refused image {
-		opacity: 0.45;
-		filter: grayscale(1);
 	}
 
 	.refused .ring-mark {

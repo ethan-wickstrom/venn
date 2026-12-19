@@ -53,27 +53,25 @@
 	const options = $derived(closing ? ranked.filter((list) => list.key !== page.view.guess) : ranked);
 	const more = $derived(closing ? options.length : ranked.length - top.length);
 
-	const pictureOf = (id: string): string | undefined =>
-		page.named.find((thing) => thing.id === id)?.image ?? page.view.table.rows.find((row) => row.id === id)?.image;
 	const yours = $derived([
-		...page.named.map((thing) => ({ id: thing.id, label: thing.label, image: thing.image })),
+		...page.named.map((thing) => ({ id: thing.id, label: thing.label })),
 		...page.past.flatMap((entry) =>
 			entry.command.t === 'answer' && entry.command.value === 'yes'
-				? [{ id: entry.command.thing, label: entry.label, image: pictureOf(entry.command.thing) }]
+				? [{ id: entry.command.thing, label: entry.label }]
 				: []
 		)
 	]);
 	const refused = $derived(
 		page.past.flatMap((entry) =>
 			entry.command.t === 'answer' && entry.command.value === 'no'
-				? [{ id: entry.command.thing, label: entry.label, image: pictureOf(entry.command.thing) }]
+				? [{ id: entry.command.thing, label: entry.label }]
 				: []
 		)
 	);
 	const question = $derived(!page.pending && page.view.question?.kind === 'thing' ? page.view.question : null);
 	const asked = $derived(
 		question?.on
-			? { id: question.thing.id, label: question.thing.label, image: question.thing.image, on: question.on }
+			? { id: question.thing.id, label: question.thing.label, on: question.on }
 			: null
 	);
 	const confirmed = $derived(done ? (page.guess?.size ?? 0) : 0);

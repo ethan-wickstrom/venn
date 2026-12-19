@@ -9,7 +9,7 @@
 	import Naming from '#lib/ui/Naming.svelte';
 	import Preview from '#lib/ui/Preview.svelte';
 	import Aura from '#lib/ui/Aura.svelte';
-	import { accepted, thumbnail } from '#lib/view.ts';
+	import { accepted } from '#lib/view.ts';
 	import Question from '#lib/ui/Question.svelte';
 	import Shared from '#lib/ui/Shared.svelte';
 	import Reading from '#lib/ui/Reading.svelte';
@@ -52,7 +52,6 @@
 	});
 	const blank = $derived(page.named.length === 0 && !started);
 	const asking = $derived(page.view.question !== null);
-	const pictures = $derived(page.named.flatMap((thing) => (thing.image ? [thumbnail(thing.image, 60)] : [])));
 	let slow = $state(false);
 	$effect(() => {
 		if (!page.pending) {
@@ -132,7 +131,7 @@
 <main class:started>
 	<div class="cards">
 		<section class="stage" aria-label="Your list and my questions">
-			<Aura urls={pictures} {thinking} />
+			<Aura {thinking} />
 			<div class="talk">
 				<header>
 					<h1>

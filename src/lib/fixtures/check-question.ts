@@ -2,7 +2,7 @@
 import { scenes, sceneView } from './scenes.ts';
 import type { FromWorker, ToWorker } from '../contract.ts';
 import type { Page } from '../page.svelte.ts';
-import { thumbnail } from '../view.ts';
+import { initial } from '../view.ts';
 
 export async function checkQuestion(page: Page, verifyExports?: (partial: boolean) => Promise<void>) {
 	const requests: ToWorker[] = [];
@@ -62,8 +62,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		reply({ type: 'view', id: request(), view: next, done: true });
 		await until(() => !!visible('.asked') && document.querySelector('.asked h2')!.textContent!.includes(subject.label)
 			&& document.querySelector('.asked .about')?.textContent === subject.description && !!visible('.answers button'), 'Second question ready');
-		const photo = document.querySelector<HTMLImageElement>('.asked img');
-		if (subject.image && photo?.src !== thumbnail(subject.image, 120)) throw new Error('Wrong question image');
+		if (document.querySelector('.asked .initial')?.textContent !== initial(subject.label)) throw new Error('Wrong question initial');
 		const no = document.querySelectorAll<HTMLButtonElement>('.ask .answers button')[1];
 		no.dispatchEvent(new PointerEvent('pointerenter'));
 		no.click();

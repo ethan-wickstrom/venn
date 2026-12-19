@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { SITE_AGENT as AGENT, SPARQL } from '../src/lib/engine/wdqs.ts';
 
@@ -29,17 +28,6 @@ interface Term {
 	value: string;
 }
 
-interface Imageinfo {
-	query: {
-		pages?: { title: string; imageinfo?: { extmetadata?: { Artist?: Term; LicenseShortName?: Term } }[] }[];
-	};
-}
-
-interface Credit {
-	author: string;
-	license: string;
-}
-
 type Anchors = Record<string, Record<string, string>>;
 
 interface Member {
@@ -55,8 +43,6 @@ interface Thing {
 	fame: number;
 	cells: string[];
 	has: string[];
-	image?: string;
-	credit?: Credit & { url: string };
 	statements?: Anchors;
 }
 interface List {
@@ -155,10 +141,6 @@ const CATEGORIES: Record<string, string> = {
 	'moon of Jupiter': 'Moons of Jupiter'
 };
 
-const KNOWN_CREDITS: Record<string, Credit> = {
-	'Blade_Runner_box.svg': { author: 'Jialxv', license: 'CC BY-SA 4.0' }
-};
-
 let blocked = false;
 async function request(url: URL | string, init?: RequestInit) {
 	if (blocked) throw new Error('Fixture refresh paused');
@@ -232,67 +214,6 @@ async function sparql<B>(query: string): Promise<B[]> {
 
 const values = (ids: string[]) => ids.map((id) => `wd:${id}`).join(' ');
 const tail = (iri: string) => iri.split('/').pop()!;
-
-/**
- * A 60 px thumbnail address from a Commons file name. Commons serves thumbnails only at standard widths, and the
- * folder is the first characters of the MD5 of the name. Returns null for a kind of file this rule does not cover.
- */
-function thumbnail(file: string) {
-	const name = file.replaceAll(' ', '_');
-	const extension = name.split('.').pop()!.toLowerCase();
-	if (!['jpg', 'jpeg', 'png', 'gif', 'svg'].includes(extension)) return null;
-	const hash = createHash('md5').update(name).digest('hex');
-	const encoded = encodeURIComponent(name);
-	return `https://upload.wikimedia.org/wikipedia/commons/thumb/${hash[0]}/${hash.slice(0, 2)}/${encoded}/60px-${encoded}${extension === 'svg' ? '.png' : ''}`;
-}
-
-async function pictures(ids: string[]) {
-	const found = new Map<string, string>();
-	if (OFFLINE || ids.length === 0) return found;
-	try {
-		for (const binding of await sparql<{ item: Term; image: Term }>(`SELECT ?item ?image WHERE { VALUES ?item { ${values(ids)} } ?item wdt:P18 ?image }`)) {
-			const id = tail(binding.item.value);
-			if (!found.has(id)) found.set(id, decodeURIComponent(tail(binding.image.value)).replaceAll(' ', '_'));
-		}
-	} catch (error) {
-		console.error(`No pictures for this example: ${(error as Error).message}`);
-	}
-	return found;
-}
-
-const plain = (html: string) => html.replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
-
-async function credits(files: string[]) {
-	const found = new Map(Object.entries(KNOWN_CREDITS).filter(([file]) => files.includes(file)));
-	if (OFFLINE) return found;
-	for (let at = 0; at < files.length; at += 50) {
-		const batch = files.slice(at, at + 50);
-		const url = new URL('https://commons.wikimedia.org/w/api.php');
-		url.search = new URLSearchParams({
-			action: 'query',
-			format: 'json',
-			formatversion: '2',
-			prop: 'imageinfo',
-			iiprop: 'extmetadata',
-			iiextmetadatafilter: 'Artist|LicenseShortName',
-			titles: batch.map((file) => `File:${file}`).join('|')
-		}).toString();
-		const response = await request(url);
-		if (!response.ok) {
-			console.error(`Commons refused the credits request (HTTP ${response.status}). ${files.length - at} pictures have no credit.`);
-			break;
-		}
-		for (const page of ((await response.json()) as Imageinfo).query.pages ?? []) {
-			const meta = page.imageinfo?.[0]?.extmetadata;
-			if (!meta?.LicenseShortName) continue;
-			found.set(page.title.replace(/^File:/, '').replaceAll(' ', '_'), {
-				author: plain(meta.Artist?.value ?? '') || 'Unknown author',
-				license: plain(meta.LicenseShortName.value)
-			});
-		}
-	}
-	return found;
-}
 
 async function statements(ids: string[], properties: string[]) {
 	const found = new Map<string, Anchors>();
@@ -402,17 +323,8 @@ for (const example of data.examples) {
 		...offered.map((column) => column.property)
 	];
 
-	const files = await pictures([...things.keys()]);
-	const credited = await credits([...new Set(files.values())]);
 	const anchors = await statements([...things.keys()], properties);
 	for (const thing of things.values()) {
-		const file = files.get(thing.id);
-		const image = file ? thumbnail(file) : null;
-		if (file && image) {
-			thing.image = image;
-			const credit = credited.get(file);
-			if (credit) thing.credit = { ...credit, url: `https://commons.wikimedia.org/wiki/File:${encodeURIComponent(file)}` };
-		}
 		const own = anchors.get(thing.id);
 		if (own) {
 			const shown = new Set(['', ...thing.cells.flatMap((cell) => cell.split(', ')), ...thing.has.map((fact) => split(fact)?.value)]);
@@ -468,9 +380,8 @@ for (const example of data.examples) {
 
 if (blocked) throw new Error('Wikimedia is busy. Keeping the previous fixtures.');
 await writeFile(TARGET, JSON.stringify({ recorded: data.made, examples }));
-const pictured = examples.map((example) => example.things.filter((thing) => thing.image).length);
 console.log(
 	examples
-		.map((example, index) => `${example.name}: ${example.things.length} things, ${pictured[index]} with a picture`)
+		.map((example) => `${example.name}: ${example.things.length} things`)
 		.join('\n')
 );

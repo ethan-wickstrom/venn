@@ -28,7 +28,7 @@
 	import { consequence } from '#lib/words.ts';
 	import { composing } from './keys.ts';
 	import { Notice, type Outside } from './notice.svelte.ts';
-	import Picture from './Picture.svelte';
+	import Initial from './Initial.svelte';
 	import { questionCard } from './question.ts';
 	import { TIMING as ANSWER } from './storyboard.ts';
 	import { unfold } from './unfold.ts';
@@ -274,7 +274,7 @@
 							{#if whyOpen}<p class="why" id="{id}-why" transition:unfold>{shown.why}</p>{/if}
 						{/if}
 					</div>
-					{#key shown.thing.id}<Picture thing={shown.thing} large />{/key}
+					<Initial label={shown.thing.label} />
 				{:else}
 					<div class="words"><h2 id="{id}-q">{shown.text}</h2></div>
 				{/if}
@@ -456,8 +456,7 @@
 		gap: 1rem;
 		align-items: start;
 		justify-content: space-between;
-		--picture: 3rem;
-		--picture-radius: 0.5rem;
+		--disc: 3rem;
 	}
 
 	.words {
@@ -472,8 +471,7 @@
 	}
 
 	.asked.lead {
-		--picture: 4.5rem;
-		--picture-radius: 0.75rem;
+		--disc: 4.5rem;
 	}
 
 	.asked.lead h2 {
@@ -752,7 +750,7 @@
 
 		.asked,
 		.asked.lead {
-			--picture: 3.5rem;
+			--disc: 3.5rem;
 		}
 
 		.asked.lead {

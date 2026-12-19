@@ -80,13 +80,7 @@ const CODE: Record<Answer, string> = { yes: 'y', no: 'n', unsure: '' };
 const WORD: Record<Answer, string> = { yes: 'Yes', no: 'No', unsure: 'Not sure' };
 const ZONE_ORDER: Record<Zone, number> = { yours: 0, sure: 1, doubt: 2, out: 3 };
 
-const asThing = ({ id, label, description, image, credit }: Thing): Thing => ({
-	id,
-	label,
-	description,
-	...(image ? { image } : {}),
-	...(credit ? { credit } : {})
-});
+const asThing = ({ id, label, description }: Thing): Thing => ({ id, label, description });
 
 const statementUrl = (thing: RecordedThing, property: string, value: string): string => {
 	const anchors = thing.statements?.[property];

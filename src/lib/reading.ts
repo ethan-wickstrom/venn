@@ -40,7 +40,6 @@ export interface Shape {
 export interface Thing {
 	id: string;
 	label: string;
-	image?: string;
 }
 
 export interface Circle {
@@ -167,8 +166,8 @@ export function arcPath(x: number, y: number, r: number, angle: number, length: 
 	return `M ${point(from)} A ${radius.toFixed(1)} ${radius.toFixed(1)} 0 0 ${lower ? 0 : 1} ${point(to)}`;
 }
 
-export const AVATAR = 11; // the radius of an example's picture
-export const ASKED = 15; // the radius of the asked thing's picture
+export const AVATAR = 11; // the radius of an example's disc
+export const ASKED = 15; // the radius of the asked thing's disc
 const STEP = 25; // from one example's center to the next
 
 export function cluster(count: number, at: { x: number; y: number } = CENTER): { x: number; y: number }[] {

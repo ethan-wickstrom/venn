@@ -25,7 +25,7 @@
 	import type { Page } from '#lib/page.svelte.ts';
 	import { coverage, display, series } from '#lib/words.ts';
 	import Combobox from './Combobox.svelte';
-	import Picture from './Picture.svelte';
+	import Initial from './Initial.svelte';
 
 	const TIMING = {
 		chipLands: 0, // the picked thing appears as a chip
@@ -143,7 +143,7 @@
 			<ul class="chips">
 				{#each page.named as thing (thing.id)}
 					<li in:fly={{ y: CHIP.rise, duration: moving ? CHIP.land : 0, delay: TIMING.chipLands, easing: cubicOut }}>
-						<Picture {thing} eager />
+						<Initial label={thing.label} />
 						<span class="name">{display(thing.label)}</span>
 						<button type="button" class="tap" aria-label="Remove {thing.label}" onclick={() => page.unname(thing.id)}>
 							<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M3 3l6 6m0-6l-6 6" /></svg>
@@ -300,18 +300,12 @@
 		align-items: center;
 		gap: 0.25rem;
 		min-block-size: 2.375rem;
-		padding: 0.125rem 0.125rem 0.125rem 0.875rem;
+		padding: 0.125rem 0.125rem 0.125rem 0.25rem;
 		border-radius: 0.75rem;
 		background: var(--card);
 		box-shadow: var(--lift-small);
 		cursor: default;
-		--picture: 1.875rem;
-		--picture-radius: 0.5rem;
-	}
-
-	.chips li:has(:global(.picture)) {
-		padding-inline-start: 0.25rem;
-		gap: 0.5rem;
+		--disc: 1.875rem;
 	}
 
 	.name {
