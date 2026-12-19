@@ -58,13 +58,11 @@
 
 	let {
 		page,
-		docked = $bindable(0),
 		onmissing,
 		onnotquite,
 		outside
 	}: {
 		page: Page;
-		docked?: number;
 		onmissing: () => void;
 		onnotquite: () => void;
 		outside: Outside;
@@ -109,6 +107,19 @@
 	const moving = $derived(!prefersReducedMotion.current);
 	const docks = new MediaQuery('(width < 60em) and (height >= 40em)');
 	const flatReveal = untrack(() => docks.current);
+	let height = $state(0);
+	$effect(() => {
+		if (!shown || !docks.current || !height) return;
+		const root = document.documentElement;
+		root.style.setProperty('--stuck-bottom', `${height}px`);
+		// A growing answer hint can cover a control that already has keyboard focus.
+		const focus = document.activeElement;
+		if (focus?.matches(':focus-visible') && !focus.closest('.ask')) {
+			const { top, bottom } = focus.getBoundingClientRect();
+			if (top < innerHeight && bottom > innerHeight - height) focus.scrollIntoView({ block: 'nearest' });
+		}
+		return () => root.style.removeProperty('--stuck-bottom');
+	});
 	const number = $derived(page.asked + 1);
 	const accepted = $derived(acceptedIn(page.view));
 	const change = $derived(page.view.status.partial ? null : page.view.change);
@@ -240,7 +251,7 @@
 	{@attach arrive({ index: 1, flat: flatReveal })}
 >
 	{#if shown}
-		<div class="ask" class:waiting={hidden} bind:clientHeight={docked} style:--out="{TEXT.out}ms" style:--in="{TEXT.in}ms" style:--shift="{TEXT.shift}px">
+		<div class="ask" class:waiting={hidden} bind:offsetHeight={height} style:--out="{TEXT.out}ms" style:--in="{TEXT.in}ms" style:--shift="{TEXT.shift}px">
 			<p class="caption count" aria-hidden="true">
 				<span class="here"></span>{shown.kind === 'closing' ? 'Last question' : `Question ${number}`}
 			</p>
@@ -725,6 +736,9 @@
 	@media (width < 60em) and (height >= 40em) {
 		.ask:not(.done) {
 			position: fixed;
+			grid-template-rows: auto minmax(0, 1fr);
+			max-block-size: 60dvh;
+			overflow-y: auto;
 			z-index: 2;
 			inset-inline: 0;
 			inset-block-end: 0;
@@ -741,8 +755,17 @@
 			--picture: 3.5rem;
 		}
 
+		.asked.lead {
+			overflow-y: auto;
+		}
+
 		.asked.lead h2 {
 			font-size: 1.5rem;
+		}
+
+		/* Grow the hint above the buttons so it can't move its own hover target. */
+		.ask:not(.done) .answers {
+			order: 1;
 		}
 
 		.answers {

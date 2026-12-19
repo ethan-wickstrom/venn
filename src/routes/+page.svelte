@@ -24,7 +24,6 @@
 	let others = $state(false);
 	let missing = $state(false);
 	let notQuite = $state(false);
-	let docked = $state(0);
 	let summary = $state('');
 	let spoken = $state('');
 	let lastSpoken = '';
@@ -98,10 +97,6 @@
 		});
 	});
 
-	$effect(() => {
-		document.documentElement.style.setProperty('--stuck-bottom', `${asking ? docked : 0}px`);
-	});
-
 	const RESTARTED = 'Started over. Undo is beside the opening line.';
 	function startOver() {
 		page.restart();
@@ -156,7 +151,7 @@
 					closed={accepted(page.view)}
 				/>
 				{#if started}
-					<Question bind:this={question} {page} bind:docked onmissing={askMissing} onnotquite={showOthers} {outside} />
+					<Question bind:this={question} {page} onmissing={askMissing} onnotquite={showOthers} {outside} />
 				{/if}
 			</div>
 		</section>
@@ -207,7 +202,7 @@
 		--top: clamp(0.5rem, 3.5vh, 2rem);
 		max-inline-size: 96rem;
 		margin-inline: auto;
-		padding: var(--top) var(--edge) 1rem;
+		padding: var(--top) var(--edge) calc(1rem + var(--stuck-bottom, 0px));
 	}
 
 	.cards {

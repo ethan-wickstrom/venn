@@ -64,14 +64,14 @@
 	type Item =
 		| { kind: 'group'; key: string; zone: Zone; count: number }
 		| { kind: 'row'; key: string; row: ShownRow }
-		| { kind: 'more'; key: string; count: number };
+		| { kind: 'more'; key: string; count: number; first: string };
 	const MAYBE = { shown: 8 };
 	let allMaybe = $state(false);
 	const items = $derived.by(() => {
 		const list: Item[] = [];
 		let zone: Zone | null = null;
 		let inGroup = 0;
-		let hidden = 0;
+		let more: Extract<Item, { kind: 'more' }> | undefined;
 		const sorted = [...rows].sort((a, b) => ORDER[a.zone] - ORDER[b.zone]);
 		sorted.forEach((row, index) => {
 			if (row.zone !== zone) {
@@ -82,13 +82,13 @@
 			}
 			const keep = row.zone !== 'doubt' || allMaybe || row.leaving || inGroup < MAYBE.shown || row.id === asked || page.fresh.has(row.id);
 			if (keep) list.push({ kind: 'row', key: row.id, row });
-			else hidden += 1;
+			else {
+				more ??= { kind: 'more', key: 'more-doubt', count: 0, first: row.id };
+				more.count += 1;
+			}
 			if (!row.leaving) inGroup += 1;
 			const last = index === sorted.length - 1 || sorted[index + 1].zone !== row.zone;
-			if (last && row.zone === 'doubt' && hidden > 0) {
-				list.push({ kind: 'more', key: 'more-doubt', count: hidden });
-				hidden = 0;
-			}
+			if (last && row.zone === 'doubt' && more) list.push(more);
 		});
 		return list;
 	});
@@ -131,6 +131,13 @@
 			clearTimeout(sweep);
 		};
 	});
+
+	async function showMore(event: MouseEvent, first: string) {
+		allMaybe = true;
+		if (event.detail !== 0) return;
+		await tick();
+		body?.querySelector<HTMLAnchorElement>(`tr[data-id="${first}"] th a`)?.focus();
+	}
 
 	function addColumn(column: Column | undefined) {
 		if (!column?.property) return;
@@ -364,7 +371,7 @@
 						</th>
 					{:else if item.kind === 'more'}
 						<td colspan={columns.length + 1}>
-							<button type="button" class="showmore tap" onclick={() => (allMaybe = true)}
+							<button type="button" class="showmore tap" onclick={(event) => showMore(event, item.first)}
 								>Show {item.count.toLocaleString('en')} more<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"
 									><path d="M3 4.5l3 3 3-3" /></svg
 								></button

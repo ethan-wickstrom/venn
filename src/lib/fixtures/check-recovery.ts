@@ -6,9 +6,7 @@ import { download, until } from './check-draft.ts';
 const list = 'P361/P279*=Q3203';
 
 // One fresh dev page per run. See engine/README.md for permissions and the recovery contract.
-export async function checkRecovery(page: Page, outcome: 'partial' | 'recovered') {
-	const partial = outcome === 'partial';
-	const gap = partial ? 'list' : undefined;
+export function beginRecovery(page: Page, outcome: 'partial' | 'recovered') {
 	const requests: Extract<ToWorker, { type: 'session' }>[] = [];
 	const replies: Extract<FromWorker, { type: 'view' }>[] = [];
 	const errors: string[] = [];
@@ -33,6 +31,18 @@ export async function checkRecovery(page: Page, outcome: 'partial' | 'recovered'
 			stop: () => worker.terminate()
 		};
 	};
+	try {
+		page.start({ t: 'session', commands: [{ t: 'name', id: 'Q3123' }, { t: 'name', id: 'Q3143' }], labels: {} });
+	} finally {
+		engine.spawn = spawn;
+	}
+	return { requests, replies, pending, errors, worker };
+}
+
+export async function checkRecovery(page: Page, outcome: 'partial' | 'recovered') {
+	const partial = outcome === 'partial';
+	const gap = partial ? 'list' : undefined;
+	const { requests, replies, pending, errors, worker } = beginRecovery(page, outcome);
 	const trace = () => replies.map(({ id, done, view }) => [id, view.status.phase, done, view.status.partial, view.guess, view.question?.kind]);
 	function check(condition: boolean, message: string) {
 		if (!condition || errors.length) throw new Error(JSON.stringify({ message, errors, requests, pending, replies: trace(), shown: page.status.phase }));
@@ -46,7 +56,6 @@ export async function checkRecovery(page: Page, outcome: 'partial' | 'recovered'
 		check(!!document.querySelector('.warning')?.checkVisibility() === partial, `Wrong warning at ${selector}`);
 	}
 	try {
-		page.start({ t: 'session', commands: [{ t: 'name', id: 'Q3123' }, { t: 'name', id: 'Q3143' }], labels: {} });
 		await ready(4, '.ask:not(.waiting) .answers:not([inert]) button');
 		check(pending.length === 2 && pending.every(Boolean), 'Committed an inconclusive result');
 		const [initial, retry] = requests;
@@ -81,7 +90,6 @@ export async function checkRecovery(page: Page, outcome: 'partial' | 'recovered'
 		check(csv === rows.map((row) => row.join(',')).join('\r\n'), `Wrong CSV: ${csv}`);
 		return { outcome, requests, pending, replies: trace(), tsv, csv };
 	} finally {
-		engine.spawn = spawn;
 		worker.terminate();
 	}
 }
