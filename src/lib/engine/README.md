@@ -8,9 +8,10 @@ Import `createSession` from `./index.ts` and make one session per worker.
 
 ```js
 import { createSession } from './engine/index.ts';
+import { queryPacer } from './engine/wdqs.ts';
 
 // What the engine does outside itself. It reaches for none of these on its own.
-const platform = { fetch: (...request) => fetch(...request), wait: (ms) => new Promise((go) => setTimeout(go, ms)) };
+const platform = { beforeQuery: queryPacer(), fetch: (...request) => fetch(...request), wait: (ms) => new Promise((go) => setTimeout(go, ms)) };
 const session = createSession(platform, { titleOf, theData }); // both from ../data/titles.ts
 for await (const view of session.run(commands)) show(view); // the last View is final
 const suggestions = await session.search('Ali', ['Q184843']);
@@ -39,7 +40,13 @@ The page may set two options.
 - `titleOf` is the page's function for list titles. Without it the engine uses its own simpler wording.
 - `theData` says which names take "the", from the page's titles data. Without it the engine goes by the name's last word.
 
-`session.ts` sets `SITE_AGENT`, a concurrency limit of three for queued reads, and `ENDPOINTS` in fallback order. Check query compatibility and response times against the [migration guide](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/WDQS_backend_update/Migrate) before changing that order. A timeout ends that query attempt. Rate limits pause the affected host.
+### Source and request boundaries
+
+Use the [WDQS v2](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/WDQS_backend_update/Migrate) main graph for both inference and exported queries. Do not retry on a different graph: the [scholarly split](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/WDQS_graph_split) affects which entities and paths exist. A missing edge is not evidence against a real-world relationship. `wdt:` reads best-rank values without qualifiers. The list-rule query separately joins P360/P4224 statements and qualifiers. Wikipedia category membership is editorial evidence, not a Wikidata edge.
+
+The live worker spaces query starts by 350 ms and shares three slots between inference and queued Action API reads. This limits one worker, not an IP or multiple tabs. The deadline starts after pacing. Cancelling a view detaches the subscriber; other views can share the underlying read. A 429 or 503 pauses that host, using Retry-After when visible and five seconds otherwise. A timeout ends that attempt. Autocomplete separately combines Wikipedia prefix and disambiguation results with Wikidata `wbsearchentities`. REST item search and prefix suggestions have distinct ranking and payloads.
+
+Before release, recheck [limits and response codes](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/API), browser preflight with `Api-User-Agent`, and a two-ID query for labels and a known path. Check that an unavailable service still reports gaps through confirmation and export. Offline replays accept historical v1 answers for identical query text; they do not validate v2 coverage. Recording uses the real endpoint and can generate substantial traffic. Do not run it as a routine test.
 
 ## What each command does
 
@@ -77,7 +84,7 @@ Limits on counts and seed selection bound the search. A category and a rule with
 - Rows the person dropped stay in `table.rows` with the zone `out` and the exception `dropped`, so the page can show them and undo the drop. Every other `out` row is left off.
 - A column's `label` is in the person's words, e.g. "Release year", and its `note` is Wikidata's name for the property, e.g. "publication date". A typed column shows one value per cell, the earliest year or the first value Wikidata gives. `note` is a new optional field in `../contract.ts`.
 - Every row and every question has a name. The engine reads names before it shows them, in English, else the name Wikidata keeps for every language, else the English Wikipedia title. It never asks about a thing with no Wikipedia article in any language.
-- `query` holds the SPARQL that rebuilds the guessed table, with a link that opens it on query.wikidata.org.
+- `query` holds the SPARQL that rebuilds the guessed table, with a link that opens it on query-next.wikidata.org.
 
 ## How it decides
 

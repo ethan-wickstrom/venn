@@ -35,7 +35,7 @@ it.each([500, 501])('checks question membership across the enumeration budget (t
 				: { x: entity(id), p: { value: 'http://www.wikidata.org/prop/direct/P31' }, v: entity(v) });
 		});
 		return Response.json({ results: { bindings } });
-	} }, { endpoints: ['https://example.org'] }));
+	} }));
 	const members = (f: Fact) => {
 		if (f.kind !== 'item') throw Error('Expected class');
 		return groups.get(f.v)!;
@@ -90,7 +90,7 @@ it.each([500, 501])('checks question membership across the enumeration budget (t
 
 it('still considers categories and reports their failures when statements have no overlap', async () => {
 	const ids = ['Q1', 'Q2'];
-	const reader = createReader(createClient({ fetch: async () => Response.json({ results: { bindings: [] } }), wait: async () => {} }, { endpoints: ['https://example.org'] }));
+	const reader = createReader(createClient({ fetch: async () => Response.json({ results: { bindings: [] } }), wait: async () => {} }));
 	const members = [...ids, 'Q3', 'Q4'];
 	const looks = async () => new Map(ids.map((id) => [id, { title: id, named: true, label: id, description: '', fame: 1 }]));
 	const category = { title: 'Category:Test cases', url: '', members };

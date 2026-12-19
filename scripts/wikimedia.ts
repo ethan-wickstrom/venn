@@ -5,10 +5,11 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream as WebStream } from 'node:stream/web';
 
-export const ENDPOINTS = ['https://query.wikidata.org/sparql', 'https://query-next.wikidata.org/sparql'];
-export const USER_AGENT = 'course-project-titles/1.0 (builds list title templates; at most 2 parallel requests)';
-const IN_FLIGHT = 2;
-const DEADLINE_MS = 75_000; // both services stop a query at 60 s
+import { queryPacer, SITE_AGENT as USER_AGENT, SPARQL } from '../src/lib/engine/wdqs.ts';
+
+const pace = queryPacer();
+const IN_FLIGHT = 1;
+const DEADLINE_MS = 75_000;
 
 export const PREFIXES = `PREFIX wd: <http://www.wikidata.org/entity/>
 PREFIX wdt: <http://www.wikidata.org/prop/direct/>
@@ -64,20 +65,19 @@ async function complete(file: string) {
 	} finally { await handle.close(); }
 }
 
-async function post(endpoint: string, query: string, file: string): Promise<Posted> {
-	const body = new URLSearchParams({ query });
-	if (endpoint.includes('query-next')) body.set('timeout', '60s');
+async function post(query: string, file: string): Promise<Posted> {
+	const body = new URLSearchParams({ query, timeout: '60s' });
 	let res: Response;
 	try {
-		res = await fetch(endpoint, {
+		res = await fetch(SPARQL, {
 			method: 'POST', body, signal: AbortSignal.timeout(DEADLINE_MS),
 			headers: { 'User-Agent': USER_AGENT, Accept: 'text/tab-separated-values' },
 		});
 	} catch (error) { return { why: (error as Thrown).name === 'TimeoutError' ? 'timeout' : String((error as Thrown).cause?.code ?? (error as Thrown).message) }; }
-	if (res.status === 429) { await res.body?.cancel(); return { wait: retryAfter(res.headers.get('retry-after')) }; }
+	if (res.status === 429 || res.status === 503) { await res.body?.cancel(); return { wait: retryAfter(res.headers.get('retry-after')) }; }
 	if (res.status !== 200) {
 		const text = (await res.text().catch(() => '')).slice(0, 300).replace(/\s+/g, ' ');
-		return { why: `${res.status} ${text}`, fatal: res.status === 400 };
+		return { why: `${res.status} ${text}`, fatal: res.status < 500 || res.status === 504 };
 	}
 	const part = file + '.part';
 	try { await pipeline(Readable.fromWeb(res.body as WebStream), createWriteStream(part)); }
@@ -93,21 +93,14 @@ export async function fetchTsv(dir: string, name: string, query: string): Promis
 	await mkdir(dir, { recursive: true });
 	await acquire();
 	try {
-		const said: string[] = [];
-		for (let round = 0; round < 2; round++) {
-			for (const endpoint of ENDPOINTS) {
-				for (let attempt = 0; attempt < 6; attempt++) {
-					const r = await post(endpoint, PREFIXES + query, file);
-					if (r === 'ok') return file;
-					if (r.wait !== undefined) { await sleep(1000 * (r.wait ?? 5 * 2 ** attempt) + Math.random() * 1000); continue; }
-					said.push(`${new URL(endpoint).host}: ${r.why}`);
-					if (r.fatal) return new Error(`${name}: ${said.join(' | ')}`);
-					break;
-				}
-			}
-			await sleep(5000);
+		for (let attempt = 0; ; attempt++) {
+			await pace();
+			const r = await post(PREFIXES + query, file);
+			if (r === 'ok') return file;
+			if (r.fatal) return new Error(`${name}: ${r.why}`);
+			if (!attempt || r.wait !== undefined) await sleep(1000 * (r.wait || 5));
+			if (attempt) return new Error(`${name}: ${r.why ?? 'query service busy'}`);
 		}
-		return new Error(`${name}: ${said.join(' | ')}`);
 	} finally { release(); }
 }
 

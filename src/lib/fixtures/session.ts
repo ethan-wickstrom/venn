@@ -1,3 +1,4 @@
+import { WDQS } from '../engine/wdqs.ts';
 import type {
 	Answer,
 	Cell,
@@ -436,7 +437,7 @@ function still(commands: Command[]): View {
 		question,
 		table: { columns, rows, offered, more: moved ? 0 : state.more },
 		change: null,
-		query: settled ? { sparql, url: `https://query.wikidata.org/#${encodeURIComponent(sparql)}` } : null
+		query: settled ? { sparql, url: `${WDQS}/#${encodeURIComponent(sparql)}` } : null
 	};
 }
 

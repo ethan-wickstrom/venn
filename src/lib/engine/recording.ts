@@ -5,7 +5,7 @@ export interface Answer {
 
 export function request(input: RequestInfo | URL, init?: RequestInit) {
 	const query = init?.body instanceof URLSearchParams ? init.body.get('query') : null;
-	return { query, key: query === null ? `GET ${String(input)}` : `POST ${String(input)}\n${query}` };
+	return { query, key: query === null ? `GET ${String(input)}` : `SPARQL\n${query}` };
 }
 
 // A SELECT's answer is kept as its variables and one array per row, about a third of the size Wikidata sends.
@@ -21,5 +21,5 @@ const unpack = ({ vars, rows }: ReturnType<typeof pack>) => ({
 
 export function replay(key: string, { status, body }: Answer) {
 	if (body === null) return new Response(null, { status });
-	return Response.json(key.startsWith('POST') ? unpack(body as ReturnType<typeof pack>) : body, { status });
+	return Response.json(key.startsWith('SPARQL\n') ? unpack(body as ReturnType<typeof pack>) : body, { status });
 }

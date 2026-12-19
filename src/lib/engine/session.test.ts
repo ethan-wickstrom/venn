@@ -8,8 +8,9 @@ import { READ_STAGES, type Command, type View } from '../contract.ts';
 import { theData, titleOf } from '../data/titles.ts';
 import { tableText, toCsv, toTsv } from '../export.ts';
 import { accepted } from '../view.ts';
-import { createSession, ENDPOINTS, type Platform } from './index.ts';
+import { createSession, type Platform } from './index.ts';
 import { pack, replay, request, type Answer } from './recording.ts';
+import { queryPacer, SITE_AGENT, SPARQL } from './wdqs.ts';
 
 const FILE = new URL('./session.recorded.json', import.meta.url);
 const RECORDING = process.env.RECORD === '1';
@@ -29,7 +30,7 @@ async function played<T>(scenario: (platform: Platform) => Promise<T>): Promise<
 			if (!answers[key]) {
 				missed.push(key);
 				if (!RECORDING) throw new Error(`not in the recording: ${key.slice(0, 200)}`);
-				const live = await fetch(input, { ...init, headers: { ...init?.headers, 'User-Agent': 'list-guessing-site/0.1 (course project; engine tests)' } });
+				const live = await fetch(input, { ...init, headers: { ...init?.headers, 'User-Agent': SITE_AGENT } });
 				// A busy service is asked again, so only what it says in the end is kept. A refusal is an answer, and is kept.
 				if (live.status === 429 || live.status === 503) return live;
 				const json = live.ok ? await live.json() : null;
@@ -41,6 +42,7 @@ async function played<T>(scenario: (platform: Platform) => Promise<T>): Promise<
 			return replay(key, answers[key]);
 		};
 		const platform: Platform = {
+			beforeQuery: RECORDING ? queryPacer() : undefined,
 			fetch: (input, init) => {
 				const asked = ask(input, init);
 				flying.add(asked);
@@ -207,12 +209,11 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 
 	it('tells each of two runs at once what a failing service did while it ran', async () => {
 		const [first, second] = await played((platform) => {
-			// Wikidata's first service refuses every query, and its second answers as the first is recorded to.
+			// Refuse optional column discovery while preserving the question.
 			const failing: Platform = {
 				...platform,
 				fetch: (input, init) => {
-					if (!ENDPOINTS.includes(String(input))) return platform.fetch(input, init);
-					return String(input) === ENDPOINTS[0] ? Promise.resolve(new Response(null, { status: 500 })) : platform.fetch(ENDPOINTS[0]!, init);
+					return request(input, init).query?.includes('SELECT ?p ?type') ? Promise.resolve(new Response(null, { status: 500 })) : platform.fetch(input, init);
 				}
 			};
 			const session = engine(failing);
@@ -233,7 +234,7 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		let onTheirWay = 0;
 		const fetch: Platform['fetch'] = (input, init) => {
 			const query = init?.body instanceof URLSearchParams ? (init.body.get('query') ?? '') : '';
-			if (!ENDPOINTS.includes(String(input)) || !(services.down || (services.flaky && third(String(init?.body))) || (services.only !== null && query.includes(services.only)))) {
+			if (String(input) !== SPARQL || !(services.down || (services.flaky && third(String(new URLSearchParams({ query })))) || (services.only !== null && query.includes(services.only)))) {
 				onTheirWay++;
 				return platform.fetch(input, init).finally(() => onTheirWay--);
 			}
@@ -252,7 +253,7 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 			services.pauses.push({ ms, end: () => { end(); return over; } });
 			return over;
 		};
-		return { services, session: engine({ fetch, wait }), idle };
+		return { services, session: engine({ ...platform, fetch, wait }), idle };
 	}
 	const quiet = (view: View): View => ({ ...view, status: { ...view.status, slow: undefined } });
 	const last = async (run: AsyncIterable<View>) => (await viewsOf(run)).at(-1)!;
@@ -275,6 +276,7 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 			const confirmed = await last(session.run(commands));
 			expect(accepted(confirmed)).toBe(true);
 			expect(confirmed.guess).toBe(category);
+			expect(confirmed.query?.url).toBe(`https://query-next.wikidata.org/#${encodeURIComponent(confirmed.query!.sparql)}`);
 			expect(confirmed.table.rows.map((row) => row.id).sort()).toEqual(['Q3123', 'Q3134', 'Q3143', 'Q3169']);
 			expect(confirmed.status.partial).toBe('list');
 			await idle();

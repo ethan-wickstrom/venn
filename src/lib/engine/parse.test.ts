@@ -30,7 +30,6 @@ describe('parsing what the network sends', () => {
 });
 
 describe('the engine’s requests with answers that do not parse', () => {
-	const ENDPOINTS = ['https://query.wikidata.org/sparql', 'https://qlever.dev/api/wikidata'];
 	type Reply = { status: number; retryAfter?: string; json?: unknown } | Error;
 	function scripted(reply: (url: string, nth: number) => Reply) {
 		const asked: string[] = [];
@@ -48,19 +47,21 @@ describe('the engine’s requests with answers that do not parse', () => {
 		return { platform, asked, waited };
 	}
 
-	it('takes a SELECT answer that is not one to the next service', async () => {
-		const { platform, asked } = scripted((url) => ({ status: 200, json: { results: { bindings: [{ n: { value: url === ENDPOINTS[0] ? 39 : '39' } }] } } }));
-		expect(await createClient(platform, { endpoints: ENDPOINTS }).sparql('SELECT ?n {}')).toEqual([{ n: '39' }]);
-		expect(asked).toEqual(ENDPOINTS);
+	it('rejects malformed bindings without caching them as empty results', async () => {
+		const { platform, asked } = scripted((_, n) => ({ status: 200, json: { results: { bindings: [{ n: { value: n ? '39' : 39 } }] } } }));
+		const client = createClient(platform);
+		expect(await client.sparql('SELECT ?n {}')).toBeInstanceOf(Error);
+		expect(asked).toHaveLength(1);
+		expect(await client.sparql('SELECT ?n {}')).toEqual([{ n: '39' }]);
 	});
 
 	it('returns an Error for an answer that does not parse or is not JSON, and asks only once', async () => {
 		const { platform, asked } = scripted(() => ({ status: 200, json: { title: 5 } }));
-		const got = await createClient(platform, { endpoints: ENDPOINTS }).get('https://en.wikipedia.org/w/api.php?action=query', object({ title: text }));
+		const got = await createClient(platform).get('https://en.wikipedia.org/w/api.php?action=query', object({ title: text }));
 		expect(wrong(got)).toBe('title is not text');
 		expect(asked).toHaveLength(1);
 		const notJson = scripted(() => ({ status: 200, json: new SyntaxError('Unexpected token <') }));
-		expect(await createClient(notJson.platform, { endpoints: ENDPOINTS }).get('https://en.wikipedia.org/w/api.php?action=query', object({ title: text }))).toBeInstanceOf(Error);
+		expect(await createClient(notJson.platform).get('https://en.wikipedia.org/w/api.php?action=query', object({ title: text }))).toBeInstanceOf(Error);
 		expect(notJson.asked).toHaveLength(1);
 	});
 });

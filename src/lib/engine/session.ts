@@ -1,5 +1,6 @@
 import { cache } from './cache.ts';
 import { createClient } from './net.ts';
+import { SITE_AGENT } from './wdqs.ts';
 import { createReader } from './wikidata.ts';
 import { buildSpace, membershipOf } from './space.ts';
 import { decide } from './decide.ts';
@@ -44,13 +45,10 @@ export interface EngineSession {
 	search(text: string, named: string[]): Promise<Suggestion[]>;
 }
 
-export const ENDPOINTS = ['https://query.wikidata.org/sparql', 'https://query-next.wikidata.org/sparql', 'https://qlever.dev/api/wikidata'];
-export const SITE_AGENT = 'ListGuessingCourseProject/0.1 (https://github.com/ethan-wickstrom)';
-
 export function createSession(platform: Platform, options: SessionOptions = {}): EngineSession {
 	const { titleOf = null, theData = null } = options;
 	const hearing = new Set<(text: string, recovered: boolean) => void>();
-	const client = createClient(platform, { endpoints: ENDPOINTS, headers: { 'Api-User-Agent': SITE_AGENT }, parallel: 3, onSlow: (text, recovered = false) => { for (const hear of hearing) hear(text, recovered); } });
+	const client = createClient(platform, { headers: { 'Api-User-Agent': SITE_AGENT }, parallel: 3, onSlow: (text, recovered = false) => { for (const hear of hearing) hear(text, recovered); } });
 	const read = createReader(client);
 	const spaces = new Map<string, SpaceEntry>();
 	const worked = new WeakMap<Space, Worked>();

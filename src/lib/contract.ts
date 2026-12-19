@@ -116,7 +116,7 @@ export interface Status {
 	/** Known coverage limits that repeating the same successful read cannot fix. */
 	limit?: { kind: 'unmatched'; articles: number } | { kind: 'sample'; loaded: number; total: number };
 	note: string; // what the site is doing, with real counts, e.g. "Reading 214 facts about Alien."
-	slow?: string; // set when a query service is slow or failed, e.g. "query.wikidata.org did not answer, trying QLever"
+	slow?: string; // temporary network or recovery notice
 	/** While reading, the step and the counts so far, so the page can log the work as it happens. */
 	read?: { stage: ReadStage; facts: number; things: number; lists: number };
 }

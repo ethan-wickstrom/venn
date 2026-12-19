@@ -5,8 +5,10 @@
 import { fragmentParam, openingOf, type Opening } from './address.ts';
 import type { Platform } from './engine/index.ts';
 import type { Session } from './serve.ts';
+import { queryPacer } from './engine/wdqs.ts';
 
 const platform: Platform = {
+	beforeQuery: queryPacer(),
 	fetch: (...request) => fetch(...request),
 	wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 };

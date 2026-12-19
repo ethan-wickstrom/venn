@@ -475,7 +475,7 @@
 					whether the table is your whole list.
 				</p>
 				<p>
-					Your browser reads Wikidata, Wikipedia and Wikimedia Commons. It may also use a copy of Wikidata at qlever.dev.
+					Your browser reads Wikipedia and Wikidata. List queries use Wikidata’s main graph, which excludes many scholarly articles.
 					A shared link saves your examples and answers. The list can change when it’s looked up again.
 				</p>
 			</div>

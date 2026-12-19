@@ -9,6 +9,7 @@ import type { Fact } from './engine/facts.ts';
 import { fold } from './engine/fold.ts';
 import { createClient, TooSlow, type Platform } from './engine/net.ts';
 import { createReader } from './engine/wikidata.ts';
+import { SPARQL } from './engine/wdqs.ts';
 import { tableText, toCsv, toTsv } from './export.ts';
 import { scenes, sceneView } from './fixtures/scenes.ts';
 import { createSession, viewOf } from './fixtures/session.ts';
@@ -116,7 +117,6 @@ describe('the engine’s reading of the commands', () => {
 });
 
 describe('the engine’s requests', () => {
-	const ENDPOINTS = ['https://query.wikidata.org/sparql', 'https://qlever.dev/api/wikidata'];
 	const rows = { results: { bindings: [{ n: { value: '39' } }] } };
 	type Reply = { status: number; retryAfter?: string; json?: unknown } | Error;
 	function scripted(reply: (url: string, nth: number, query: string) => Reply) {
@@ -137,9 +137,9 @@ describe('the engine’s requests', () => {
 
 	it('waits as long as a busy service asks, then asks it again', async () => {
 		const { platform, asked, waited } = scripted((_, nth) => (nth === 0 ? { status: 429, retryAfter: '2' } : { status: 200, json: rows }));
-		expect(await createClient(platform, { endpoints: ENDPOINTS }).sparql('SELECT ?n {}')).toEqual([{ n: '39' }]);
+		expect(await createClient(platform).sparql('SELECT ?n {}')).toEqual([{ n: '39' }]);
 		expect(waited).toEqual([2000]);
-		expect(asked).toEqual([ENDPOINTS[0], ENDPOINTS[0]]);
+		expect(asked).toEqual([SPARQL, SPARQL]);
 	});
 	it.each([
 		{ status: 429, delay: 5000 },
@@ -150,7 +150,7 @@ describe('the engine’s requests', () => {
 		const { platform, asked } = scripted((_, n) => n ? { status: 200, json: {} } : reply);
 		const resume = Promise.withResolvers<void>();
 		const waits: number[] = [];
-		const client = createClient({ ...platform, wait: (ms) => { waits.push(ms); return resume.promise; } }, { endpoints: ENDPOINTS });
+		const client = createClient({ ...platform, wait: (ms) => { waits.push(ms); return resume.promise; } });
 		const url = 'https://www.wikidata.org/w/api.php';
 		expect(await client.api({ search: 'Io' }, () => true)).toBeInstanceOf(Error);
 		expect(await client.get(url, () => true)).toBeInstanceOf(Error);
@@ -170,7 +170,7 @@ describe('the engine’s requests', () => {
 		const { platform } = scripted((url, _, query) => ({ status: 200, json: query
 			? { results: { bindings: [binding] } }
 			: url.includes('wikipedia.org') ? { query: { pages: [page] } } : { search: [] } }));
-		const reader = createReader(createClient(platform, { endpoints: ENDPOINTS }));
+		const reader = createReader(createClient(platform));
 		expect(await reader.searchNames('Io')).toEqual([{ id: 'Q3123', label: 'Io', description: '' }]);
 		const look = (await reader.looks(['Q3123'])).get('Q3123');
 		expect(look?.label).toBe('Io');
@@ -178,7 +178,7 @@ describe('the engine’s requests', () => {
 	});
 	it('honors maxlag in an HTTP success and retries only once', async () => {
 		const { platform, waited, asked } = scripted(() => ({ status: 200, json: { error: { code: 'maxlag' } } }));
-		const client = createClient(platform, { endpoints: ENDPOINTS });
+		const client = createClient(platform);
 		expect(await client.get('https://www.wikidata.org/w/api.php', () => [])).toBeInstanceOf(Error);
 		expect(asked).toHaveLength(2);
 		expect(waited).toEqual([5000, 5000]);
@@ -186,46 +186,48 @@ describe('the engine’s requests', () => {
 	it('pauses the whole rate-limited host without blocking unrelated reads', async () => {
 		const { platform, asked } = scripted((_, n) => n ? { status: 200, json: rows } : { status: 429, retryAfter: '60' });
 		const resume = Promise.withResolvers<void>();
-		const client = createClient({ ...platform, wait: () => resume.promise }, { endpoints: ENDPOINTS });
+		const client = createClient({ ...platform, wait: () => resume.promise });
 		await client.sparql('first');
 		await client.sparql('second');
-		expect(asked).toEqual([...ENDPOINTS, ENDPOINTS[1]]);
+		const other = 'https://en.wikipedia.org/w/api.php';
+		expect(await client.get(other, () => true)).toBe(true);
+		expect(asked).toEqual([SPARQL, other]);
 		resume.resolve();
 	});
-	it('takes a refused query to the next service and says so', async () => {
+	it('reports a refused query without switching graphs', async () => {
 		const said: string[] = [];
-		const { platform, asked } = scripted((url) => (url === ENDPOINTS[0] ? { status: 500 } : { status: 200, json: rows }));
-		const client = createClient(platform, { endpoints: ENDPOINTS, onSlow: (text) => said.push(text) });
-		expect(await client.sparql('SELECT ?n {}')).toEqual([{ n: '39' }]);
-		expect(asked).toEqual(ENDPOINTS);
-		expect(said.at(-1)).toBe('Wikidata’s query service didn’t answer, so I asked QLever’s copy of Wikidata.');
+		const { platform, asked } = scripted((url) => (url === SPARQL ? { status: 500 } : { status: 200, json: rows }));
+		const client = createClient(platform, { onSlow: (text) => said.push(text) });
+		expect(await client.sparql('SELECT ?n {}')).toBeInstanceOf(Error);
+		expect(asked).toEqual([SPARQL]);
+		expect(said.at(-1)).toContain('One lookup failed');
 	});
 	it.each([true, false])('stops on timeout but allows a later retry (optional: %s)', async (optional) => {
 		const late = Object.assign(new Error('late'), { name: 'TimeoutError' });
 		const { platform, asked } = scripted((_, nth) => (nth === 0 ? late : { status: 200, json: rows }));
-		const client = createClient(platform, { endpoints: ENDPOINTS });
+		const client = createClient(platform);
 		expect(await client.sparql('SELECT ?n {}', 100, optional)).toBeInstanceOf(TooSlow);
-		expect(asked).toEqual([ENDPOINTS[0]]);
+		expect(asked).toEqual([SPARQL]);
 		expect(await client.sparql('SELECT ?n {}', 100, optional)).toEqual([{ n: '39' }]);
-		expect(asked).toEqual([ENDPOINTS[0], ENDPOINTS[0]]);
+		expect(asked).toEqual([SPARQL, SPARQL]);
 	});
 	it('gives a thing with no value no cells, and leaves out the things whose cells it could not read', async () => {
 		// 401 things are read in two requests: the first 400 by id are answered, and the last one, Q99, is refused.
 		const ids = Array.from({ length: 401 }, (_, at) => `Q${at + 1}`);
 		const entity = (id: string) => ({ value: `http://www.wikidata.org/entity/${id}` });
 		const { platform } = scripted((_, nth) => (nth === 0 ? { status: 200, json: { results: { bindings: [{ x: entity('Q1'), v: entity('Q5') }] } } } : { status: 500 }));
-		const cells = await createReader(createClient(platform, { endpoints: ENDPOINTS })).fill(ids, { shape: 'out', key: ['P31'] });
+		const cells = await createReader(createClient(platform)).fill(ids, { shape: 'out', key: ['P31'] });
 		expect([cells.get('Q1')?.map((cell) => cell.value), cells.get('Q2'), cells.has('Q99'), cells.size]).toEqual([['Q5'], [], false, 400]);
 	});
 	it('says which sets of members it could not read, and nothing of a set it read at the second try', async () => {
 		// The query for both sets at once is refused. Asked for alone, the first set is answered and the second is refused again.
 		const part = (whole: string): Fact => ({ kind: 'item', p: 'P361', t: 'P279', v: whole });
 		const { platform } = scripted((_, __, query) => (query.includes('BIND(') || query.includes('wd:Q2 ') ? { status: 500 } : { status: 200, json: { results: { bindings: [{ x: { value: 'http://www.wikidata.org/entity/Q7' } }] } } }));
-		const { got, gaps } = await createReader(createClient(platform, { endpoints: ENDPOINTS })).membersMany([[part('Q1')], [part('Q2')]], 10);
+		const { got, gaps } = await createReader(createClient(platform)).membersMany([[part('Q1')], [part('Q2')]], 10);
 		expect([got.members, gaps]).toEqual([[['Q7'], []], [{ what: 'members', of: ['P361/P279*=Q2'] }]]);
 	});
 	it('says what it could not read of fame, counts, ancestors and categories when every service refuses', async () => {
-		const reader = () => createReader(createClient(scripted(() => ({ status: 500 })).platform, { endpoints: ENDPOINTS }));
+		const reader = () => createReader(createClient(scripted(() => ({ status: 500 })).platform));
 		const director: Fact = { kind: 'item', p: 'P57', t: 'P279', v: 'Q56005' };
 		expect((await reader().fameOf(['Q1', 'Q2'])).gaps).toEqual([{ what: 'fame', of: ['Q1', 'Q2'] }]);
 		expect((await reader().cappedCounts([director], 10, () => true)).gaps).toEqual([{ what: 'counts', of: ['P57/P279*=Q56005'] }]);
@@ -236,7 +238,7 @@ describe('the engine’s requests', () => {
 		const pages = ['Io', 'Europa'].map((title, i) => ({ title, categories: [{ title: 'Category:Galilean moons' }], pageprops: { wikibase_item: `Q${i + 1}` } }));
 		const { platform } = scripted((url) => ({ status: 200, json: { query: { pages: url.includes('categorymembers')
 			? [...pages, { title: 'Galilean moons' }, { title: 'Unlinked' }, { title: 'Alias', pageprops: { wikibase_item: 'Q1' } }] : pages } } }));
-		const reader = createReader(createClient(platform, { endpoints: ENDPOINTS }));
+		const reader = createReader(createClient(platform));
 		expect(await reader.sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']]))).toMatchObject({
 			got: [{ members: ['Q1', 'Q2'], unmatched: 1 }], gaps: []
 		});
@@ -244,12 +246,12 @@ describe('the engine’s requests', () => {
 	it('says which category it could not read the members of', async () => {
 		const inMoons = (title: string) => ({ title, categories: [{ title: 'Category:Galilean moons' }] });
 		const { platform } = scripted((url) => (url.includes('categorymembers') ? { status: 500 } : { status: 200, json: { query: { pages: [inMoons('Io'), inMoons('Europa')] } } }));
-		const read = createReader(createClient(platform, { endpoints: ENDPOINTS }));
+		const read = createReader(createClient(platform));
 		expect(await read.sharedCategories(['Q3123', 'Q3143'], 100, new Map([['Q3123', 'Io'], ['Q3143', 'Europa']]))).toEqual({ got: [], gaps: [{ what: 'categories', of: ['Category:Galilean moons'] }] });
 	});
 	it('reports the missing rules whether the service timed out or refused the query', async () => {
 		const late = Object.assign(new Error('late'), { name: 'TimeoutError' });
-		const rulesWhen = async (reply: Reply) => createReader(createClient(scripted(() => reply).platform, { endpoints: ENDPOINTS })).keptLists([{ p: 'P57', v: 'Q56005' }]);
+		const rulesWhen = async (reply: Reply) => createReader(createClient(scripted(() => reply).platform)).keptLists([{ p: 'P57', v: 'Q56005' }]);
 		for (const reply of [late, { status: 500 }])
 			expect(await rulesWhen(reply)).toEqual({ got: [], gaps: [{ what: 'rules', of: ['P57=Q56005'] }] });
 	});
@@ -257,7 +259,7 @@ describe('the engine’s requests', () => {
 		// Topic has template (P1424) is about the record. Mass (P2067) is about the thing.
 		const count = (property: string, n: number) => ({ p: { value: `http://www.wikidata.org/entity/${property}` }, type: { value: 'http://wikiba.se/ontology#Quantity' }, n: { value: String(n) } });
 		const { platform } = scripted(() => ({ status: 200, json: { results: { bindings: [count('P1424', 4), count('P2067', 3)] } } }));
-		expect(await createReader(createClient(platform, { endpoints: ENDPOINTS })).commonProperties(['Q3123', 'Q3143', 'Q3169', 'Q3134'])).toEqual([{ p: 'P2067', n: 3, kind: 'amount' }]);
+		expect(await createReader(createClient(platform)).commonProperties(['Q3123', 'Q3143', 'Q3169', 'Q3134'])).toEqual([{ p: 'P2067', n: 3, kind: 'amount' }]);
 	});
 });
 

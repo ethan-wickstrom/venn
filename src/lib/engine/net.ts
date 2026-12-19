@@ -1,9 +1,7 @@
 import * as Effect from 'effect/Effect';
 import { dict, list, object, text } from './parse.ts';
 import type { Parser } from './parse.ts';
-
-const SERVICE_NAMES: Record<string, string> = { 'query.wikidata.org': 'Wikidata’s query service', 'query-next.wikidata.org': 'Wikidata’s new query service', 'qlever.dev': 'QLever’s copy of Wikidata' };
-const serviceName = (url: string) => { const host = new URL(url).host; return SERVICE_NAMES[host] ?? host; };
+import { SPARQL as endpoint } from './wdqs.ts';
 
 export const PREFIXES = [
 	'PREFIX wd: <http://www.wikidata.org/entity/>',
@@ -42,12 +40,11 @@ const late = (e: Thrown) => e?.name === 'TimeoutError' || e?.name === 'AbortErro
 /** What the engine does outside itself. Its caller gives each one, so the engine reaches for none. */
 export interface Platform {
 	fetch: typeof fetch;
-	/** The time in milliseconds. The engine only ever subtracts two of them. */
+	beforeQuery?(): Promise<void>;
 	wait(ms: number): Promise<void>;
 }
 
 export interface ClientOptions {
-	endpoints: string[];
 	headers?: Record<string, string>;
 	parallel?: number;
 	onSlow?: (text: string, recovered?: boolean) => void;
@@ -58,7 +55,7 @@ function throttled(error: unknown) {
 		(error.code === 'maxlag' || error.code === 'ratelimited');
 }
 
-export function createClient({ fetch, wait }: Platform, { endpoints, headers = {}, parallel = 4, onSlow = () => {} }: ClientOptions) {
+export function createClient({ fetch, wait, beforeQuery }: Platform, { headers = {}, parallel = 3, onSlow = () => {} }: ClientOptions = {}) {
 	const memo = new Map<string, Promise<unknown>>();
 	// A rate limit applies to the host, including queued work, not just the query that hit it.
 	const cooling = new Map<string, Promise<void>>();
@@ -85,44 +82,40 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 		const key = 'sparql ' + body;
 		if (memo.has(key)) return memo.get(key) as Promise<Row[] | Error>;
 		const answer = slot(async (): Promise<Row[] | Error> => {
-			let lastError: Error | null = null;
-			for (const endpoint of endpoints) {
-				for (let attempt = 0; attempt < 2; attempt++) {
-					if (cooling.has(new URL(endpoint).host)) break;
-					try {
-						const r = await fetch(endpoint, {
-							method: 'POST',
-							headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/sparql-results+json', ...headers },
-							body: new URLSearchParams({ query: PREFIXES + '\n' + body }),
-							signal: AbortSignal.timeout(limitMs),
-						});
-						if (r.status === 429 || r.status === 503) {
-							const { gate, delay } = pause(endpoint, r);
-							if (attempt || delay > limitMs) break;
-							await gate;
-							continue;
-						}
-						if (!r.ok) { lastError = new Error(`${new URL(endpoint).host} answered ${r.status}`); break; }
-						// A body that is not a SELECT's answer counts as this service refusing, so the next one is asked.
-						const json = SPARQL(await r.json());
-						if (json instanceof Error) { lastError = new Error(`${new URL(endpoint).host} sent ${json.message}`); break; }
-						if (endpoint !== endpoints[0]) onSlow(`${serviceName(endpoints[0])} didn’t answer, so I asked ${serviceName(endpoint)}.`, true);
-						return json.results.bindings.map((row): Row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v.value])));
-					} catch (e) {
-						if (late(e as Thrown)) {
-							if (!optional) onSlow(`One lookup took too long. I’m continuing with the answers I have.`);
-							return new TooSlow();
-						}
-						lastError = e instanceof Error ? e : new Error(String(e));
-						break;
+			const host = new URL(endpoint).host;
+			for (let attempt = 0; attempt < 2; attempt++) {
+				if (cooling.has(host)) break;
+				if (beforeQuery) await beforeQuery();
+				if (cooling.has(host)) break;
+				try {
+					const r = await fetch(endpoint, {
+						method: 'POST',
+						headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/sparql-results+json', ...headers },
+						body: new URLSearchParams({ query: PREFIXES + '\n' + body, timeout: `${limitMs}ms` }),
+						signal: AbortSignal.timeout(limitMs),
+					});
+					if (r.status === 429 || r.status === 503) {
+						const { gate, delay } = pause(endpoint, r);
+						if (attempt || delay > limitMs) break;
+						await gate;
+						continue;
 					}
-				}
-				if (lastError) {
-					const last = endpoint === endpoints[endpoints.length - 1];
-					onSlow(last ? 'One lookup failed. I’m continuing with the answers I have.' : `${serviceName(endpoint)} isn’t answering, so I’m trying another copy of Wikidata.`);
+					if (r.status === 504) throw new TooSlow();
+					if (!r.ok) throw new Error(`${host} answered ${r.status}`);
+					const json = SPARQL(await r.json());
+					if (json instanceof Error) throw json;
+					if (attempt) onSlow('Wikidata’s query service is answering again.', true);
+					return json.results.bindings.map((row): Row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v.value])));
+				} catch (e) {
+					if (e instanceof TooSlow || late(e as Thrown)) {
+						if (!optional) onSlow('One lookup took too long. I’m continuing with the answers I have.');
+						return new TooSlow();
+					}
+					onSlow('One lookup failed. I’m continuing with the answers I have.');
+					return e instanceof Error ? e : new Error(String(e));
 				}
 			}
-			return lastError ?? new Error('every query service answered "too many requests"');
+			return new Error('Wikidata query service paused');
 		});
 		memo.set(key, answer);
 		answer.then((value) => { if (value instanceof Error) memo.delete(key); });

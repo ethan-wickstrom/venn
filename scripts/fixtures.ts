@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
+import { SITE_AGENT as AGENT, SPARQL } from '../src/lib/engine/wdqs.ts';
 
 interface Recording {
 	made: string;
@@ -158,8 +159,14 @@ const KNOWN_CREDITS: Record<string, Credit> = {
 	'Blade_Runner_box.svg': { author: 'Jialxv', license: 'CC BY-SA 4.0' }
 };
 
-const AGENT = 'list-guess-fixtures/0.1 (school project; one request at a time)';
-const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+let blocked = false;
+async function request(url: URL | string, init?: RequestInit) {
+	if (blocked) throw new Error('Fixture refresh paused');
+	await new Promise((resolve) => setTimeout(resolve, 1000));
+	const response = await fetch(url, { ...init, signal: AbortSignal.timeout(25000), headers: { 'User-Agent': AGENT, ...init?.headers } });
+	if (response.status === 429 || response.status === 503) blocked = true;
+	return response;
+}
 
 const TITLES: Record<string, string> = {
 	'award received: United Kingdom|director: Ridley Scott':
@@ -214,15 +221,10 @@ function shared(fact: string) {
 }
 
 async function sparql<B>(query: string): Promise<B[]> {
-	await pause(1000);
-	const response = await fetch('https://query.wikidata.org/sparql', {
+	const response = await request(SPARQL, {
 		method: 'POST',
-		headers: {
-			accept: 'application/sparql-results+json',
-			'content-type': 'application/x-www-form-urlencoded',
-			'user-agent': AGENT
-		},
-		body: new URLSearchParams({ query })
+		headers: { accept: 'application/sparql-results+json', 'content-type': 'application/x-www-form-urlencoded' },
+		body: new URLSearchParams({ query, timeout: '20s' })
 	});
 	if (!response.ok) throw new Error(`HTTP ${response.status}`);
 	return ((await response.json()) as { results: { bindings: B[] } }).results.bindings;
@@ -275,8 +277,7 @@ async function credits(files: string[]) {
 			iiextmetadatafilter: 'Artist|LicenseShortName',
 			titles: batch.map((file) => `File:${file}`).join('|')
 		}).toString();
-		await pause(1000);
-		const response = await fetch(url, { headers: { 'user-agent': AGENT } });
+		const response = await request(url);
 		if (!response.ok) {
 			console.error(`Commons refused the credits request (HTTP ${response.status}). ${files.length - at} pictures have no credit.`);
 			break;
@@ -319,8 +320,16 @@ async function statements(ids: string[], properties: string[]) {
 async function category(name: string) {
 	if (OFFLINE) return null;
 	try {
-		const bindings = await sparql<{ item?: Term; label?: Term; description?: Term }>(
-			`SELECT ?item ?label ?description WHERE { SERVICE wikibase:mwapi { bd:serviceParam wikibase:endpoint "en.wikipedia.org" ; wikibase:api "Generator" ; mwapi:generator "categorymembers" ; mwapi:gcmtitle "Category:${name}" ; mwapi:gcmnamespace "0" ; mwapi:gcmlimit "max" . ?item wikibase:apiOutputItem mwapi:item . } OPTIONAL { ?item rdfs:label ?label . FILTER(LANG(?label) = "en") } OPTIONAL { ?item schema:description ?description . FILTER(LANG(?description) = "en") } }`
+		const params = new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', maxlag: '5', generator: 'categorymembers', gcmtitle: `Category:${name}`, gcmnamespace: '0', gcmlimit: 'max', prop: 'pageprops', ppprop: 'wikibase_item' });
+		const response = await request(`https://en.wikipedia.org/w/api.php?${params}`);
+		if (!response.ok) throw new Error(`HTTP ${response.status}`);
+		const page = await response.json() as { query?: { pages: { pageprops?: { wikibase_item?: string } }[] }; continue?: unknown; error?: unknown };
+		// These two small fixture categories must fit in one page. Never publish a prefix as a whole category.
+		if (page.error || page.continue || !page.query) throw new Error('Incomplete category');
+		const ids = page.query.pages.map(p => p.pageprops?.wikibase_item).filter((id): id is string => !!id && /^Q\d+$/.test(id));
+		if (!ids.length) return null;
+		const bindings = await sparql<{ item: Term; label?: Term; description?: Term }>(
+			`SELECT ?item ?label ?description WHERE { VALUES ?item { ${values(ids)} } OPTIONAL { ?item rdfs:label ?label . FILTER(LANG(?label) = "en") } OPTIONAL { ?item schema:description ?description . FILTER(LANG(?description) = "en") } }`
 		);
 		const members = new Map<string, Member>();
 		for (const binding of bindings) {
@@ -457,6 +466,7 @@ for (const example of data.examples) {
 	});
 }
 
+if (blocked) throw new Error('Wikimedia is busy. Keeping the previous fixtures.');
 await writeFile(TARGET, JSON.stringify({ recorded: data.made, examples }));
 const pictured = examples.map((example) => example.things.filter((thing) => thing.image).length);
 console.log(

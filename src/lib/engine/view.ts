@@ -1,4 +1,5 @@
 import { membershipText } from '../words.ts';
+import { WDQS } from './wdqs.ts';
 import { getBit } from './bits.ts';
 import { INSTANCE_OF, keyOf, wd } from './facts.ts';
 import { difference, DOUBT, SURE, tableOf } from './decide.ts';
@@ -227,7 +228,7 @@ function queryOf(space: Space, folded: Folded, state: Decision, columns: ColumnP
 		'GROUP BY ?item',
 		'LIMIT 100000',
 	].join('\n');
-	return { sparql, url: 'https://query.wikidata.org/#' + encodeURIComponent(sparql) };
+	return { sparql, url: `${WDQS}/#` + encodeURIComponent(sparql) };
 }
 
 function view(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, last: Command | undefined, loaded: Loaded, wording: Wording, slow: string): View {
