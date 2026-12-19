@@ -14,7 +14,7 @@ function csvCell(value: string): string {
 
 /** RFC 4180 text: CRLF between records, quotes doubled inside quoted fields. */
 export function toCsv(header: string[], rows: string[][]): string {
-	return [header, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n');
+	return [header, ...rows].map((row) => row.map((cell) => csvCell(cell)).join(',')).join('\r\n');
 }
 
 export function tableText({ table, status }: View, links = false): { header: string[]; rows: string[][] } {
@@ -27,7 +27,7 @@ export function tableText({ table, status }: View, links = false): { header: str
 			Match.exhaustive
 		),
 		uncertainty(status)
-	].filter(Boolean).join('; ');
+	].filter((value) => Boolean(value)).join('; ');
 	const data = table.columns.slice(1);
 	const header = [
 		sentenceCase(table.columns[0]?.label ?? 'Name'),
@@ -51,7 +51,7 @@ export function tableText({ table, status }: View, links = false): { header: str
 
 export function toTsv(header: string[], rows: string[][]): string {
 	const clean = (value: string) => (FORMULA_START.test(value) ? "'" : '') + value.replace(/[\t\r\n]+/g, ' ');
-	return [header, ...rows].map((row) => row.map(clean).join('\t')).join('\n');
+	return [header, ...rows].map((row) => row.map((cell) => clean(cell)).join('\t')).join('\n');
 }
 
 export function fileName(title: string): string {

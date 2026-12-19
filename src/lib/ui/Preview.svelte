@@ -85,7 +85,7 @@
 	let explanation: HTMLParagraphElement;
 
 	function play() {
-		timers.forEach(clearTimeout);
+		timers.forEach((timer) => clearTimeout(timer));
 		frame = FRAMES[0].frame;
 		timers = [...FRAMES.slice(1), { at: TIMING.said, frame: END }].map(({ at, frame: next }) =>
 			setTimeout(() => (frame = next), at)
@@ -102,7 +102,7 @@
 
 	$effect(() => {
 		if (!still) play();
-		return () => timers.forEach(clearTimeout);
+		return () => timers.forEach((timer) => clearTimeout(timer));
 	});
 </script>
 

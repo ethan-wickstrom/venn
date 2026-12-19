@@ -80,7 +80,7 @@ export function circles(lists: Shape[], guess: string | null): Circle[] {
 	shown
 		.filter((list) => !placed.has(list.key))
 		.forEach((list, index) => {
-			const outer = list.inside.map((key) => placed.get(key)).find(Boolean) ?? { x: CENTER.x, y: CENTER.y, r: LARGEST[1] };
+			const outer = list.inside.map((key) => placed.get(key)).find((value) => Boolean(value)) ?? { x: CENTER.x, y: CENTER.y, r: LARGEST[1] };
 			const r = Math.max(outer.r * 0.42, Math.min(own(list, free.length), outer.r * 0.66));
 			const angle = index === 0 ? Math.PI * 0.15 : Math.PI * 0.85;
 			const reach = outer.r - r - 12;

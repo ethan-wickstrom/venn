@@ -240,7 +240,7 @@ function still(commands: Command[]): View {
 				phase: 'nothing',
 				note: `${series(named.map((thing) => thing.label))} share only facts too general to make a list. Name one more thing from your list.`
 			},
-			named: named.map(asThing)
+			named: named.map((entry) => asThing(entry))
 		};
 	}
 	if (named.length === 1) {
@@ -282,7 +282,7 @@ function still(commands: Command[]): View {
 		return {
 			...emptyView,
 			status: { phase: 'nothing', note: 'I can’t find a list that fits your answers. Name one more thing on your list.' },
-			named: named.map(asThing),
+			named: named.map((entry) => asThing(entry)),
 			shared: sharedFacts(example, named, state)
 		};
 	}
@@ -425,7 +425,7 @@ function still(commands: Command[]): View {
 
 	return {
 		status: { phase: settled ? 'guessed' : 'asking', note },
-		named: named.map(asThing),
+		named: named.map((entry) => asThing(entry)),
 		shared: sharedFacts(example, named, state),
 		lists,
 		other: leadList ? 0 : moved ? state.other / (kept + state.other) : state.other,
@@ -503,7 +503,7 @@ export function readingView(commands: Command[], part: number): View {
 					: `Reading about ${about}. ${plural(read, 'fact', 'facts')} so far.`,
 			read: { stage: part > 0.5 ? 'testing' : 'shared', facts: final.shared.length, things: part > 0.5 ? final.table.rows.length + final.table.more : 0, lists: 0 }
 		},
-		named: named.map(asThing),
+		named: named.map((entry) => asThing(entry)),
 		shared: final.shared.slice(0, Math.round(final.shared.length * part))
 	};
 }

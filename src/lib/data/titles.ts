@@ -105,7 +105,7 @@ export function titleOf({ cls = null, facts = [], size }: Candidate, labels: Lab
 	if (!cls) {
 		const stated = own.find((f) => f.property === 'P31' && isItem(f.value)) ?? own.find((f) => f.property === 'P279' && isItem(f.value));
 		if (stated) { cls = stated.value as ItemId; own = own.filter((f) => f !== stated); }
-		else cls = own.map((f) => data.d[f.property]).find(Boolean) ?? null;
+		else cls = own.map((f) => data.d[f.property]).find((value) => Boolean(value)) ?? null;
 	}
 	if (!cls && !own.length) return new Error('a list needs a class or a fact');
 	if (cls && !label(cls) && !data.plural[cls]) return new Error(`no label for ${cls}`);
@@ -153,7 +153,7 @@ export function titleOf({ cls = null, facts = [], size }: Candidate, labels: Lab
 	const distinct = new Set(props).size === props.length;
 	let parts: (Part | Error)[] | null = null;
 	if (distinct && own.length > 1 && !props.includes('P31')) {
-		const template = lookup([...props].sort(byNumber).join('+'));
+		const template = lookup([...props].sort((a, b) => byNumber(a, b)).join('+'));
 		const filled = template && fill(template, new Map(own.map((f) => [f.property, f])), true);
 		if (filled) parts = [filled];
 	}
@@ -184,7 +184,7 @@ export function titleOf({ cls = null, facts = [], size }: Candidate, labels: Lab
 		if (p.tail) { tails.push(p.tail); continue; }
 		if (p.pre) pres.push(p.pre);
 		if (p !== chosen && p.head && p.head !== classPlural && p.head !== 'people' && !(p.pre && !p.post)) {
-			posts.push(`${cls === 'Q5' ? 'who' : 'that'} are ${[p.head, p.post].filter(Boolean).join(' ')}`);
+			posts.push(`${cls === 'Q5' ? 'who' : 'that'} are ${[p.head, p.post].filter((value) => Boolean(value)).join(' ')}`);
 			continue;
 		}
 		if (p.post) posts.push(cls === 'Q5' ? p.post.replace(/^that\b/, 'who') : p.post);
@@ -196,20 +196,20 @@ export function titleOf({ cls = null, facts = [], size }: Candidate, labels: Lab
 	pres.sort((a, b) => rank(a) - rank(b));
 	if (head === classPlural && cls) {
 		const one = (label(cls) ?? classPlural).toLowerCase(), many = classPlural.toLowerCase();
-		const v = pres.map(valueOf).reverse().find((x) => x && [one, many].some((w) => x.text.toLowerCase() === w || x.text.toLowerCase().endsWith(' ' + w)));
+		const v = pres.map((pre) => valueOf(pre)).reverse().find((x) => x && [one, many].some((w) => x.text.toLowerCase() === w || x.text.toLowerCase().endsWith(' ' + w)));
 		if (v) { if (!v.text.toLowerCase().endsWith(many)) v.text = plural(v.text); head = ''; }
 	}
 	const led = (p: string) => /^(?:of|in|from|at|on|for|with)\s/.test(p);
 	const rel = (p: string) => /^(?:that|who)\s/.test(p);
-	const rest = [posts.filter((p) => !led(p) && !rel(p)).join(' and '), posts.filter(led).join(' '), posts.filter(rel).join(' and '), tails.join(' and ')].filter(Boolean).join(' ');
-	const core = [...pres, head, rest].filter(Boolean).join(' ');
+	const rest = [posts.filter((p) => !led(p) && !rel(p)).join(' and '), posts.filter((post) => led(post)).join(' '), posts.filter((post) => rel(post)).join(' and '), tails.join(' and ')].filter((value) => Boolean(value)).join(' ');
+	const core = [...pres, head, rest].filter((value) => Boolean(value)).join(' ');
 
 	const year = pres.length && isYear(pres[0]) ? `from ${/s$/.test(valueOf(pres[0])!.text) ? 'the ' : ''}${pres[0]}` : null;
 	const after = year ? pres.slice(1) : pres;
 	const agent = posts.length === 1 && !tails.length && !year ? /^(\S+) by (\u0001\d+\u0002)$/.exec(posts[0]) : null;
 	const sentence = agent && (/ed$/.test(agent[1]) || IRREGULAR_PAST[agent[1]])
-		? [...after, head, agent[2], IRREGULAR_PAST[agent[1]] ?? agent[1]].filter(Boolean).join(' ')
-		: [...after, head, year, rest].filter(Boolean).join(' ');
+		? [...after, head, agent[2], IRREGULAR_PAST[agent[1]] ?? agent[1]].filter((value) => Boolean(value)).join(' ')
+		: [...after, head, year, rest].filter((value) => Boolean(value)).join(' ');
 	const render = (text: string, start = true) => text.replace(MARK, (_: string, i: string, at: number) => {
 		const v = values[Number(i)];
 		if (at === 0) return start ? v.text : v.text.replace(/^The\s/, '');

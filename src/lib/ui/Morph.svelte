@@ -35,7 +35,7 @@
 	let previous: Word[] = [];
 
 	const split = (list: Part[]) =>
-		list.flatMap((part) => part.text.split(/\s+/).filter(Boolean).map((text) => ({ text, tone: part.tone ?? '' })));
+		list.flatMap((part) => part.text.split(/\s+/).filter((value) => Boolean(value)).map((text) => ({ text, tone: part.tone ?? '' })));
 
 	const words = $derived.by(() => {
 		const fresh = split(parts);

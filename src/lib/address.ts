@@ -14,7 +14,7 @@ export type Opening =
 const ANSWER_CODE: Record<Answer, string> = { yes: 'y', no: 'n', unsure: 'u' };
 const ANSWER: Record<string, Answer> = { y: 'yes', n: 'no', u: 'unsure' };
 
-const pack = (...fields: string[]): string => fields.map(encodeURIComponent).join(':');
+const pack = (...fields: string[]): string => fields.map((field) => encodeURIComponent(field)).join(':');
 
 function encodeCommand(command: Command): string {
 	return Match.value(command).pipe(
@@ -38,7 +38,7 @@ const isProperty = (text: string | undefined): text is PropertyId =>
 function decodeCommand(text: string): Command | Error {
 	let fields: string[];
 	try {
-		fields = text.split(':').map(decodeURIComponent);
+		fields = text.split(':').map((field) => decodeURIComponent(field));
 	} catch {
 		return new Error(`The command "${text}" is not valid text.`);
 	}
@@ -72,7 +72,7 @@ function decodeCommand(text: string): Command | Error {
 
 export function encodeSession(session: Session): string {
 	if (session.commands.length === 0) return '';
-	const s = session.commands.map(encodeCommand).join(';');
+	const s = session.commands.map((command) => encodeCommand(command)).join(';');
 	const used = Object.entries(session.labels);
 	return used.length === 0 ? `s=${s}` : `s=${s}&l=${used.map(([key, label]) => pack(key, label)).join(';')}`;
 }
