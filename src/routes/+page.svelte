@@ -381,6 +381,15 @@
 			margin-block-start: auto;
 		}
 
+		.list {
+			block-size: calc(100dvh - 2 * var(--top) - 2.5rem);
+			min-block-size: 32rem;
+			overflow-y: auto;
+			overscroll-behavior: contain;
+		}
+	}
+
+	@media (width >= 60em) and (prefers-reduced-motion: no-preference) {
 		@supports (animation-timeline: scroll()) {
 			.talk {
 				--fade-size: 2.5rem;
@@ -397,16 +406,7 @@
 					0 var(--fade-size),
 					calc(100% - var(--fade-size)) 100%;
 			}
-		}
 
-		.list {
-			block-size: calc(100dvh - 2 * var(--top) - 2.5rem);
-			min-block-size: 32rem;
-			overflow-y: auto;
-			overscroll-behavior: contain;
-		}
-
-		@supports (animation-timeline: scroll()) {
 			.list {
 				--fade-size: 3rem;
 				scroll-padding-block-end: var(--fade-size);
