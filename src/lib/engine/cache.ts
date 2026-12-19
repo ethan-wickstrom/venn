@@ -1,10 +1,11 @@
 /**
  * What a session has read, by key. `get` answers at once with a value that has arrived. `load` reads the keys that no
- * read has covered, all in one call, and settles when every key it was given has arrived, whoever asked for it first.
+ * read has covered, all in one call, and settles when the read of every key it was given has ended, whoever started
+ * it. A key its read brings no value for is not kept, so the next load reads it again.
  */
 export interface Cache<K, V extends {}> {
 	get(key: K): V | undefined;
-	load(keys: readonly K[], read: (missing: K[]) => Promise<(key: K) => V>): Promise<void>;
+	load(keys: readonly K[], read: (missing: K[]) => Promise<(key: K) => V | undefined>): Promise<void>;
 }
 
 /** A cache to read from and not to fill. */
@@ -19,7 +20,13 @@ export function cache<K, V extends {}>(): Cache<K, V> {
 			const wanted = [...new Set(keys)];
 			const missing = wanted.filter((key) => !values.has(key) && !reads.has(key));
 			if (missing.length) {
-				const arriving = read(missing).then((valueOf) => { for (const key of missing) { values.set(key, valueOf(key)); reads.delete(key); } });
+				const arriving = read(missing).then((valueOf) => {
+					for (const key of missing) {
+						const value = valueOf(key);
+						if (value !== undefined) values.set(key, value);
+						reads.delete(key);
+					}
+				});
 				for (const key of missing) reads.set(key, arriving);
 			}
 			await Promise.all(wanted.map((key) => reads.get(key)));

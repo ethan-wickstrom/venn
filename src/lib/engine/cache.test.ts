@@ -30,4 +30,14 @@ describe('the cache', () => {
 		await Promise.all([slow, waiting]);
 		expect([settled, numbers.get(1)]).toEqual([true, 2]);
 	});
+
+	it('reads again a key its read brought no value for, and not the keys that arrived with it', async () => {
+		const asked: number[][] = [];
+		const numbers = cache<number, number>();
+		const onlyEven = async (missing: number[]) => (asked.push(missing), (key: number) => (key % 2 ? undefined : key * 2));
+		await numbers.load([1, 2], onlyEven);
+		expect([numbers.get(1), numbers.get(2)]).toEqual([undefined, 4]);
+		await numbers.load([1, 2], doubled(asked));
+		expect([numbers.get(1), asked]).toEqual([2, [[1, 2], [1]]]);
+	});
 });
