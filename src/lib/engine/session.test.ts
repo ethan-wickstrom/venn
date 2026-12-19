@@ -174,15 +174,33 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		expect(first.at(-1)!.status.phase).toBe('asking');
 	});
 
-	/** Wikidata's query services behind a switch: while `down`, each of them refuses every query. */
+	/** Wikidata's query services behind two switches: while `down`, each of them refuses every query, and while `flaky`,
+	 *  about every third query, picked by its text so that the same ones are refused however the requests fall. */
 	function switched(platform: Platform) {
-		const services = { down: false, refused: [] as string[] };
+		const services = { down: false, flaky: false, refused: [] as string[], pauses: [] as { ms: number; end: () => Promise<void> }[] };
+		const third = (query: string) => [...query].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 3 === 1;
+		let onTheirWay = 0;
 		const fetch: Platform['fetch'] = (input, init) => {
-			if (!services.down || !ENDPOINTS.includes(String(input))) return platform.fetch(input, init);
+			if (!ENDPOINTS.includes(String(input)) || !(services.down || (services.flaky && third(String(init?.body))))) {
+				onTheirWay++;
+				return platform.fetch(input, init).finally(() => onTheirWay--);
+			}
 			services.refused.push(`${String(input)} ${String(init?.body)}`);
 			return Promise.resolve(new Response(null, { status: 500 }));
 		};
-		return { services, session: engine({ ...platform, fetch }) };
+		/** Settles when the engine has gone two turns with no request on its way: what it read behind a run has arrived. */
+		const idle = async () => {
+			for (let still = 0; still < 2; still = onTheirWay ? 0 : still + 1) await new Promise((resolve) => setImmediate(resolve));
+		};
+		// On recorded answers a wait lasts until the test ends it, so the test says how much time has passed. While
+		// recording it lasts as long as it was asked to, because a live service may have asked for it.
+		const wait: Platform['wait'] = (ms) => {
+			let end = () => {};
+			const over = RECORDING ? platform.wait(ms) : new Promise<void>((resolve) => { end = resolve; });
+			services.pauses.push({ ms, end: () => { end(); return over; } });
+			return over;
+		};
+		return { services, session: engine({ fetch, wait }), idle };
 	}
 	const quiet = (view: View): View => ({ ...view, status: { ...view.status, slow: undefined } });
 	const last = async (run: AsyncIterable<View>) => (await viewsOf(run)).at(-1)!;
@@ -239,6 +257,53 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		expect(before).toBeGreaterThan(0);
 		expect(atFirstView).toBe(before);
 		expect(atLastView).toBeGreaterThan(before);
+	});
+
+	it('reads a list again behind the next run when part of its first read was refused, and then goes on as if nothing had been', async () => {
+		const [healthy, during, next, after] = await played(async (platform) => {
+			// A No to what the engine asks first, as a session with no outage hears it.
+			const untouched = engine(platform);
+			const first = await last(untouched.run([io, europa]));
+			if (first.question?.kind !== 'thing') throw new Error('the engine asked about no thing');
+			const answered: Command[] = [io, europa, { t: 'answer', thing: first.question.thing.id, value: 'no' }];
+			const healthy = await last(untouched.run(answered));
+
+			const { services, session, idle } = switched(platform);
+			services.flaky = true;
+			const during = await last(session.run([io, europa]));
+			services.flaky = false;
+			const next = await viewsOf(session.run([io, europa]));
+			await idle();
+			return [healthy, during, next, await last(session.run(answered))] as const;
+		});
+		expect(during.status.phase).not.toBe('error');
+		expect(next[0]!.status.phase).not.toBe('reading');
+		expect(quiet(after)).toEqual(quiet(healthy));
+	});
+
+	it('leaves a list alone for a while after a read that did no better, and for twice as long after the next', async () => {
+		const [refusedIn, pauses] = await played(async (platform) => {
+			const { services, session, idle } = switched(platform);
+			services.flaky = true;
+			const refusedIn: number[] = [];
+			const run = async () => {
+				const before = services.refused.length;
+				await viewsOf(session.run([io, europa]));
+				await idle();
+				refusedIn.push(services.refused.length - before);
+			};
+			await run();
+			await run();
+			await run();
+			await services.pauses[0]!.end();
+			await run();
+			await run();
+			return [refusedIn, services.pauses.map((pause) => pause.ms)];
+		});
+		// The second run and the fourth start a read of the list, so the services refuse more in them than in the runs after them.
+		expect(refusedIn[2]).toBeLessThan(refusedIn[1]!);
+		expect(refusedIn.slice(3)).toEqual(refusedIn.slice(1, 3));
+		expect(pauses).toEqual([pauses[0], 2 * pauses[0]!]);
 	});
 
 	it('reads two things again after the query services were down for the whole of a first try', async () => {

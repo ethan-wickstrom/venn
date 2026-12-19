@@ -20,7 +20,7 @@ const suggestions = await session.search('Ali', ['Q184843']);
 
 `search(text, named)` returns suggestions for the name being typed. Each suggestion lists up to three facts it shares with the things already named, in plain words. Suggestions that share a fact come first. The ranking comes from English Wikipedia's prefix search, which knows which "Alien" most people mean, with Wikidata's own search filling in things that have no English article.
 
-The platform is required: `fetch` sends every request, and `wait` is the pause before a busy service is asked again. A test gives a `fetch` that answers from a recording and a `wait` that returns at once.
+The platform is required: `fetch` sends every request, and `wait` is the pause before a busy service is asked again and before a list is read again. A test gives a `fetch` that answers from a recording and a `wait` that returns at once, or one that returns when the test says so.
 
 Every answer from the network is parsed where it arrives, in `net.ts`, with the small parsers in `parse.ts`. A request names the shape it needs, and a SPARQL query names the variables every row must bind. An answer of another shape is an `Error` that says where it was wrong, e.g. `query.pages[2].title is not text`, and the rest of the engine reads only parsed values.
 
@@ -86,7 +86,7 @@ The next question is the one expected to do the most to tell apart lists that wo
 ## Files
 
 - `index.ts` is the entry point.
-- `session.ts` carries out every read, keeps what was read, and emits Views. `cache.ts` is what it keeps them in: each key is read once. What could not be read is not kept: the thing goes by its id or the cell stays empty in that View, and the next run asks again.
+- `session.ts` carries out every read, keeps what was read, and emits Views. `cache.ts` is what it keeps them in: each key is read once. What could not be read is not kept: the thing goes by its id or the cell stays empty in that View, and the next run asks again. The candidate lists are read again too when a query of theirs went unanswered: behind the next run, asking only for what is missing, and the new read takes the old one's place when it left fewer queries unanswered. After a read that did no better the lists are left alone for ten seconds, then twenty, and so on, so a query that no service will ever answer is not asked with every run. What the session worked out from the old read goes with it.
 - `parse.ts` reads a network answer into a type the engine owns.
 - `fold.ts` folds the commands into the named things, the answers and the columns.
 - `space.ts` builds the candidate lists for one set of named things, with their priors.

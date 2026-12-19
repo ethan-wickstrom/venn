@@ -361,7 +361,7 @@ function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: 
 }
 
 /** The looks still to read for ids a View names. None when all are read. */
-const unread = (ids: string[], looks: Looks): Need[] => { const nameless = ids.filter((id) => id && !looks.get(id)); return nameless.length ? [{ t: 'looks', ids: nameless }] : []; };
+const unread = (ids: string[], looks: Looks): Extract<Need, { t: 'looks' }>[] => { const nameless = ids.filter((id) => id && !looks.get(id)); return nameless.length ? [{ t: 'looks', ids: nameless }] : []; };
 
 /**
  * The reads a whole View still waits for, in the order to start them: the paths of typed columns, the cells of every
