@@ -14,8 +14,8 @@ import type { Cache } from './cache.ts';
 import type { DecideTools, FullDecision } from './decide.ts';
 import type { ClientOptions, Platform } from './net.ts';
 import type { Progress, Space, SpaceOptions } from './space.ts';
-import type { TitleOf } from './view.ts';
-import type { Common, Filled, Given, Look, Path, Reader } from './wikidata.ts';
+import type { Need, TitleOf } from './view.ts';
+import type { Common, Filled, Given, Look, Path, Reader, TypedCell } from './wikidata.ts';
 import type { TheData } from './words.ts';
 
 /** The label, description and picture of each thing and property the session has looked up. */
@@ -93,6 +93,48 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 	// A thing with no entry, or whose lookup failed, goes by its id.
 	const lookUp = (ids: string[]) => looks.load(ids.filter(Boolean), (missing) => read.looks(missing).then((found) => (id) => found.get(id) ?? { label: id, description: '' }));
 
+	async function cellMeaning(text: string): Promise<TypedCell | null> {
+		const t = String(text).trim();
+		if (/^-?\d{1,4}$/.test(t)) return { kind: 'year', year: Number(t) };
+		const hits = await read.searchNames(t, 3);
+		return hits instanceof Error || !hits.length ? null : { kind: 'item', id: hits[0].id };
+	}
+
+	/** Starts the read a need asks for, unless it is under way, and settles when what it asked for has arrived. */
+	function meet(need: Need): Promise<unknown> | null {
+		switch (need.t) {
+			case 'typed': {
+				if (!typedPaths.has(need.key)) {
+					const entry: Later<(Path | null)[]> = { value: null, promise: null };
+					entry.promise = (async () => {
+						const rows = await Promise.all(need.rows.map(async ({ id, texts }) => ({ id, cells: await Promise.all(texts.map(cellMeaning)) })));
+						const found = await read.columns(rows);
+						entry.value = found.map((c) => c.candidates[0] ?? null);
+					})();
+					typedPaths.set(need.key, entry);
+				}
+				return typedPaths.get(need.key)!.promise;
+			}
+			case 'cells': {
+				const have = cells.get(need.key) ?? cells.set(need.key, new Map()).get(need.key)!;
+				return read.fill(need.ids, need.path).then((m) => { for (const id of need.ids) have.set(id, m.get(id) ?? []); });
+			}
+			case 'offered': {
+				if (!offeredFor.has(need.list)) {
+					const entry: Later<Offered[]> = { value: null, promise: null };
+					entry.promise = read.commonProperties(need.sample).then((common) => {
+						entry.value = present.offeredFrom(common, need);
+						return lookUp(entry.value.slice(0, present.OFFERED).map((x) => x.p));
+					});
+					offeredFor.set(need.list, entry);
+				}
+				return offeredFor.get(need.list)!.promise;
+			}
+			case 'looks':
+				return lookUp(need.ids);
+		}
+	}
+
 	const tools: Tools = { read, looks, lookUp, cells, offeredFor, typedPaths, titleOf, asking, tuning, believe, classesOf, choose, chooseLikeFirstEngine, known, theData };
 	async function* views(commands: Command[], stop?: AbortSignal): AsyncGenerator<View> {
 		slow = ''; slowDone = false;
@@ -153,11 +195,10 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		yield first;
 		let fetched = false;
 		for (let round = 0; round < 3; round++) {
-			const missingLooks = present.idsWanted(space, folded, state, previous, tools).filter((id) => !looks.get(id));
-			const columnsReady = present.prepareColumns(space, folded, state, tools);
-			if (!missingLooks.length && columnsReady === true) break;
+			const wanted = present.needs(space, folded, state, previous, tools);
+			if (!wanted.length) break;
 			fetched = true;
-			await Promise.all([lookUp(missingLooks), columnsReady === true ? null : columnsReady]);
+			await Promise.all(wanted.map(meet));
 			if (stop?.aborted) return;
 		}
 		if (!fetched) return;

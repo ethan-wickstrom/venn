@@ -12,7 +12,7 @@ import type { Fact, ItemFact, Known } from './facts.ts';
 import type { Folded } from './fold.ts';
 import type { Later, Looks, Offered, Tools } from './session.ts';
 import type { ListDef, ProvisionalList, Space } from './space.ts';
-import type { Hit, Path, TypedCell } from './wikidata.ts';
+import type { Common, Hit, Path } from './wikidata.ts';
 import type { Name, TheData } from './words.ts';
 
 /** A list's title and the phrase a sentence uses. `natural` marks the name of a group named for its members. */
@@ -33,6 +33,13 @@ const MOST_ROWS = 300; // rows a View carries; the rest are counted in `more`
 const SHOWN_LISTS = 6;
 const SHOWN_FACTS = 12;
 const OFFERED = 6;
+
+/** A read the table waits for. The session carries it out. */
+export type Need =
+	| { t: 'typed'; key: string; rows: { id: ItemId; texts: string[] }[] }
+	| { t: 'cells'; key: string; path: Path; ids: string[] }
+	| { t: 'offered'; list: string; sample: string[]; defining: string[] }
+	| { t: 'looks'; ids: string[] };
 
 const tenths = (p: number) => Math.round(p * 10);
 const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -322,52 +329,32 @@ function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: 
 }
 
 /**
- * Starts the reads the table's columns need: the paths of typed columns, the cells of every shown row, and the
- * columns a person could add. Returns true when nothing is missing, else a promise that settles when all is read.
+ * The reads a whole View still waits for, in the order to start them: the paths of typed columns, the cells of every
+ * shown row, the columns a person could add, and the looks of everything the View names. None when nothing is missing.
  */
-function prepareColumns(space: Space, folded: Folded, state: Decision, tools: Tools) {
-	const waits: (Promise<void> | null)[] = [];
+function needs(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, tools: Tools): Need[] {
+	const out: Need[] = [];
 	const key = typedKey(folded);
 	const typedRows = folded.named.filter((id) => folded.cellsOf.get(id)?.length);
-	if (typedRows.length && !tools.typedPaths.has(key)) {
-		const entry: Later<(Path | null)[]> = { value: null, promise: null };
-		entry.promise = (async () => {
-			const rows = await Promise.all(typedRows.map(async (id) => ({ id, cells: await Promise.all(folded.cellsOf.get(id)!.map((text) => cellMeaning(text, tools))) })));
-			const found = await tools.read.columns(rows);
-			entry.value = found.map((c) => c.candidates[0] ?? null);
-		})();
-		tools.typedPaths.set(key, entry);
-	}
-	const typed = tools.typedPaths.get(key);
-	if (typed && !typed.value) waits.push(typed.promise);
+	if (typedRows.length && !tools.typedPaths.get(key)?.value) out.push({ t: 'typed', key, rows: typedRows.map((id) => ({ id, texts: folded.cellsOf.get(id)! })) });
 	const { shown } = rowsOf(space, folded, state);
 	const ids = shown.map((r) => r.id);
 	for (const column of columnsOf(space, folded, tools)) {
-		const k = pathKey(column.path), have = tools.cells.get(k) ?? tools.cells.set(k, new Map()).get(k)!;
-		const missing = ids.filter((id) => !have.has(id));
-		if (missing.length) waits.push(tools.read.fill(missing, column.path).then((m) => { for (const id of missing) have.set(id, m.get(id) ?? []); }));
+		const have = tools.cells.get(pathKey(column.path));
+		const missing = ids.filter((id) => !have?.has(id));
+		if (missing.length) out.push({ t: 'cells', key: pathKey(column.path), path: column.path, ids: missing });
 	}
 	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
-	if (guess && !tools.offeredFor.has(guess.key)) {
-		const entry: Later<Offered[]> = { value: null, promise: null };
-		const sample = shown.filter((r) => r.zone !== 'out').map((r) => r.id).slice(0, 15);
-		entry.promise = tools.read.commonProperties(sample).then((props) => {
-			const defining = new Set(guess.facts.map((f) => f.p));
-			entry.value = props.filter((x) => x.n >= Math.max(2, sample.length * 0.6) && !defining.has(x.p) && x.p !== INSTANCE_OF) as Offered[];
-			return tools.lookUp(entry.value.slice(0, OFFERED).map((x) => x.p));
-		});
-		tools.offeredFor.set(guess.key, entry);
-	}
-	const offered = guess ? tools.offeredFor.get(guess.key) : null;
-	if (offered && !offered.value) waits.push(offered.promise);
-	return waits.length ? Promise.all(waits) : true;
+	if (guess && !tools.offeredFor.get(guess.key)?.value) out.push({ t: 'offered', list: guess.key, sample: shown.filter((r) => r.zone !== 'out').map((r) => r.id).slice(0, 15), defining: guess.facts.map((f) => f.p) });
+	const nameless = idsWanted(space, folded, state, previous, tools).filter((id) => !tools.looks.get(id));
+	if (nameless.length) out.push({ t: 'looks', ids: nameless });
+	return out;
 }
 
-async function cellMeaning(text: string, tools: Tools): Promise<TypedCell | null> {
-	const t = String(text).trim();
-	if (/^-?\d{1,4}$/.test(t)) return { kind: 'year', year: Number(t) };
-	const hits = await tools.read.searchNames(t, 3);
-	return hits instanceof Error || !hits.length ? null : { kind: 'item', id: hits[0].id };
+/** The properties most of a sample of the list's things have, without the ones that define the list. */
+function offeredFrom(common: Common[], need: Extract<Need, { t: 'offered' }>): Offered[] {
+	const defining = new Set(need.defining);
+	return common.filter((x) => x.n >= Math.max(2, need.sample.length * 0.6) && !defining.has(x.p) && x.p !== INSTANCE_OF) as Offered[];
 }
 
 /**
@@ -406,5 +393,5 @@ function likelyThings(space: Space, state: Decision): string[] {
 	return out.sort((a, b) => (space.fame.get(b) ?? 0) - (space.fame.get(a) ?? 0)).slice(0, 1500);
 }
 
-export const present = { likelyThings, view, sharedFacts, sharedOrder, idsWanted, prepareColumns, search, rowsOf, provisionalLists };
+export const present = { likelyThings, view, sharedFacts, sharedOrder, idsWanted, needs, offeredFrom, OFFERED, search, rowsOf, provisionalLists };
 export { keyOf };
