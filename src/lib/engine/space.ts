@@ -4,7 +4,7 @@ import { STATIC_WEIGHTS } from './weights.ts';
 import { RATING_PROPS } from './static.ts';
 import type { Bits } from './bits.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
-import type { Ancestors, Brought, Gap, KeptList, Reader } from './wikidata.ts';
+import type { Ancestors, Brought, Category, Gap, KeptList, Reader, Tested } from './wikidata.ts';
 
 const RATINGS = new Set(RATING_PROPS);
 
@@ -96,31 +96,56 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	const empty: Space = { named, known: loaded, shared, single: new Map(), index: [], at: new Map(), fame: new Map(), has: new Map(), usable: [], lists: [], kinds: [], cost: () => 0, notes: {}, gaps };
 	if (!shared.length) return empty;
 
-	const outrightly = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
-	const listed = new Map(Object.entries(STATIC_WEIGHTS));
-	const single = take(await read.cappedCounts(shared, DEFAULTS.factCap, outrightly));
-	const rulesLater = read.keptLists(shared.filter((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outrightly(f) || Number.isFinite(single.get(f)))).map((f) => ({ p: f.p, v: (f as ItemFact).v })));
+	const outright = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
+	const single = take(await read.cappedCounts(shared, DEFAULTS.factCap, outright));
+	const rulesLater = read.keptLists(shared.flatMap((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outright(f) || Number.isFinite(single.get(f))) ? [{ p: f.p, v: f.v }] : []));
+	const facts = { shared, single, outright };
+	const plan = planReads(facts);
+	onProgress('loading', { known: loaded, shared, single, provisional: plan.provisional, seeds: plan.seeds.length });
+	const { members: seedMembers, fame: quickFame } = take(await read.membersMany(plan.seeds, DEFAULTS.factCap + 1));
+	const shelves = take(await categories);
+	const index = [...new Set([...named, ...seedMembers.flat(), ...shelves.flatMap((c) => c.members)])].sort();
+	const at = new Map(index.map((id, i) => [id, i]));
+	onProgress('testing', { known: loaded, shared, single, things: index.length, index, fame: quickFame });
 
+	const namedLooks = await looked;
+	const unlooked = named.filter((id) => !namedLooks.has(id));
+	if (unlooked.length) gaps.push({ what: 'looks', of: unlooked });
+	const [tested, rest] = await Promise.all([
+		read.testFromThings(shared, index, at, anc, index.length),
+		read.fameOf(index.filter((id) => !quickFame.has(id) && !namedLooks.has(id))),
+	]);
+	const fame = new Map([...take(rest), ...quickFame, ...[...namedLooks].map(([id, l]): [string, number] => [id, l.fame ?? 0])]);
+	if (tested.failed.size) gaps.push({ what: 'facts', of: [...tested.failed].map(keyOf) });
+	const rules = take(await rulesLater);
+	return assembleSpace({ ...facts, named, known: loaded, index, at, fame, gaps, anc, tested, rules, shelves }, plan);
+}
+
+interface SharedFacts extends Pick<Space, 'shared' | 'single'> { outright: (fact: Fact) => boolean }
+const listed = new Map(Object.entries(STATIC_WEIGHTS));
+const COUNT_BITS = [1.2, 1.3, 3.1, 5, 7, 9, 11, 13];
+
+function factCost(yes: Known[], anc: Ancestors, span: Tested['span']) {
 	const byProperty = new Map<string, Set<string>>();
 	const offer = (p: string, k: string) => (byProperty.get(p) ?? byProperty.set(p, new Set()).get(p)!).add(k);
 	for (const thing of yes) { for (const [k, f] of factsOf(thing, anc)) offer(f.p, k); for (const p of thing.years.keys()) offer(p, p); }
 	const mass = [...byProperty.keys()].reduce((sum, p) => sum + (listed.get(p) ?? 0) + 1, 0);
 	const nameBits = (f: Fact) => Math.log2(mass / ((listed.get(f.p) ?? 0) + 1)) + Math.log2(byProperty.get(f.p)?.size ?? 1);
-	let span = new Map<Fact, [number, number]>();
-	const cost = (f: Fact) => {
+	return (f: Fact) => {
 		if (f.kind === 'item') return nameBits(f);
 		const [lo, hi] = span.get(f) ?? [f.lo, f.hi];
 		const y = hi - lo + 1;
 		return nameBits(f) + Math.log2(Math.max(2, (y * (y + 1)) / 2));
 	};
-	let keptValues = new Set<string>();
+}
+
+function rankFacts({ shared, single, outright }: SharedFacts, span: Tested['span'], keptValues: Set<string>) {
+	const sizeOfFact = (f: Fact) => single.get(f) ?? Infinity;
 	const isKeptValue = (f: Fact) => f.kind === 'item' && keptValues.has(f.p + '=' + f.v);
-	const outright = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
 	const conditionUses = [...listed].reduce((sum, [p, n]) => sum + (p === INSTANCE_OF ? 0 : n), 0) || 1;
 	const perProperty = new Map<string, number>(); for (const f of shared) perProperty.set(f.p, (perProperty.get(f.p) ?? 0) + 1);
 	const sharedClassCount = shared.filter((f) => f.kind === 'item' && f.p === INSTANCE_OF).length;
 	const kindCost = Math.log2(Math.max(2, sharedClassCount));
-	const COUNT_BITS = [1.2, 1.3, 3.1, 5, 7, 9, 11, 13];
 	const conditionParts = (f: Fact) => {
 		const uses = f.p === INSTANCE_OF ? 1500 : listed.get(f.p) ?? 0;
 		let rest = Math.log2(Math.max(1, perProperty.get(f.p) ?? 1));
@@ -133,7 +158,12 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	const conditionCost = (f: Fact) => { const c = conditionParts(f); return DEFAULTS.alpha * c.props + c.rest; };
 	const natural = (f: Fact) => (f.kind === 'item' && f.p === INSTANCE_OF ? kindCost : conditionCost(f) - (isKeptValue(f) ? DEFAULTS.keptBonus : 0));
 
-	const sizeOfFact = (f: Fact) => single.get(f) ?? Infinity;
+	return { sizeOfFact, natural, kindCost, conditionParts, isKeptValue };
+}
+
+export function planReads(facts: SharedFacts) {
+	const { shared, single } = facts;
+	const { sizeOfFact, natural } = rankFacts(facts, new Map(), new Set());
 	const loadFirst = [...shared].sort((a, b) => natural(a) - natural(b) || sizeOfFact(a) - sizeOfFact(b) || order(keyOf(a), keyOf(b)));
 	const rareFirst = [...shared].sort((a, b) => sizeOfFact(a) - sizeOfFact(b) || 0);
 	let room = DEFAULTS.universeCap;
@@ -141,25 +171,19 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	for (const f of loadFirst) { const n = sizeOfFact(f); if (n <= DEFAULTS.factCap && n <= room) { seeds.push([f]); room -= n; } }
 	const large = rareFirst.filter((f) => !seeds.some((s) => s[0] === f));
 	const counted = large.filter((f) => Number.isFinite(sizeOfFact(f)));
-	onProgress('loading', { known: loaded, shared, single, provisional: () => provisional(shared, single, natural), seeds: seeds.length });
+	return { seeds, rareFirst, large, counted, provisional: () => provisional(shared, single, natural) };
+}
 
-	const { members: seedMembers, fame: quickFame } = take(await read.membersMany(seeds, DEFAULTS.factCap + 1));
-	const shelves = take(await categories);
-	const index = [...new Set([...named, ...seedMembers.flat(), ...shelves.flatMap((c) => c.members)])].sort();
-	const at = new Map(index.map((id, i) => [id, i]));
-	onProgress('testing', { known: loaded, shared, single, things: index.length, index, fame: quickFame });
+interface Evidence extends SharedFacts, Pick<Space, 'named' | 'known' | 'index' | 'at' | 'fame' | 'gaps'> {
+	anc: Ancestors; tested: Tested; rules: KeptList[]; shelves: Category[];
+}
 
-	const namedLooks = await looked;
-	const unlooked = named.filter((id) => !namedLooks.has(id));
-	if (unlooked.length) gaps.push({ what: 'looks', of: unlooked });
-	const [{ bits: has, span: spans, failed }, fame] = await Promise.all([
-		read.testFromThings(shared, index, at, anc, index.length),
-		read.fameOf(index.filter((id) => !quickFame.has(id) && !namedLooks.has(id))).then((rest) => new Map([...take(rest), ...quickFame, ...[...namedLooks].map(([id, l]): [string, number] => [id, l.fame ?? 0])])),
-	]);
-	span = spans;
-	if (failed.size) gaps.push({ what: 'facts', of: [...failed].map(keyOf) });
-	const rules = take(await rulesLater);
-	keptValues = new Set(rules.flatMap((r) => r.conditions.map((c) => c.p + '=' + c.v)));
+export function assembleSpace(evidence: Evidence, { seeds, rareFirst, large, counted }: ReturnType<typeof planReads>): Space {
+	const { named, known: loaded, shared, single, outright, index, at, fame, gaps, anc, tested, rules, shelves } = evidence;
+	const { bits: has, span, failed } = tested;
+	const cost = factCost([...loaded.values()], anc, span);
+	const keptValues = new Set(rules.flatMap((r) => r.conditions.map((c) => c.p + '=' + c.v)));
+	const { sizeOfFact, natural, kindCost, conditionParts, isKeptValue } = rankFacts(evidence, span, keptValues);
 
 	const classes = new Map<string, Fact[]>();
 	for (const f of rareFirst.filter((g) => !failed.has(g))) { const k = has.get(f)!.join(); (classes.get(k) ?? classes.set(k, []).get(k)!).push(f); }
