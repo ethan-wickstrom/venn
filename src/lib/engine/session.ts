@@ -1,3 +1,4 @@
+import { cache } from './cache.ts';
 import { createClient } from './net.ts';
 import { createReader } from './wikidata.ts';
 import { buildSpace, membershipOf } from './space.ts';
@@ -9,6 +10,7 @@ import { present } from './view.ts';
 import { lowerFirst } from './words.ts';
 import { HIERARCHY, INTERNAL_CLASSES, RECORD_PROPS } from './static.ts';
 import type { Command, ItemId, PropertyId, Suggestion, Thing, View } from '../contract.ts';
+import type { Cache } from './cache.ts';
 import type { DecideTools, FullDecision } from './decide.ts';
 import type { ClientOptions, Platform } from './net.ts';
 import type { Progress, Space, SpaceOptions } from './space.ts';
@@ -16,7 +18,8 @@ import type { TitleOf } from './view.ts';
 import type { Common, Filled, Given, Look, Path, Reader } from './wikidata.ts';
 import type { TheData } from './words.ts';
 
-export type Looks = Map<string, Look>;
+/** The label, description and picture of each thing and property the session has looked up. */
+export type Looks = Pick<Cache<string, Look>, 'get'>;
 export interface Later<T> { value: T | null; promise: Promise<void> | null }
 export type Offered = Common & { p: PropertyId };
 
@@ -67,8 +70,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 	const read = createReader(client, given);
 	const spaces = new Map<string, SpaceEntry>();
 	const extras = new Map<string, ReturnType<typeof membershipOf>>();
-	const looks: Looks = new Map();
-	const pendingLooks = new Map<string, Promise<void>>();
+	const looks = cache<string, Look>();
 	const cells: Tools['cells'] = new Map();
 	const offeredFor: Tools['offeredFor'] = new Map();
 	const typedPaths: Tools['typedPaths'] = new Map();
@@ -88,14 +90,8 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		return spaces.get(key)!;
 	};
 
-	async function lookUp(ids: string[]) {
-		const missing = [...new Set(ids)].filter((id) => id && !looks.has(id) && !pendingLooks.has(id));
-		if (missing.length) {
-			const batch = read.looks(missing).then((found) => { for (const id of missing) { looks.set(id, found.get(id) ?? { label: id, description: '' }); pendingLooks.delete(id); } });
-			for (const id of missing) pendingLooks.set(id, batch);
-		}
-		await Promise.all([...new Set(ids)].map((id) => pendingLooks.get(id)).filter(Boolean));
-	}
+	// A thing with no entry, or whose lookup failed, goes by its id.
+	const lookUp = (ids: string[]) => looks.load(ids.filter(Boolean), (missing) => read.looks(missing).then((found) => (id) => found.get(id) ?? { label: id, description: '' }));
 
 	const tools: Tools = { read, looks, lookUp, cells, offeredFor, typedPaths, titleOf, asking, tuning, believe, classesOf, choose, chooseLikeFirstEngine, known, theData };
 	async function* views(commands: Command[], stop?: AbortSignal): AsyncGenerator<View> {
@@ -150,14 +146,14 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		remember(commands, state);
 		const before = commands.slice(0, -1);
 		const previous = ['answer', 'rule', 'missing', 'drop', 'pick'].includes(commands.at(-1)?.t!) ? recall(before) ?? decide(space, fold(before), extra, tools, { light: true }) : null;
-		const nameless = present.idsWanted(space, folded, state, previous, tools).filter((id) => !looks.has(id));
+		const nameless = present.idsWanted(space, folded, state, previous, tools).filter((id) => !looks.get(id));
 		if (nameless.length) { await lookUp(nameless); if (stop?.aborted) return; }
 		const first = present.view(space, folded, state, previous, commands.at(-1), tools, { slow: slowNote() });
 		if (!prefetched.has(space)) { prefetched.add(space); lookUp(present.likelyThings(space, state)); }
 		yield first;
 		let fetched = false;
 		for (let round = 0; round < 3; round++) {
-			const missingLooks = present.idsWanted(space, folded, state, previous, tools).filter((id) => !looks.has(id));
+			const missingLooks = present.idsWanted(space, folded, state, previous, tools).filter((id) => !looks.get(id));
 			const columnsReady = present.prepareColumns(space, folded, state, tools);
 			if (!missingLooks.length && columnsReady === true) break;
 			fetched = true;
