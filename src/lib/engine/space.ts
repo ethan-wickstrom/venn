@@ -94,10 +94,6 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	const outrightly = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
 	const listed = new Map(Object.entries(STATIC_WEIGHTS));
 	const single = await read.cappedCounts(shared, DEFAULTS.factCap, outrightly);
-	// The recorded sessions are replayed with answers that arrive within microtasks, so which reading stages a run sees
-	// depends on how many turns buildSpace waits between two reports. This turn, the three after the members and the one
-	// after the kept rules keep the count it had before the reads that could not run were removed.
-	await undefined;
 	const rulesLater = read.keptLists(shared.filter((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outrightly(f) || Number.isFinite(single.get(f)))).map((f) => ({ p: f.p, v: (f as ItemFact).v })));
 
 	const byProperty = new Map<string, Set<string>>();
@@ -143,7 +139,6 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	onProgress('loading', { known: loaded, shared, single, provisional: () => provisional(shared, single, natural), seeds: seeds.length });
 
 	const { members: seedMembers, fame: quickFame } = await read.membersMany(seeds, DEFAULTS.factCap + 1);
-	for (let turn = 0; turn < 3; turn++) await undefined; // see the turns after the counts
 	const shelves = await categories;
 	const index = [...new Set([...named, ...seedMembers.flat(), ...shelves.flatMap((c) => c.members)])].sort();
 	const at = new Map(index.map((id, i) => [id, i]));
@@ -157,7 +152,6 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	span = spans;
 	const rules = await rulesLater;
 	keptValues = new Set(rules.flatMap((r) => r.conditions.map((c) => c.p + '=' + c.v)));
-	await undefined; // the turn the notable values once took; see the turns after the counts
 
 	const classes = new Map<string, Fact[]>();
 	for (const f of rareFirst.filter((g) => !failed.has(g))) { const k = has.get(f)!.join(); (classes.get(k) ?? classes.set(k, []).get(k)!).push(f); }
