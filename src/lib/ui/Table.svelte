@@ -25,7 +25,6 @@
 	import type { Page, ShownRow } from '#lib/page.svelte.ts';
 	import { display, groupLabel, nameHead, phrase, sentenceCase } from '#lib/words.ts';
 	import Count from './Count.svelte';
-	import { composing } from './keys.ts';
 	import { Notice, type Outside } from './notice.svelte.ts';
 	import Initial from './Initial.svelte';
 	import { TIMING as ANSWER } from './storyboard.ts';
@@ -158,9 +157,9 @@
 		page.column(column.property);
 	}
 
-	function addDetail(event: KeyboardEvent, row: ShownRow) {
-		if (event.key !== 'Enter' || composing(event)) return;
-		const input = event.currentTarget as HTMLInputElement;
+	function addDetail(event: SubmitEvent & { currentTarget: HTMLFormElement }, row: ShownRow) {
+		event.preventDefault();
+		const input = event.currentTarget.querySelector('input')!;
 		if (input.value.trim() === '') return;
 		page.detail(row.id, input.value);
 		input.value = '';
@@ -226,20 +225,21 @@
 						onclick={(event) => (event.stopPropagation(), page.undrop(row.id))}>Put back</button
 					>
 				{:else if row.zone === 'yours'}
-					<input
-						type="text"
-						id="{id}-detail-{row.id}"
-						name="detail-{row.id}"
-						class="detail"
-						placeholder="Add a detail"
-				autocorrect="off"
-				autocapitalize="none"
-						aria-label="Add a detail about {row.label}, like its year. I’ll fill that column for every row."
-						autocomplete="off"
-						enterkeyhint="done"
-						onclick={(event) => event.stopPropagation()}
-						onkeydown={(event) => addDetail(event, row)}
-					/>
+					<form onsubmit={(event) => addDetail(event, row)}>
+						<input
+							type="text"
+							id="{id}-detail-{row.id}"
+							name="detail-{row.id}"
+							class="detail"
+							placeholder="Add a detail"
+							autocorrect="off"
+							autocapitalize="none"
+							aria-label="Add a detail about {row.label}, like its year. I’ll fill that column for every row."
+							autocomplete="off"
+							enterkeyhint="done"
+							onclick={(event) => event.stopPropagation()}
+						/>
+					</form>
 				{:else}
 					{#if row.zone === 'doubt'}
 						<button
@@ -305,7 +305,7 @@
 		<p role="status">Loading {[...offered, ...columns].find((column) => column.property === property)?.label ?? 'column values'}…</p>
 	{/if}
 	{#if adding && offered.length > 0}
-		<div class="adding" transition:unfold>
+		<form class="adding" transition:unfold onsubmit={(event) => { event.preventDefault(); addColumn(found[0]); }}>
 			<label class="sr-only" for="{id}-find">Find a detail to add as a column</label>
 			<input
 				id="{id}-find"
@@ -317,12 +317,7 @@
 				spellcheck="false"
 				enterkeyhint="done"
 				bind:value={find}
-				onkeydown={(event) => {
-					if (event.key === 'Enter' && !composing(event) && found[0]) {
-						event.preventDefault();
-						addColumn(found[0]);
-					} else if (event.key === 'Escape') void closeColumns();
-				}}
+				onkeydown={(event) => { if (event.key === 'Escape') void closeColumns(); }}
 				{@attach (node) => node.focus()}
 			/>
 			{#if found.length > 0}
@@ -336,7 +331,7 @@
 			{:else}
 				<p class="gray">I have no column like that to offer. Type a value in your own row, e.g. a year, and I look for the column that holds it.</p>
 			{/if}
-		</div>
+		</form>
 	{/if}
 
 	<table class:solo={columns.length === 1}>
@@ -928,6 +923,10 @@
 		.unadd {
 			opacity: 1;
 		}
+	}
+
+	.acts form {
+		display: contents;
 	}
 
 	.detail {

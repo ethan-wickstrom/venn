@@ -26,7 +26,6 @@
 	import { fileName, tableText, toCsv, toTsv } from '#lib/export.ts';
 	import { accepted as acceptedIn, kept } from '#lib/view.ts';
 	import { consequence } from '#lib/words.ts';
-	import { composing } from './keys.ts';
 	import { Notice, type Outside } from './notice.svelte.ts';
 	import Initial from './Initial.svelte';
 	import { questionCard } from './question.ts';
@@ -186,7 +185,7 @@
 		noteInput(event);
 		if (!card || !(event.target instanceof Node) || !card.contains(event.target)) return;
 		if (event.target instanceof HTMLInputElement) return;
-		if (event.defaultPrevented || event.repeat || composing(event)) return;
+		if (event.defaultPrevented || event.repeat) return;
 		if (event.altKey || event.ctrlKey || event.metaKey) return;
 		const index = KEYS[event.key.toLowerCase()];
 		if (index === undefined || shown === null) return;

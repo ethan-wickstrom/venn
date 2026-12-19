@@ -15,7 +15,6 @@
 	import { Live } from '#lib/machine.svelte.ts';
 	import { arrowStep, combobox, queryOf, shown } from './combobox.ts';
 	import type { Suggestion } from '#lib/contract.ts';
-	import { composing } from './keys.ts';
 	import Initial from './Initial.svelte';
 
 	const WAIT = 120; // ms without typing before the page asks for suggestions
@@ -129,38 +128,42 @@
 		else if (arrow) {
 			if (arrow.cancel) event.preventDefault();
 			send({ t: 'stepped', by: arrow.by });
-		} else if (event.key === 'Enter' && query) {
-			event.preventDefault();
-			if (composing(event)) return;
-			if (marked) send({ t: 'picked', item: marked });
-			else send({ t: 'retry' });
 		}
+	}
+
+	function submit(event: SubmitEvent) {
+		event.preventDefault();
+		if (!query) return;
+		if (marked) send({ t: 'picked', item: marked });
+		else send({ t: 'retry' });
 	}
 </script>
 
 <search>
-	<label for="{id}-input" class="sr-only">{label}</label>
-	<input
-		bind:this={input}
-		id="{id}-input"
-		type="text"
-		role="combobox"
-		aria-expanded={!!list?.items.length}
-		aria-controls={list?.items.length ? `${id}-list` : undefined}
-		aria-autocomplete="list"
-		aria-activedescendant={marked ? `${id}-${marked.id}` : undefined}
-		autocomplete="off"
-		autocorrect="off"
-		autocapitalize="none"
-		spellcheck="false"
-		enterkeyhint="done"
-		{placeholder}
-		value={box.text}
-		oninput={(event) => { demo++; send({ t: 'typed', text: event.currentTarget.value }); }}
-		{onkeydown}
-		onblur={() => send({ t: 'blurred' })}
-		onfocus={() => send({ t: 'focused' })}
-	/>
+	<form onsubmit={submit}>
+		<label for="{id}-input" class="sr-only">{label}</label>
+		<input
+			bind:this={input}
+			id="{id}-input"
+			type="text"
+			role="combobox"
+			aria-expanded={!!list?.items.length}
+			aria-controls={list?.items.length ? `${id}-list` : undefined}
+			aria-autocomplete="list"
+			aria-activedescendant={marked ? `${id}-${marked.id}` : undefined}
+			autocomplete="off"
+			autocorrect="off"
+			autocapitalize="none"
+			spellcheck="false"
+			enterkeyhint="done"
+			{placeholder}
+			value={box.text}
+			oninput={(event) => { demo++; send({ t: 'typed', text: event.currentTarget.value }); }}
+			{onkeydown}
+			onblur={() => send({ t: 'blurred' })}
+			onfocus={() => send({ t: 'focused' })}
+		/>
+	</form>
 	{#if query && !box.closed}
 		<div
 			class="popup"
