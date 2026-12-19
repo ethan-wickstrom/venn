@@ -3,6 +3,7 @@ import { INSTANCE_OF, keyOf, wd } from './facts.ts';
 import { difference, DOUBT, SURE, tableOf } from './decide.ts';
 import { factText, keptTitle, lowerFirst, predicateText, titleOf as fallbackTitle } from './words.ts';
 import { STATIC_WEIGHTS } from './weights.ts';
+import { RATING_PROPS } from './static.ts';
 import type { Cell, Change, Column, Command, ItemId, List, Outcome, PropertyId, Question, Row, Suggestion, Table, Thing, View, Zone } from '../contract.ts';
 import type { Choice } from './ask.ts';
 import type { ListClass } from './belief.ts';
@@ -50,7 +51,6 @@ type RuleChoice = Extract<Choice, { kind: 'rule' }>;
 const MOST_ROWS = 300; // rows a View carries; the rest are counted in `more`
 const SHOWN_LISTS = 6;
 const SHOWN_FACTS = 12;
-const OFFERED = 6;
 
 /** A read the table waits for. The session carries it out. */
 export type Need =
@@ -292,7 +292,8 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 	const kindLabel = guess?.kind?.kind === 'item' ? name(guess.kind.v) : 'thing';
 	const offered = ((guess && loaded.offered.get(guess.key)) ?? [])
 		.filter((x) => !folded.columns.includes(x.p) && !columns.some((c) => c.path.key[0] === x.p))
-		.slice(0, OFFERED).map((x): Column => ({ key: x.p, label: name(x.p).charAt(0).toUpperCase() + name(x.p).slice(1), note: name(x.p), property: x.p, from: 'offered' }));
+		.filter((x) => looks.get(x.p)?.label && name(x.p) !== x.p)
+		.map((x): Column => ({ key: x.p, label: name(x.p).charAt(0).toUpperCase() + name(x.p).slice(1), note: name(x.p), property: x.p, from: 'offered', searchOnly: RATING_PROPS.includes(x.p) }));
 	const table: Table = { columns: [{ key: 'name', label: kindLabel.charAt(0).toUpperCase() + kindLabel.slice(1), from: 'name' }, ...columns.map((c) => headerOf(c, looks, kindLabel))], rows, offered, more };
 
 	let change: Change | null = null;
@@ -446,5 +447,5 @@ function likelyThings(space: Space, state: Decision): string[] {
 	return out.sort((a, b) => (space.fame.get(b) ?? 0) - (space.fame.get(a) ?? 0)).slice(0, 1500);
 }
 
-export const present = { likelyThings, view, sharedFacts, sharedIds, idsWanted, unread, needs, offeredFrom, OFFERED, commonFacts, suggestions, rowsOf, provisionalLists };
+export const present = { likelyThings, view, sharedFacts, sharedIds, idsWanted, unread, needs, offeredFrom, commonFacts, suggestions, rowsOf, provisionalLists };
 export { keyOf };

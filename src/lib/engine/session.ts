@@ -147,7 +147,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 					const common = await read.commonProperties(need.sample);
 					if (common instanceof Error) return () => undefined;
 					const columns = present.offeredFrom(common, need);
-					await lookUp(columns.slice(0, present.OFFERED).map((x) => x.p));
+					await lookUp(columns.map((x) => x.p));
 					return () => columns;
 				});
 			case 'looks':

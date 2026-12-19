@@ -96,7 +96,9 @@
 	const pictured = $derived(live.filter((row) => row.image).length * 2 >= live.length && live.length > 0);
 	const offered = $derived(view.table.offered.filter((column) => column.property));
 	const found = $derived(
-		offered.filter((column) => `${column.label} ${column.note ?? ''}`.toLowerCase().includes(find.trim().toLowerCase()))
+		find.trim()
+			? offered.filter((column) => `${column.label} ${column.note ?? ''}`.toLowerCase().includes(find.trim().toLowerCase()))
+			: offered.filter((column) => !column.searchOnly).slice(0, 6)
 	);
 	const sources = $derived([...new Set(live.flatMap((row) => row.cells.map((cell) => cell.source)))]);
 	const credited = $derived(live.filter((row) => row.image));
@@ -305,6 +307,8 @@
 						<li><button type="button" class="press" onclick={() => addColumn(column)}>{sentenceCase(column.label)}</button></li>
 					{/each}
 				</ul>
+			{:else if !find.trim()}
+				<p>Type a detail to search available columns.</p>
 			{:else}
 				<p class="gray">I have no column like that to offer. Type a value in your own row, e.g. a year, and I look for the column that holds it.</p>
 			{/if}

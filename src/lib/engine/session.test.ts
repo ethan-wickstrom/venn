@@ -174,7 +174,8 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 			const answered: Command[] = [io, europa, { t: 'answer', thing: first.question.thing.id, value: 'no' }];
 			return [(await viewsOf(session.run(answered))).at(-1)!, (await viewsOf(engine(platform).run(answered))).at(-1)!];
 		});
-		expect(heard.table.offered.length).toBeGreaterThan(0);
+		expect(heard.table.offered.length).toBeGreaterThan(6);
+		expect(heard.table.offered.every((column) => column.label && column.label !== column.property)).toBe(true);
 		expect(opened).toEqual(heard);
 	});
 

@@ -76,6 +76,7 @@ export interface Column {
 	note?: string; // where the values come from, in Wikidata's words, e.g. "publication date"
 	property?: PropertyId;
 	from: 'name' | 'typed' | 'offered';
+	searchOnly?: boolean;
 }
 
 export interface Row extends Thing {

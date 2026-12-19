@@ -3341,7 +3341,7 @@
 			"rows": []
 		}
 	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { wd:Q3123 wd:Q3143 wd:Q3169 wd:Q3134 wd:Q16755 wd:Q16757 wd:Q3257 wd:Q16765 wd:Q3203 wd:Q16841 wd:Q16837 wd:Q16829 wd:Q16865 wd:Q17425 wd:Q16863 } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (wikibase:WikibaseItem, wikibase:Time, wikibase:Quantity)) } GROUP BY ?p ?type": {
+	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { wd:Q3123 wd:Q3143 wd:Q3169 wd:Q3134 wd:Q16755 wd:Q16757 wd:Q3257 wd:Q16765 wd:Q3203 wd:Q16841 wd:Q16837 wd:Q16829 wd:Q16865 wd:Q17425 wd:Q16863 } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (wikibase:WikibaseItem, wikibase:Time, wikibase:Quantity)) } GROUP BY ?p ?type HAVING (SUM(IF(sameTerm(?x, ?v), 0, 1)) > 0)": {
 		"status": 200,
 		"body": {
 			"vars": [
@@ -3350,16 +3350,6 @@
 				"n"
 			],
 			"rows": [
-				[
-					"http://www.wikidata.org/entity/P6104",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"2"
-				],
-				[
-					"http://www.wikidata.org/entity/P7015",
-					"http://wikiba.se/ontology#Quantity",
-					"7"
-				],
 				[
 					"http://www.wikidata.org/entity/P31",
 					"http://wikiba.se/ontology#WikibaseItem",
@@ -3491,6 +3481,16 @@
 					"4"
 				],
 				[
+					"http://www.wikidata.org/entity/P6104",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"2"
+				],
+				[
+					"http://www.wikidata.org/entity/P7015",
+					"http://wikiba.se/ontology#Quantity",
+					"7"
+				],
+				[
 					"http://www.wikidata.org/entity/P7867",
 					"http://wikiba.se/ontology#WikibaseItem",
 					"2"
@@ -3536,14 +3536,14 @@
 					"3"
 				],
 				[
-					"http://www.wikidata.org/entity/P2147",
-					"http://wikiba.se/ontology#Quantity",
-					"1"
-				],
-				[
 					"http://www.wikidata.org/entity/P2213",
 					"http://wikiba.se/ontology#Quantity",
 					"2"
+				],
+				[
+					"http://www.wikidata.org/entity/P2147",
+					"http://wikiba.se/ontology#Quantity",
+					"1"
 				],
 				[
 					"http://www.wikidata.org/entity/P2248",
@@ -3553,7 +3553,7 @@
 			]
 		}
 	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { wd:Q3123 wd:Q3143 wd:Q3169 wd:Q3134 } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (wikibase:WikibaseItem, wikibase:Time, wikibase:Quantity)) } GROUP BY ?p ?type": {
+	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { wd:Q3123 wd:Q3143 wd:Q3169 wd:Q3134 } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (wikibase:WikibaseItem, wikibase:Time, wikibase:Quantity)) } GROUP BY ?p ?type HAVING (SUM(IF(sameTerm(?x, ?v), 0, 1)) > 0)": {
 		"status": 200,
 		"body": {
 			"vars": [
@@ -3581,11 +3581,6 @@
 					"http://www.wikidata.org/entity/P361",
 					"http://wikiba.se/ontology#WikibaseItem",
 					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P366",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"2"
 				],
 				[
 					"http://www.wikidata.org/entity/P397",
@@ -3623,11 +3618,6 @@
 					"4"
 				],
 				[
-					"http://www.wikidata.org/entity/P1889",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"3"
-				],
-				[
 					"http://www.wikidata.org/entity/P2045",
 					"http://wikiba.se/ontology#Quantity",
 					"4"
@@ -3658,16 +3648,6 @@
 					"4"
 				],
 				[
-					"http://www.wikidata.org/entity/P65",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"1"
-				],
-				[
-					"http://www.wikidata.org/entity/P1552",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"1"
-				],
-				[
 					"http://www.wikidata.org/entity/P2146",
 					"http://wikiba.se/ontology#Quantity",
 					"4"
@@ -3676,6 +3656,11 @@
 					"http://www.wikidata.org/entity/P2233",
 					"http://wikiba.se/ontology#Quantity",
 					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P2234",
+					"http://wikiba.se/ontology#Quantity",
+					"2"
 				],
 				[
 					"http://www.wikidata.org/entity/P2243",
@@ -3688,9 +3673,9 @@
 					"4"
 				],
 				[
-					"http://www.wikidata.org/entity/P2633",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"1"
+					"http://www.wikidata.org/entity/P2386",
+					"http://wikiba.se/ontology#Quantity",
+					"2"
 				],
 				[
 					"http://www.wikidata.org/entity/P3938",
@@ -3713,16 +3698,6 @@
 					"2"
 				],
 				[
-					"http://www.wikidata.org/entity/P2234",
-					"http://wikiba.se/ontology#Quantity",
-					"2"
-				],
-				[
-					"http://www.wikidata.org/entity/P2386",
-					"http://wikiba.se/ontology#Quantity",
-					"2"
-				],
-				[
 					"http://www.wikidata.org/entity/P7015",
 					"http://wikiba.se/ontology#Quantity",
 					"4"
@@ -3731,6 +3706,31 @@
 					"http://www.wikidata.org/entity/P7867",
 					"http://wikiba.se/ontology#WikibaseItem",
 					"2"
+				],
+				[
+					"http://www.wikidata.org/entity/P65",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"1"
+				],
+				[
+					"http://www.wikidata.org/entity/P366",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"2"
+				],
+				[
+					"http://www.wikidata.org/entity/P1552",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"1"
+				],
+				[
+					"http://www.wikidata.org/entity/P1889",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"3"
+				],
+				[
+					"http://www.wikidata.org/entity/P2633",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"1"
 				],
 				[
 					"http://www.wikidata.org/entity/P1343",
@@ -6677,7 +6677,7 @@
 			]
 		}
 	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P1096 wd:P1215 wd:P138 wd:P575 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
+	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P1096 wd:P1215 wd:P138 wd:P1889 wd:P2045 wd:P2046 wd:P2054 wd:P2067 wd:P2076 wd:P2120 wd:P2146 wd:P2233 wd:P2243 wd:P2244 wd:P4501 wd:P575 wd:P7015 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
 		"status": 200,
 		"body": {
 			"vars": [
@@ -6725,23 +6725,7 @@
 					"measurement of the brightness of an astronomic object, as seen from the Earth",
 					null,
 					null
-				]
-			]
-		}
-	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P1889 wd:P2045 wd:P2046 wd:P2054 wd:P2067 wd:P2076 wd:P2120 wd:P2146 wd:P2233 wd:P2243 wd:P2244 wd:P4501 wd:P7015 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
-		"status": 200,
-		"body": {
-			"vars": [
-				"x",
-				"english",
-				"every",
-				"article",
-				"about",
-				"picture",
-				"editions"
-			],
-			"rows": [
+				],
 				[
 					"http://www.wikidata.org/entity/P1889",
 					"different from",
@@ -6856,155 +6840,6 @@
 					null,
 					null,
 					"gravitational acceleration experienced at the equator of an astronomical body surface",
-					null,
-					null
-				]
-			]
-		}
-	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P1889 wd:P2045 wd:P2046 wd:P2054 wd:P2076 wd:P2120 wd:P2146 wd:P2233 wd:P2243 wd:P2244 wd:P4501 wd:P7015 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
-		"status": 200,
-		"body": {
-			"vars": [
-				"x",
-				"english",
-				"every",
-				"article",
-				"about",
-				"picture",
-				"editions"
-			],
-			"rows": [
-				[
-					"http://www.wikidata.org/entity/P1889",
-					"different from",
-					null,
-					null,
-					"item that is different from another item, with which it may be confused",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2045",
-					"orbital inclination",
-					null,
-					null,
-					"orbital inclination of a stable orbit",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2046",
-					"area",
-					null,
-					null,
-					"area occupied by an object",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2054",
-					"density",
-					null,
-					null,
-					"density of a substance with phase of matter and temperature as qualifiers",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2076",
-					"temperature",
-					null,
-					null,
-					"qualifier to indicate at what temperature something took place",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2120",
-					"radius",
-					"radius",
-					null,
-					"distance between the center and the surface of a circle or sphere",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2146",
-					"orbital period",
-					null,
-					null,
-					"the time taken for a given astronomic object to make one complete orbit about another object",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2233",
-					"semi-major axis of an orbit",
-					null,
-					null,
-					"semi-major axis of a stable orbit (Astronomy)",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2243",
-					"apoapsis",
-					null,
-					null,
-					"distance, at which a celestial body is the farthest to the object it orbits",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2244",
-					"periapsis",
-					null,
-					null,
-					"distance, at which a celestial body is the closest to the object it orbits",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P4501",
-					"albedo",
-					null,
-					null,
-					"ratio of reflected radiation to incident radiation",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P7015",
-					"surface gravity",
-					null,
-					null,
-					"gravitational acceleration experienced at the equator of an astronomical body surface",
-					null,
-					null
-				]
-			]
-		}
-	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P2067 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
-		"status": 200,
-		"body": {
-			"vars": [
-				"x",
-				"english",
-				"every",
-				"article",
-				"about",
-				"picture",
-				"editions"
-			],
-			"rows": [
-				[
-					"http://www.wikidata.org/entity/P2067",
-					"mass",
-					null,
-					null,
-					"mass (in colloquial usage also known as weight) of the item",
 					null,
 					null
 				]
