@@ -4,7 +4,7 @@ import { STATIC_WEIGHTS } from './weights.ts';
 import { RATING_PROPS } from './static.ts';
 import type { Bits } from './bits.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
-import type { Ancestors, KeptList, Reader } from './wikidata.ts';
+import type { Ancestors, Brought, Gap, KeptList, Reader } from './wikidata.ts';
 
 const RATINGS = new Set(RATING_PROPS);
 
@@ -26,6 +26,8 @@ export interface Space {
 	named: string[]; known: Map<string, Known>; shared: Fact[]; single: Map<Fact, number>;
 	index: string[]; at: Map<string, number>; fame: Map<string, number>; has: Map<Fact, Bits>;
 	usable: Fact[]; lists: ListDef[]; kinds: Fact[]; cost: (f: Fact) => number; natural?: (f: Fact) => number; notes: Partial<SpaceNotes>;
+	/** What this read of the space lacks because no service answered for it. Empty when the space is whole. */
+	gaps: Gap[];
 }
 
 export interface ProvisionalList { key: string; facts: Fact[]; size: number; kind: ItemFact | null; kept: null; score: number }
@@ -77,6 +79,9 @@ export const DEFAULTS = {
 };
 
 export async function buildSpace(read: Reader, named: string[], onProgress: OnProgress = () => {}): Promise<Space | Error> {
+	// What no service answered for, though reading again might bring it. Each read below says what it lacks.
+	const gaps: Gap[] = [];
+	const take = <T>(brought: Brought<T>): T => { gaps.push(...brought.gaps); return brought.got; };
 	const looked = read.looks(named);
 	// Lists also come from the Wikipedia categories all named things share.
 	const categories = looked.then((l) => read.sharedCategories(named, 1000, new Map(named.filter((id) => l.get(id)?.title).map((id) => [id, l.get(id)!.title!]))));
@@ -85,15 +90,15 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	const yes = named.map((id) => loaded.get(id)).filter(Boolean) as Known[];
 	onProgress('things', { known: loaded });
 	const values = new Set(yes.flatMap((thing) => [...thing.items.values()].flatMap((s) => [...s])));
-	const anc = await read.ancestorsAll([...values]);
+	const anc = take(await read.ancestorsAll([...values]));
 	const shared = sharedFacts(yes, anc);
 	onProgress('shared', { known: loaded, shared });
-	const empty: Space = { named, known: loaded, shared, single: new Map(), index: [], at: new Map(), fame: new Map(), has: new Map(), usable: [], lists: [], kinds: [], cost: () => 0, notes: {} };
+	const empty: Space = { named, known: loaded, shared, single: new Map(), index: [], at: new Map(), fame: new Map(), has: new Map(), usable: [], lists: [], kinds: [], cost: () => 0, notes: {}, gaps };
 	if (!shared.length) return empty;
 
 	const outrightly = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
 	const listed = new Map(Object.entries(STATIC_WEIGHTS));
-	const single = await read.cappedCounts(shared, DEFAULTS.factCap, outrightly);
+	const single = take(await read.cappedCounts(shared, DEFAULTS.factCap, outrightly));
 	const rulesLater = read.keptLists(shared.filter((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outrightly(f) || Number.isFinite(single.get(f)))).map((f) => ({ p: f.p, v: (f as ItemFact).v })));
 
 	const byProperty = new Map<string, Set<string>>();
@@ -138,19 +143,22 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	const counted = large.filter((f) => Number.isFinite(sizeOfFact(f)));
 	onProgress('loading', { known: loaded, shared, single, provisional: () => provisional(shared, single, natural), seeds: seeds.length });
 
-	const { members: seedMembers, fame: quickFame } = await read.membersMany(seeds, DEFAULTS.factCap + 1);
-	const shelves = await categories;
+	const { members: seedMembers, fame: quickFame } = take(await read.membersMany(seeds, DEFAULTS.factCap + 1));
+	const shelves = take(await categories);
 	const index = [...new Set([...named, ...seedMembers.flat(), ...shelves.flatMap((c) => c.members)])].sort();
 	const at = new Map(index.map((id, i) => [id, i]));
 	onProgress('testing', { known: loaded, shared, single, things: index.length, index, fame: quickFame });
 
 	const namedLooks = await looked;
+	const unlooked = named.filter((id) => !namedLooks.has(id));
+	if (unlooked.length) gaps.push({ what: 'looks', of: unlooked });
 	const [{ bits: has, span: spans, failed }, fame] = await Promise.all([
 		read.testFromThings(shared, index, at, anc, index.length),
-		read.fameOf(index.filter((id) => !quickFame.has(id) && !namedLooks.has(id))).then((rest) => new Map([...rest, ...quickFame, ...[...namedLooks].map(([id, l]): [string, number] => [id, l.fame ?? 0])])),
+		read.fameOf(index.filter((id) => !quickFame.has(id) && !namedLooks.has(id))).then((rest) => new Map([...take(rest), ...quickFame, ...[...namedLooks].map(([id, l]): [string, number] => [id, l.fame ?? 0])])),
 	]);
 	span = spans;
-	const rules = await rulesLater;
+	if (failed.size) gaps.push({ what: 'facts', of: [...failed].map(keyOf) });
+	const rules = take(await rulesLater);
 	keptValues = new Set(rules.flatMap((r) => r.conditions.map((c) => c.p + '=' + c.v)));
 
 	const classes = new Map<string, Fact[]>();
@@ -290,6 +298,7 @@ export async function buildSpace(read: Reader, named: string[], onProgress: OnPr
 	const shownCost = (f: Fact) => (f.kind === 'item' && f.p === INSTANCE_OF ? kindCost : conditionParts(f).props + conditionParts(f).rest + (obscure(f) ? 3 : 0));
 	return {
 		named, known: loaded, shared, single, index, at, fame, has, usable, lists: unique, kinds: sharedClasses, cost, natural: shownCost,
+		gaps,
 		notes: { index: index.length, lists: unique.length, truncated, untested: failed.size, seeds: seeds.length, large: large.length, kept: keptBy.length, rules: rules.length, categories: shelves.map((c) => c.title) },
 	};
 }

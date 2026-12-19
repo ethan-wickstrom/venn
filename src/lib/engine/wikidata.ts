@@ -1,8 +1,8 @@
-import { chunk, groupsOf, idOf, order, where, wd, yearOf } from './facts.ts';
+import { chunk, groupsOf, idOf, keyOf, order, where, wd, yearOf } from './facts.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
 import { empty, setBit } from './bits.ts';
 import type { Bits } from './bits.ts';
-import { bound } from './net.ts';
+import { bound, TooSlow } from './net.ts';
 import type { Bound, createClient } from './net.ts';
 import { dict, list, number, object, optional, text, written } from './parse.ts';
 import type { Parser } from './parse.ts';
@@ -28,6 +28,14 @@ export interface Hit extends Look { id: string }
 export type Ancestors = Map<string, Map<string, Set<string>>>;
 type Value = string | number;
 export interface Members { members: string[][]; fame: Map<string, number> }
+
+/**
+ * A part of what a read was asked for that no service answered, though asking again might bring it: `what` it is, and
+ * the things, values, facts or titles it is `of`.
+ */
+export interface Gap { what: 'looks' | 'categories' | 'ancestors' | 'counts' | 'rules' | 'members' | 'facts' | 'fame'; of: string[] }
+/** What a read brought, and what it could not bring. */
+export interface Brought<T> { got: T; gaps: Gap[] }
 export interface Tested { bits: Map<Fact, Bits>; span: Map<Fact, [number, number]>; failed: Set<Fact> }
 
 export interface Condition { p: string; v: string }
@@ -76,7 +84,11 @@ export function createReader(client: Client) {
 	const memo = <T>(key: string, make: () => T): T => { if (!once.has(key)) once.set(key, make()); return once.get(key) as T; };
 	/** Rows that bind every variable in need, or an Error. */
 	const select = async <K extends string>(body: string, need: readonly K[], limitMs?: number, optional?: boolean): Promise<Bound<K>[] | Error> => { const r = await sparql(body, limitMs, optional); return r instanceof Error ? r : bound(r, need); };
-	const rows = async <K extends string>(body: string, need: readonly K[], limitMs?: number, optional?: boolean): Promise<Bound<K>[]> => { const r = await select(body, need, limitMs, optional); return r instanceof Error ? [] : r; };
+	/**
+	 * Whether a query went unanswered in a way that asking again might mend. A query the engine can do without is not
+	 * asked again in this session once it ran out of time, so that is not.
+	 */
+	const missed = (answer: unknown, optional = false): answer is Error => answer instanceof Error && !(optional && answer instanceof TooSlow);
 
 	// Tables that change slowly ship with the page, in static.ts, instead of being asked for.
 	const hierarchy = (): Promise<string[]> => memo('hierarchy', async () => HIERARCHY);
@@ -101,7 +113,8 @@ export function createReader(client: Client) {
 	async function looks(ids: string[]): Promise<Map<string, FoundLook>> {
 		const out = new Map<string, FoundLook>();
 		await Promise.all(chunk([...new Set(ids)].sort(), 300).map(async (group) => {
-			const found = await rows(`SELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { ${wd(group)} } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = "en") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = "mul") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = "en") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000`, ['x'], 20000);
+			const found = await select(`SELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { ${wd(group)} } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = "en") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = "mul") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = "en") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000`, ['x'], 20000);
+			if (found instanceof Error) return;
 			for (const r of found) {
 				const id = idOf(r.x);
 				const image = r.picture ? thumbnail(r.picture, 120) : undefined;
@@ -112,15 +125,15 @@ export function createReader(client: Client) {
 		return out;
 	}
 
-	async function ancestorsAll(values: string[], limitMs = 8000): Promise<Ancestors> {
+	async function ancestorsAll(values: string[], limitMs = 8000): Promise<Brought<Ancestors>> {
 		const props = await hierarchy();
-		if (!values.length) return new Map();
+		if (!values.length) return { got: new Map(), gaps: [] };
 		const out: Ancestors = new Map(props.map((t) => [t, new Map()]));
 		const parts = await Promise.all(chunk([...values].sort(), 300).map((group) => select(`SELECT ?v ?t ?a WHERE { VALUES ?v { ${wd(group)} } ${props.map((t) => `{ ?v wdt:${t}+ ?a . BIND("${t}" AS ?t) }`).join(' UNION ')} } LIMIT 100000`, ['v', 't', 'a'], limitMs, true)));
 		const found = parts.filter(answered);
 		if (found.length < parts.length) return ancestorsOf(values);
 		for (const r of found.flat()) { const m = out.get(r.t), v = idOf(r.v); if (m) (m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(r.a)); }
-		return out;
+		return { got: out, gaps: [] };
 	}
 
 	/**
@@ -128,30 +141,31 @@ export function createReader(client: Client) {
 	 * Only the facts `direct` accepts are counted, by their direct statement. A count above cap, one that failed, and
 	 * every other fact come back as Infinity. All facts in a few queries.
 	 */
-	async function cappedCounts(facts: Fact[], cap: number, direct: (f: ItemFact) => boolean): Promise<Map<Fact, number>> {
-		const out = new Map<Fact, number>(facts.map((f) => [f, Infinity]));
+	async function cappedCounts(facts: Fact[], cap: number, direct: (f: ItemFact) => boolean): Promise<Brought<Map<Fact, number>>> {
+		const out = new Map<Fact, number>(facts.map((f) => [f, Infinity])), gaps: Gap[] = [];
 		const quick = facts.filter((f): f is ItemFact => f.kind === 'item' && direct(f));
 		await Promise.all(chunk(quick, 60).map(async (group) => {
 			const branches = group.map((f, i) => `{ { SELECT (COUNT(*) AS ?n) WHERE { { SELECT ?x WHERE { ?x wdt:${f.p} wd:${f.v} . } LIMIT ${cap + 1} } } } BIND(${i} AS ?f) }`).join(' UNION ');
 			const r = await select(`SELECT ?f ?n WHERE { ${branches} }`, ['f', 'n'], 3500, true);
-			if (r instanceof Error) return;
+			if (r instanceof Error) { if (missed(r, true)) gaps.push({ what: 'counts', of: group.map(keyOf) }); return; }
 			for (const row of r) { const n = Number(row.n); out.set(group[Number(row.f)], n > cap ? Infinity : n); }
 		}));
-		return out;
+		return { got: out, gaps };
 	}
 
-	async function membersMany(sets: Fact[][], cap: number): Promise<Members> {
-		const members: string[][] = sets.map(() => []), fame = new Map<string, number>();
+	/** The members of each set of facts, up to cap, asked for several sets at once and then set by set when that fails. */
+	async function membersMany(sets: Fact[][], cap: number): Promise<Brought<Members>> {
+		const members: string[][] = sets.map(() => []), fame = new Map<string, number>(), gaps: Gap[] = [];
 		await Promise.all(chunk(sets.map((facts, i) => ({ facts, i })), 8).map(async (group) => {
 			const branches = group.map(({ facts, i }) => `{ { SELECT ?x WHERE { ${where(facts)} } LIMIT ${cap} } BIND(${i} AS ?f) }`).join(' UNION ');
 			const r = await select(`SELECT ?f ?x ?n WHERE { ${branches} OPTIONAL { ?x wikibase:sitelinks ?n } }`, ['f', 'x'], 20000);
 			if (r instanceof Error) {
-				await Promise.all(group.map(async ({ facts, i }) => { const m = await membersOf(facts, cap); if (!(m instanceof Error)) members[i] = m; }));
+				await Promise.all(group.map(async ({ facts, i }) => { const m = await membersOf(facts, cap); if (m instanceof Error) gaps.push({ what: 'members', of: facts.map(keyOf) }); else members[i] = m; }));
 				return;
 			}
 			for (const row of r) { const id = idOf(row.x); if (!/^Q\d+$/.test(id)) continue; members[Number(row.f)].push(id); if (row.n) fame.set(id, Number(row.n)); }
 		}));
-		return { members, fame };
+		return { got: { members, fame }, gaps };
 	}
 
 	async function testFromThings(facts: Fact[], ids: string[], at: Map<string, number>, known: Ancestors = new Map(), size = ids.length): Promise<Tested> {
@@ -191,20 +205,22 @@ export function createReader(client: Client) {
 		return { bits, span, failed };
 	}
 
-	async function ancestorsOf(values: Iterable<string>): Promise<Ancestors> {
+	async function ancestorsOf(values: Iterable<string>): Promise<Brought<Ancestors>> {
 		const props = await hierarchy();
-		const out: Ancestors = new Map(props.map((t) => [t, new Map()]));
+		const out: Ancestors = new Map(props.map((t) => [t, new Map()])), gaps: Gap[] = [];
 		await Promise.all(chunk([...values], 300).map(async (group) => {
 			const which = await select(`SELECT DISTINCT ?t WHERE { VALUES ?v { ${wd(group)} } VALUES ?t { ${props.map((t) => 'wdt:' + t).join(' ')} } ?v ?t ?o }`, ['t'], 10000, true);
 			const present = which instanceof Error ? props : which.map((r) => idOf(r.t));
 			await Promise.all(present.map(async (t) => {
-				for (const r of await rows(`SELECT ?v ?a WHERE { VALUES ?v { ${wd(group)} } ?v wdt:${t}+ ?a }`, ['v', 'a'], 15000, true)) {
+				const found = await select(`SELECT ?v ?a WHERE { VALUES ?v { ${wd(group)} } ?v wdt:${t}+ ?a }`, ['v', 'a'], 15000, true);
+				if (found instanceof Error) { if (missed(found, true)) gaps.push({ what: 'ancestors', of: [t, ...group] }); return; }
+				for (const r of found) {
 					const v = idOf(r.v), m = out.get(t)!;
 					(m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(r.a));
 				}
 			}));
 		}));
-		return out;
+		return { got: out, gaps };
 	}
 
 	async function membersOf(facts: Fact[], cap: number, limitMs = 30000): Promise<string[] | Error> {
@@ -254,39 +270,41 @@ export function createReader(client: Client) {
 		return { bits, span, failed };
 	}
 
-	async function fameOf(ids: string[]): Promise<Map<string, number>> {
-		const out = new Map<string, number>();
+	async function fameOf(ids: string[]): Promise<Brought<Map<string, number>>> {
+		const out = new Map<string, number>(), gaps: Gap[] = [];
 		await Promise.all(chunk(ids, 3000).map(async (part) => {
-			for (const r of await rows(`SELECT ?x ?n WHERE { VALUES ?x { ${wd(part)} } ?x wikibase:sitelinks ?n }`, ['x', 'n'])) out.set(idOf(r.x), Number(r.n));
+			const found = await select(`SELECT ?x ?n WHERE { VALUES ?x { ${wd(part)} } ?x wikibase:sitelinks ?n }`, ['x', 'n']);
+			if (found instanceof Error) { gaps.push({ what: 'fame', of: part }); return; }
+			for (const r of found) out.set(idOf(r.x), Number(r.n));
 		}));
-		return out;
+		return { got: out, gaps };
 	}
 
 	// Wikipedia's list articles state what they list ("is a list of" a class, P360) and its category items state what
 	// they contain ("category contains", P4224), each with qualifiers for the conditions, e.g. "Category:Films directed
 	// by Ridley Scott" contains films with director Ridley Scott. These rules are lists that people made.
-	async function keptLists(pairs: Condition[]): Promise<KeptList[]> {
-		if (!pairs.length) return [];
-		const out = new Map<string, KeptList>();
+	async function keptLists(pairs: Condition[]): Promise<Brought<KeptList[]>> {
+		const out = new Map<string, KeptList>(), gaps: Gap[] = [];
 		await Promise.all(chunk(pairs, 30).map(async (group) => {
-			const found = await rows(`SELECT ?item ?st ?kind ?q ?w ?l ?page WHERE { VALUES (?pq ?v) { ${group.map(({ p, v }) => `(pq:${p} wd:${v})`).join(' ')} } ?st ?pq ?v . { ?item p:P4224 ?st . ?st ps:P4224 ?kind } UNION { ?item p:P360 ?st . ?st ps:P360 ?kind } ?st ?qq ?w . ?q wikibase:qualifier ?qq . OPTIONAL { ?item rdfs:label ?l . FILTER(LANG(?l) = "en") } OPTIONAL { ?page schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> } } LIMIT 50000`, ['item', 'st', 'kind', 'q', 'w'], 8000, true);
+			const found = await select(`SELECT ?item ?st ?kind ?q ?w ?l ?page WHERE { VALUES (?pq ?v) { ${group.map(({ p, v }) => `(pq:${p} wd:${v})`).join(' ')} } ?st ?pq ?v . { ?item p:P4224 ?st . ?st ps:P4224 ?kind } UNION { ?item p:P360 ?st . ?st ps:P360 ?kind } ?st ?qq ?w . ?q wikibase:qualifier ?qq . OPTIONAL { ?item rdfs:label ?l . FILTER(LANG(?l) = "en") } OPTIONAL { ?page schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> } } LIMIT 50000`, ['item', 'st', 'kind', 'q', 'w'], 8000, true);
+			if (found instanceof Error) { if (missed(found, true)) gaps.push({ what: 'rules', of: group.map(({ p, v }) => p + '=' + v) }); return; }
 			for (const r of found) {
 				const rule = out.get(r.st) ?? out.set(r.st, { item: idOf(r.item), label: r.l ?? '', url: r.page ?? null, kind: idOf(r.kind), conditions: [] }).get(r.st)!;
 				const p = idOf(r.q), v = idOf(r.w);
 				if (/^Q\d+$/.test(v) && !rule.conditions.some((c) => c.p === p && c.v === v)) rule.conditions.push({ p, v });
 			}
 		}));
-		return [...out.values()].filter((r) => /^Q\d+$/.test(r.kind) && r.conditions.length);
+		return { got: [...out.values()].filter((r) => /^Q\d+$/.test(r.kind) && r.conditions.length), gaps };
 	}
 
 	/** @param most categories with more articles are skipped */
-	async function sharedCategories(ids: string[], most: number, titles: Map<string, string>): Promise<Category[]> {
-		if (titles.size < ids.length || ids.length < 2) return [];
-		const per = new Map<string, Set<string>>();
+	async function sharedCategories(ids: string[], most: number, titles: Map<string, string>): Promise<Brought<Category[]>> {
+		if (titles.size < ids.length || ids.length < 2) return { got: [], gaps: [] };
+		const per = new Map<string, Set<string>>(), gaps: Gap[] = [];
 		let next: Continue = {};
 		for (let page = 0; page < 5; page++) {
 			const j = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', prop: 'categories', clshow: '!hidden', cllimit: 'max', titles: [...titles.values()].join('|'), ...next }), CATEGORIES);
-			if (j instanceof Error) return [];
+			if (j instanceof Error) return { got: [], gaps: [{ what: 'categories', of: [...titles.values()] }] };
 			for (const pg of j.query.pages) for (const c of pg.categories) (per.get(pg.title) ?? per.set(pg.title, new Set()).get(pg.title)!).add(c.title);
 			if (!j.continue) break;
 			next = j.continue;
@@ -304,7 +322,7 @@ export function createReader(client: Client) {
 			let next: Continue = {};
 			for (let page = 0; page < Math.ceil(most / 500) + 1; page++) {
 				const j = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'categorymembers', gcmtitle: title, gcmnamespace: '0', gcmlimit: 'max', prop: 'pageprops', ppprop: 'wikibase_item', ...next }), CATEGORY_MEMBERS);
-				if (j instanceof Error) return null;
+				if (j instanceof Error) { gaps.push({ what: 'categories', of: [title] }); return null; }
 				for (const pg of j.query.pages) if (pg.pageprops.wikibase_item && member(pg.title, title)) members.add(pg.pageprops.wikibase_item);
 				if (!j.continue || members.size > most) break;
 				next = j.continue;
@@ -312,7 +330,7 @@ export function createReader(client: Client) {
 			if (members.size > most || !ids.every((id) => members.has(id))) return null;
 			return { title, url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(title.replace(/ /g, '_')), members: [...members].filter((id) => /^Q\d+$/.test(id)).sort() };
 		}));
-		return (out.filter(Boolean) as Category[]).sort((a, b) => a.members.length - b.members.length).slice(0, 4);
+		return { got: (out.filter(Boolean) as Category[]).sort((a, b) => a.members.length - b.members.length).slice(0, 4), gaps };
 	}
 
 	// English Wikipedia's prefix search ranks by how much people read each article, so it answers which "Alien" a person

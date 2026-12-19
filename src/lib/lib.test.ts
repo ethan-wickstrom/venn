@@ -5,6 +5,7 @@ import { answerTo, namedIn, pastOf, revised, subjectOf } from './commands.ts';
 import { cellsOf, combobox, shown, type Event, type State as Box } from './ui/combobox.ts';
 import { mergeRows } from './page/showing.ts';
 import type { Command, FromWorker, Phase, Question, ToWorker, View } from './contract.ts';
+import type { Fact } from './engine/facts.ts';
 import { fold } from './engine/fold.ts';
 import { createClient, TooSlow, type Platform } from './engine/net.ts';
 import { createReader } from './engine/wikidata.ts';
@@ -118,14 +119,14 @@ describe('the engine’s requests', () => {
 	const ENDPOINTS = ['https://query.wikidata.org/sparql', 'https://qlever.dev/api/wikidata'];
 	const rows = { results: { bindings: [{ n: { value: '39' } }] } };
 	type Reply = { status: number; retryAfter?: string; json?: unknown } | Error;
-	function scripted(reply: (url: string, nth: number) => Reply) {
+	function scripted(reply: (url: string, nth: number, query: string) => Reply) {
 		const asked: string[] = [];
 		const waited: number[] = [];
 		const platform: Platform = {
-			fetch: (async (input: RequestInfo | URL) => {
+			fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
 				const url = String(input);
 				asked.push(url);
-				const answer = reply(url, asked.length - 1);
+				const answer = reply(url, asked.length - 1, init?.body instanceof URLSearchParams ? (init.body.get('query') ?? '') : '');
 				if (answer instanceof Error) throw answer;
 				return { ok: answer.status === 200, status: answer.status, headers: new Headers(answer.retryAfter ? { 'retry-after': answer.retryAfter } : {}), json: async () => answer.json };
 			}) as typeof fetch,
@@ -170,6 +171,32 @@ describe('the engine’s requests', () => {
 		const { platform } = scripted((_, nth) => (nth === 0 ? { status: 200, json: { results: { bindings: [{ x: entity('Q1'), v: entity('Q5') }] } } } : { status: 500 }));
 		const cells = await createReader(createClient(platform, { endpoints: ENDPOINTS })).fill(ids, { shape: 'out', key: ['P31'] });
 		expect([cells.get('Q1')?.map((cell) => cell.value), cells.get('Q2'), cells.has('Q99'), cells.size]).toEqual([['Q5'], [], false, 400]);
+	});
+	it('says which sets of members it could not read, and nothing of a set it read at the second try', async () => {
+		// The query for both sets at once is refused. Asked for alone, the first set is answered and the second is refused again.
+		const part = (whole: string): Fact => ({ kind: 'item', p: 'P361', t: 'P279', v: whole });
+		const { platform } = scripted((_, __, query) => (query.includes('BIND(') || query.includes('wd:Q2 ') ? { status: 500 } : { status: 200, json: { results: { bindings: [{ x: { value: 'http://www.wikidata.org/entity/Q7' } }] } } }));
+		const { got, gaps } = await createReader(createClient(platform, { endpoints: ENDPOINTS })).membersMany([[part('Q1')], [part('Q2')]], 10);
+		expect([got.members, gaps]).toEqual([[['Q7'], []], [{ what: 'members', of: ['P361/P279*=Q2'] }]]);
+	});
+	it('says what it could not read of fame, counts, ancestors and categories when every service refuses', async () => {
+		const reader = () => createReader(createClient(scripted(() => ({ status: 500 })).platform, { endpoints: ENDPOINTS }));
+		const director: Fact = { kind: 'item', p: 'P57', t: 'P279', v: 'Q56005' };
+		expect((await reader().fameOf(['Q1', 'Q2'])).gaps).toEqual([{ what: 'fame', of: ['Q1', 'Q2'] }]);
+		expect((await reader().cappedCounts([director], 10, () => true)).gaps).toEqual([{ what: 'counts', of: ['P57/P279*=Q56005'] }]);
+		expect((await reader().ancestorsAll(['Q1'])).gaps.map((gap) => [gap.what, gap.of.at(-1)])).toContainEqual(['ancestors', 'Q1']);
+		expect((await reader().sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']]))).gaps).toEqual([{ what: 'categories', of: ['Io', 'Europa'] }]);
+	});
+	it('says which category it could not read the members of', async () => {
+		const inMoons = (title: string) => ({ title, categories: [{ title: 'Category:Galilean moons' }] });
+		const { platform } = scripted((url) => (url.includes('categorymembers') ? { status: 500 } : { status: 200, json: { query: { pages: [inMoons('Io'), inMoons('Europa')] } } }));
+		const read = createReader(createClient(platform, { endpoints: ENDPOINTS }));
+		expect(await read.sharedCategories(['Q3123', 'Q3143'], 100, new Map([['Q3123', 'Io'], ['Q3143', 'Europa']]))).toEqual({ got: [], gaps: [{ what: 'categories', of: ['Category:Galilean moons'] }] });
+	});
+	it('does without a query it can do without once that ran out of time, and says so when it was refused', async () => {
+		const late = Object.assign(new Error('late'), { name: 'TimeoutError' });
+		const rulesWhen = async (reply: Reply) => createReader(createClient(scripted(() => reply).platform, { endpoints: ENDPOINTS })).keptLists([{ p: 'P57', v: 'Q56005' }]);
+		expect([await rulesWhen(late), await rulesWhen({ status: 500 })]).toEqual([{ got: [], gaps: [] }, { got: [], gaps: [{ what: 'rules', of: ['P57=Q56005'] }] }]);
 	});
 	it('counts the properties things have, without the ones that describe Wikidata’s record of them', async () => {
 		// Topic has template (P1424) is about the record. Mass (P2067) is about the thing.
