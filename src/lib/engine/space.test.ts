@@ -2,7 +2,7 @@ import * as Effect from 'effect/Effect';
 import { expect, it } from 'vitest';
 import type { Fact } from './facts.ts';
 import { assembleSpace, buildSpace, membershipOf, planReads } from './space.ts';
-import { createReader } from './wikidata.ts';
+import { createReader, type Gap } from './wikidata.ts';
 import { createClient, observe } from './testing.ts';
 import { decide } from './decide.ts';
 import { fold } from './fold.ts';
@@ -99,7 +99,7 @@ it('still considers categories and reports their failures when statements have n
 	if (space instanceof Error) throw space;
 	expect(space.shared).toEqual([]);
 	expect(space.lists.map((list) => list.memberIds)).toEqual([new Set(members)]);
-	const gaps = [{ what: 'categories' as const, of: ids }];
+	const gaps: Gap[] = [{ what: 'categories', of: ids }];
 	const refused = await observe(buildSpace({ ...reader, looks, sharedCategories: () => Effect.succeed({ got: [], gaps }) }, ids));
 	expect(refused).toMatchObject({ lists: [], gaps });
 	const unavailable = { ...reader, looks, things: () => Effect.succeed(new Error('No statements')) };

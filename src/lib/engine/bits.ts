@@ -20,7 +20,7 @@ export const same = (a: Bits, b: Bits) => {
 
 export const setBit = (bits: Bits, i: number) => { bits[i >>> 5] |= 1 << (i & 31); };
 
-export const getBit = (bits: Bits, i: number): 0 | 1 => ((bits[i >>> 5] >>> (i & 31)) & 1) as 0 | 1;
+export const getBit = (bits: Bits, i: number): 0 | 1 => (bits[i >>> 5] >>> (i & 31)) & 1 ? 1 : 0;
 
 export const sizeOf = (bits: Bits) => {
 	let n = 0;

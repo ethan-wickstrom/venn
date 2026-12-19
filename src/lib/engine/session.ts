@@ -265,9 +265,9 @@ const makeSession = Effect.fnUntraced(function*(options: SessionOptions) {
 			about.outside.set(id, pending);
 			const known = yield* pending;
 			if (known.size < built.lists.length && about.outside.get(id) === pending) about.outside.delete(id);
-			return [id, known] as const;
+			return [id, known] satisfies [string, Map<string, boolean>];
 		})), { concurrency: 'unbounded' }));
-		const state = decide(space, folded, extra) as FullDecision;
+		const state = decide(space, folded, extra);
 		about.decisions.set(JSON.stringify(commands), state);
 		if (about.decisions.size > 8) about.decisions.delete(about.decisions.keys().next().value!);
 		const before = commands.slice(0, -1);

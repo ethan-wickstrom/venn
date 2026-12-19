@@ -242,8 +242,11 @@ export function assembleSpace(evidence: Evidence, { seeds, rareFirst, large, cou
 	const ofOneKind = (set: Bits) => sharedClasses.length === 0 || classesOf(set).length > 0;
 	const kindOf = (r: Extent) => r.facts.find((f) => f.kind === 'item' && f.p === INSTANCE_OF) ?? classesOf(r.set)[0] ?? null;
 
-	const factFor = (p: string, v: string) => (usable.find((f) => f.kind === 'item' && f.p === p && f.v === v)
-		?? shared.find((f) => f.kind === 'item' && f.p === p && f.v === v && leadOf.has(f))) as ItemFact | undefined;
+	const factFor = (p: string, v: string) => {
+		const fact = usable.find((f) => f.kind === 'item' && f.p === p && f.v === v)
+			?? shared.find((f) => f.kind === 'item' && f.p === p && f.v === v && leadOf.has(f));
+		return fact?.kind === 'item' ? fact : undefined;
+	};
 	const kindFor = (v: string) => factFor(INSTANCE_OF, v) ?? shared.find((f) => f.kind === 'item' && f.v === v && leadOf.has(f));
 	const keptBy: KeptBy[] = [];
 	for (const rule of rules) {
@@ -391,7 +394,7 @@ export function price(lists: ListDef[]) {
 }
 
 function provisional(shared: Fact[], single: Map<Fact, number>, natural: (f: Fact) => number): ProvisionalList[] {
-	const kinds = shared.filter((f) => f.kind === 'item' && f.p === INSTANCE_OF) as ItemFact[];
+	const kinds = shared.filter((f) => f.kind === 'item').filter((f) => f.p === INSTANCE_OF);
 	const kind = [...kinds].sort((a, b) => (single.get(a) ?? Infinity) - (single.get(b) ?? Infinity))[0] ?? null;
 	return shared.filter((f) => Number.isFinite(single.get(f)) && single.get(f)! > 2 && single.get(f)! <= DEFAULTS.factCap)
 		.map((f) => ({ key: keyOfList([f]), facts: [f], size: single.get(f)!, kind, kept: null, score: natural(f) + 2 * Math.log2(single.get(f)!) }))

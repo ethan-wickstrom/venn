@@ -51,7 +51,12 @@ export function believe(space: Space, evidence: Evidence, extra: Map<string, Map
 	const lg = (x: number) => (x <= 0 ? -Infinity : log2(x));
 
 	const w = new Float64Array(lists.length).fill(-Infinity);
-	const ruleLists = [...evidence.rules].filter(([, v]) => v !== 'unsure').map(([key, v]) => ({ list: lists.find((l) => l.key === key), v })).filter((r) => r.list) as RuleList[];
+	const ruleLists: RuleList[] = [];
+	for (const [key, v] of evidence.rules) {
+		if (v === 'unsure') continue;
+		const list = lists.find((l) => l.key === key);
+		if (list) ruleLists.push({ list, v });
+	}
 	const picked = evidence.picked ? lists.find((l) => l.key === evidence.picked) ?? null : null;
 	const otherW = otherWeight(n, evidence, ruleLists, picked);
 	let best = otherW;

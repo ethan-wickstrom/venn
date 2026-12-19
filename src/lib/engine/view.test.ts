@@ -81,7 +81,7 @@ describe('the facts a View says the things share', () => {
 	// Thirty facts, shown in this order. The first two read the same once their names are read, so a thirteenth fact
 	// comes into view only then.
 	const facts: ItemFact[] = Array.from({ length: 30 }, (_, at) => ({ kind: 'item', p: `P${90000 + at}`, t: '', v: `Q${90000 + at}` }));
-	const inOrder = (fact: Fact) => facts.indexOf(fact as ItemFact);
+	const inOrder = (fact: Fact) => fact.kind === 'item' ? facts.indexOf(fact) : -1;
 	const nameOf = (id: string) => { const at = Math.max(1, Number(id.slice(1)) - 90000); return id.startsWith('P') ? `material ${at}` : `stone ${at}`; };
 	const raw = (fact: { label: string }) => /\b[QP]\d+\b/.test(fact.label);
 

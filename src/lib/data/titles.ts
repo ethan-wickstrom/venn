@@ -104,7 +104,7 @@ export function titleOf({ cls = null, facts = [], size }: Candidate, labels: Lab
 	let own = facts.filter((f) => !(f.property === 'P31' && f.value === cls));
 	if (!cls) {
 		const stated = own.find((f) => f.property === 'P31' && isItem(f.value)) ?? own.find((f) => f.property === 'P279' && isItem(f.value));
-		if (stated) { cls = stated.value as ItemId; own = own.filter((f) => f !== stated); }
+		if (stated && isItem(stated.value)) { cls = stated.value; own = own.filter((f) => f !== stated); }
 		else cls = own.map((f) => data.d[f.property]).find((value) => Boolean(value)) ?? null;
 	}
 	if (!cls && !own.length) return new Error('a list needs a class or a fact');
@@ -151,7 +151,7 @@ export function titleOf({ cls = null, facts = [], size }: Candidate, labels: Lab
 
 	const props = own.map((f) => f.property);
 	const distinct = new Set(props).size === props.length;
-	let parts: (Part | Error)[] | null = null;
+	let parts: Part[] | null = null;
 	if (distinct && own.length > 1 && !props.includes('P31')) {
 		const template = lookup([...props].sort((a, b) => byNumber(a, b)).join('+'));
 		const filled = template && fill(template, new Map(own.map((f) => [f.property, f])), true);
@@ -171,16 +171,19 @@ export function titleOf({ cls = null, facts = [], size }: Candidate, labels: Lab
 			return (template && fill(template, new Map([[f.property, f]]))) || null;
 		});
 		const noun = cls || filled.some((p) => p?.head && p.head !== classPlural);
-		parts = own.map((f, i) => (filled[i] && (noun || !filled[i].pre) ? filled[i] : fallback(f)));
-		const failed = parts.find((p) => p instanceof Error);
-		if (failed) return failed;
+		parts = [];
+		for (const [i, fact] of own.entries()) {
+			const part = filled[i] && (noun || !filled[i].pre) ? filled[i] : fallback(fact);
+			if (part instanceof Error) return part;
+			parts.push(part);
+		}
 	}
 
-	const nouns = (parts as Part[]).filter((p) => p.head && p.head !== classPlural) as Split[];
+	const nouns = parts.filter((p) => p.head !== undefined).filter((p) => p.head && p.head !== classPlural);
 	const chosen = nouns.find((p) => MARKED.test(p.head)) ?? nouns[0] ?? null;
 	let head = chosen ? chosen.head : classPlural;
 	const pres: string[] = [], posts: string[] = [], tails: string[] = [];
-	for (const p of parts as Part[]) {
+	for (const p of parts) {
 		if (p.tail) { tails.push(p.tail); continue; }
 		if (p.pre) pres.push(p.pre);
 		if (p !== chosen && p.head && p.head !== classPlural && p.head !== 'people' && !(p.pre && !p.post)) {

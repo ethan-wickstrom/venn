@@ -236,8 +236,9 @@ export function createReader(client: Client) {
 		yield* Effect.all(groupsOf(facts).flatMap((group) => chunk(ids, 3000).map(Effect.fnUntraced(function*(part) {
 			if (group[0].kind === 'item') {
 				const { p, t } = group[0];
-				const byValue = new Map<string, Bits>(group.map((f) => [(f as ItemFact).v, bits.get(f)!]));
-				const wanted = wd(group.map((f) => (f as ItemFact).v));
+				if (!group.every((f) => f.kind === 'item')) throw new Error('Mixed fact group');
+				const byValue = new Map<string, Bits>(group.map((f) => [f.v, bits.get(f)!]));
+				const wanted = wd(group.map((f) => f.v));
 				let found = yield* select(`SELECT DISTINCT ?x ?a WHERE { VALUES ?x { ${wd(part)} } VALUES ?a { ${wanted} } ?x wdt:${p}/wdt:${t}* ?a }`, ['x', 'a'], 2500, true);
 				if (found instanceof Error) {
 					// The endpoint sometimes plans this from the wrong end and runs out of time. Asking for the things' values
@@ -245,7 +246,7 @@ export function createReader(client: Client) {
 					const held = yield* select(`SELECT ?x ?m WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${p} ?m }`, ['x', 'm'], 20000);
 					if (held instanceof Error) { for (const f of group) failed.add(f); return; }
 					const values = [...new Set(held.map((r) => idOf(r.m.value)).filter((m) => /^Q\d+$/.test(m)))].sort(), under = new Map<string, Bound<'a'>['a'][]>();
-					const within = group.map((f) => 'wd:' + (f as ItemFact).v).join(', ');
+					const within = group.map((f) => 'wd:' + f.v).join(', ');
 					let broken = false;
 					yield* Effect.all(chunk(values, 500).map(Effect.fnUntraced(function*(some) {
 						const r = yield* select(`SELECT ?m ?a WHERE { VALUES ?m { ${wd(some)} } ?m wdt:${t}* ?a . FILTER(?a IN (${within})) }`, ['m', 'a'], 20000);
@@ -406,9 +407,14 @@ export function createReader(client: Client) {
 		const vocabulary = Number(words[0]?.n.value ?? 100);
 		const found = yield* Effect.all(Array.from({ length: width }, Effect.fnUntraced(function*(_, j): Effect.fn.Return<Column> {
 			const filled = rows_.filter((r) => r.cells[j]); if (!filled.length) return { kind: null, candidates: [], constant: null };
-			const kind = filled[0].cells[j]!.kind, same = filled.filter((r) => r.cells[j]!.kind === kind), candidates: Candidate[] = [];
-			const valueOf = (r: TypedRow) => (kind === 'item' ? (r.cells[j] as ItemCell).id : String((r.cells[j] as YearCell).year)), wanted = new Set(same.map((r) => r.id + ' ' + valueOf(r)));
-			const es = wd(same.map((r) => r.id)), vs = kind === 'item' ? wd([...new Set(same.map(x => valueOf(x)))]) : [...new Set(same.map(x => valueOf(x)))].join(', ');
+			const kind = filled[0].cells[j]!.kind, same = filled.filter((r) => r.cells[j]!.kind === kind), matches: Path[] = [];
+			const values = same.map((r) => {
+				const cell = r.cells[j];
+				if (!cell) throw new Error('Missing typed cell');
+				return cell.kind === 'item' ? cell.id : String(cell.year);
+			});
+			const wanted = new Set(same.map((r, i) => r.id + ' ' + values[i])), distinct = [...new Set(values)];
+			const es = wd(same.map((r) => r.id)), vs = kind === 'item' ? wd(distinct) : distinct.join(', ');
 			const paths: Path['shape'][] = kind === 'item' ? ['out', 'in', 'out2'] : ['year'];
 			yield* Effect.all(paths.map(Effect.fnUntraced(function*(shape) {
 				const seen = new Map<string, { key: string[]; rows: Set<string> }>();
@@ -416,16 +422,17 @@ export function createReader(client: Client) {
 					if ((kind === 'item') !== (r.v.type === 'uri') || !wanted.has(idOf(r.e.value) + ' ' + idOf(r.v.value))) continue;
 					const key = [r.p.value, r.q?.value].filter((k): k is string => !!k).map(x => idOf(x)), k = key.join('/'); (seen.get(k) ?? seen.set(k, { key, rows: new Set() }).get(k)!).rows.add(idOf(r.e.value));
 				}
-				for (const { key, rows: held } of seen.values()) if (held.size === same.length) candidates.push({ shape, key } as Candidate);
+				for (const { key, rows: held } of seen.values()) if (held.size === same.length) matches.push({ shape, key });
 			})), { concurrency: 'unbounded' });
-			yield* Effect.all(candidates.map(Effect.fnUntraced(function*(c) {
+			const candidates = yield* Effect.all(matches.map(Effect.fnUntraced(function*(c) {
 				const fan = yield* fetched(`SELECT ?x (COUNT(DISTINCT ?v) AS ?n) WHERE { VALUES ?x { ${wd(same.map((r) => r.id))} } ${hop(c)} } GROUP BY ?x`, ['n'], 20000);
-				c.bits = shapes[c.shape].steps * Math.log2(Math.max(2, vocabulary)) + shapes[c.shape].back + fan.reduce((sum, r) => sum + Math.log2(Math.max(1, Number(r.n.value))), 0);
+				const bits = shapes[c.shape].steps * Math.log2(Math.max(2, vocabulary)) + shapes[c.shape].back + fan.reduce((sum, r) => sum + Math.log2(Math.max(1, Number(r.n.value))), 0);
+				return { ...c, bits };
 			})), { concurrency: 'unbounded' });
 			const use = (c: Candidate) => STATIC_WEIGHTS[c.key[c.key.length - 1]] ?? 0;
 			const age = (c: Candidate) => c.key.reduce((sum, p) => sum + Number(p.slice(1)), 0);
 			candidates.sort((a, b) => a.bits - b.bits || use(b) - use(a) || age(a) - age(b) || order(a.key.join('/'), b.key.join('/')));
-			const constant = kind === 'item' && same.length > 1 && same.every((r) => (r.cells[j] as ItemCell).id === (same[0].cells[j] as ItemCell).id) ? (same[0].cells[j] as ItemCell).id : null;
+			const constant = kind === 'item' && same.length > 1 && distinct.length === 1 ? distinct[0] : null;
 			return { kind, candidates, constant };
 		})), { concurrency: 'unbounded' });
 		return failure ?? found;

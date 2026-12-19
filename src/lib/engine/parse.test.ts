@@ -33,13 +33,18 @@ describe('the engine’s requests with answers that do not parse', () => {
 		const asked: string[] = [];
 		const waited: number[] = [];
 		const platform: Platform = {
-			fetch: (async (input: RequestInfo | URL) => {
+			fetch: async (input) => {
 				const url = String(input);
 				asked.push(url);
 				const answer = reply(url, asked.length - 1);
 				if (answer instanceof Error) throw answer;
-				return { ok: answer.status === 200, status: answer.status, headers: new Headers(answer.retryAfter ? { 'retry-after': answer.retryAfter } : {}), json: async () => (answer.json instanceof Error ? Promise.reject(answer.json) : answer.json) };
-			}) as typeof fetch,
+				const response = new Response(null, { status: answer.status, headers: answer.retryAfter ? { 'retry-after': answer.retryAfter } : {} });
+				response.json = async () => {
+					if (answer.json instanceof Error) throw answer.json;
+					return answer.json;
+				};
+				return response;
+			},
 			wait: async (ms) => void waited.push(ms)
 		};
 		return { platform, asked, waited };

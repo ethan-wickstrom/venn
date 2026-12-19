@@ -232,12 +232,12 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 	});
 
 	it('finishes two runs asked at once, each with its own answer', async () => {
-		const [alone, session, preview, other] = await played(async (platform) => {
+		const { alone, session, preview, other } = await played(async (platform) => {
 			const first = (await viewsOf(engine(platform).run([io, europa]))).at(-1)!;
 			const other = first.lists.find((list) => list.key !== first.guess)!;
 			const fresh = engine(platform);
 			const both = await Promise.all([viewsOf(fresh.run([io, europa])), viewsOf(fresh.run([io, europa, { _tag: 'rule', list: other.key, value: 'yes' }]))]);
-			return [first, both[0].at(-1)!, both[1].at(-1)!, other] as const;
+			return { alone: first, session: both[0].at(-1)!, preview: both[1].at(-1)!, other };
 		});
 		expect(session).toEqual(alone);
 		expect([preview.status.phase, guessed(preview)]).toEqual(['asking', other.title]);
@@ -265,7 +265,10 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 	 *  about every third query, picked by its text so that the same ones are refused however the requests fall, and
 	 *  while `only` is set, the queries that hold that text. */
 	function switched(platform: Platform) {
-		const services = { down: false, flaky: false, only: null as string | null, refused: [] as string[], pauses: [] as { ms: number; end: () => Promise<void> }[] };
+		const services: {
+			down: boolean; flaky: boolean; only: string | null; refused: string[];
+			pauses: { ms: number; end: () => Promise<void> }[];
+		} = { down: false, flaky: false, only: null, refused: [], pauses: [] };
 		const third = (query: string) => [...query].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 3 === 1;
 		let onTheirWay = 0;
 		const fetch: Platform['fetch'] = (input, init) => {
@@ -420,13 +423,13 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 	});
 
 	it('shows a first table as if the query services had never been down, when they went down as it began to ask', async () => {
-		const [healthy, during, after, refused] = await played(async (platform) => {
+		const { healthy, during, after, refused } = await played(async (platform) => {
 			const healthy = await last(engine(platform).run([io, europa]));
 			const { services, session } = switched(platform);
 			let during: View | undefined;
 			for await (const view of session.run([io, europa])) services.down = (during = view).status.phase !== 'reading';
 			services.down = false;
-			return [healthy, during!, await last(session.run([io, europa])), services.refused] as const;
+			return { healthy, during: during!, after: await last(session.run([io, europa])), refused: services.refused };
 		});
 		// What a service refused, the run does not ask it again; the next run does.
 		expect(refused.length).toBeGreaterThan(0);
@@ -454,7 +457,7 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 	});
 
 	it('reads a list again behind the next run when part of its first read was refused, and then goes on as if nothing had been', async () => {
-		const [healthy, during, next, after] = await played(async (platform) => {
+		const { healthy, during, next, after } = await played(async (platform) => {
 			// A No to what the engine asks first, as a session with no outage hears it.
 			const untouched = engine(platform);
 			const first = await last(untouched.run([io, europa]));
@@ -468,7 +471,7 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 			services.flaky = false;
 			const next = await viewsOf(session.run([io, europa]));
 			await idle();
-			return [healthy, during, next, await last(session.run(answered))] as const;
+			return { healthy, during, next, after: await last(session.run(answered)) };
 		});
 		expect(during.status.phase).not.toBe('error');
 		expect(during.status.partial).toBe('list');

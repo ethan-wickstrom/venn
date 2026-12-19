@@ -48,6 +48,8 @@ interface ShownRow { id: string; zone: Zone; exception?: 'added' | 'dropped' }
 interface ColumnPath { key: string; path: Path; from: 'typed' | 'offered' }
 type Natural = ((f: Fact) => number) | null;
 
+const isProperty = (id: string): id is PropertyId => /^P\d+$/.test(id);
+
 const MOST_ROWS = 300; // rows a View carries; the rest are counted in `more`
 const SHOWN_LISTS = 6;
 const SHOWN_FACTS = 12;
@@ -124,11 +126,11 @@ const LAST_PROPERTIES = new Set(['P1552', 'P2061', 'P462', 'P2047', 'P2048', 'P2
 
 function sharedOrder(shared: Fact[], single: Map<Fact, number>, natural: Natural = null): Fact[] {
 	const size = (f: Fact) => single.get(f) ?? Infinity;
-	const allKinds = shared.filter((f) => f.kind === 'item' && f.p === INSTANCE_OF).sort((a, b) => size(a) - size(b)) as ItemFact[];
+	const allKinds = shared.filter((f) => f.kind === 'item').filter((f) => f.p === INSTANCE_OF).sort((a, b) => size(a) - size(b));
 	const kinds = [...allKinds.filter((f) => !RECORD_KINDS.has(f.v)), ...allKinds.filter((f) => RECORD_KINDS.has(f.v))];
 	const base = natural ?? ((f: Fact) => -Math.log2((STATIC_WEIGHTS[f.p] ?? 0) + 1));
 	const cost = (f: Fact) => base(f) + 0.5 * Math.log2(Number.isFinite(size(f)) ? Math.max(2, size(f)) : 2 ** 30);
-	const conditions = shared.filter((f) => !(kinds as Fact[]).includes(f) && f.kind !== 'year').sort((a, b) => cost(a) - cost(b) || size(a) - size(b));
+	const conditions = shared.filter((f) => f.kind === 'item' && f.p !== INSTANCE_OF).sort((a, b) => cost(a) - cost(b) || size(a) - size(b));
 	const lead = kinds.filter((f) => !RECORD_KINDS.has(f.v)).slice(0, 1);
 	const plain = conditions.filter((f) => !LAST_PROPERTIES.has(f.p));
 	const last = conditions.filter((f) => LAST_PROPERTIES.has(f.p));
@@ -185,7 +187,7 @@ function headerOf(column: ColumnPath, looks: Looks, kindLabel = ''): Column {
 	const label = shape === 'year'
 		? (key[0] === 'P577' && BOOKISH.test(kindLabel) ? 'Publication year' : YEAR_WORDS[key[0]] ?? 'Year')
 		: wikidata.charAt(0).toUpperCase() + wikidata.slice(1);
-	return { key: column.key, label, note: wikidata, ...(shape === 'out' || shape === 'year' ? { property: key[0] as PropertyId } : {}), from: column.from };
+	return { key: column.key, label, note: wikidata, ...((shape === 'out' || shape === 'year') && isProperty(key[0]) ? { property: key[0] } : {}), from: column.from };
 }
 
 function cellOf(column: ColumnPath, id: string, typedText: string | undefined, loaded: Loaded): Cell {
@@ -279,11 +281,15 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 
 	const { shown, more, chanceOf } = rowsOf(space, folded, state);
 	const columns = columnsOf(space, folded, loaded);
-	const typedText = (id: string, column: ColumnPath) => (column.from === 'typed' ? folded.cellsOf.get(id as ItemId)?.[Number(column.key.split(':')[1])] : undefined);
-	const rows = shown.map((r): Row => ({
-		...thingOf(r.id as ItemId), chance: r.zone === 'yours' ? 1 : r.zone === 'out' ? 0 : chanceOf(r.id), zone: r.zone, ...(r.exception ? { exception: r.exception } : {}),
-		cells: columns.map((c) => cellOf(c, r.id, typedText(r.id, c), loaded)),
-	}));
+	const typedText = (id: ItemId, column: ColumnPath) => (column.from === 'typed' ? folded.cellsOf.get(id)?.[Number(column.key.split(':')[1])] : undefined);
+	const rows = shown.map((r): Row => {
+		const { id } = r;
+		if (!isItem(id)) throw new Error(`Invalid row item: ${id}`);
+		return {
+			...thingOf(id), chance: r.zone === 'yours' ? 1 : r.zone === 'out' ? 0 : chanceOf(id), zone: r.zone, ...(r.exception ? { exception: r.exception } : {}),
+			cells: columns.map((c) => cellOf(c, id, typedText(id, c), loaded)),
+		};
+	});
 	const kindLabel = guess?.kind?.kind === 'item' ? name(guess.kind.v) : 'thing';
 	const offered = ((guess && loaded.offered.get(guess.key)) ?? [])
 		.filter((x) => !folded.columns.includes(x.p) && !columns.some((c) => c.path.key[0] === x.p))
@@ -294,7 +300,8 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 	let change: Change | null = null;
 	if (previous && last && (last._tag === 'pick' ? last.list === guess?.key : ['answer', 'rule', 'missing', 'drop'].includes(last._tag))) {
 		const was = tableOf(space, { ...folded, evidence: previous.evidence ?? folded.evidence }, previous.belief);
-		const { joined, left } = difference(space, was, state.table ?? tableOf(space, folded, belief)) as Pick<Change, 'joined' | 'left'>;
+		const { joined, left } = difference(space, was, state.table ?? tableOf(space, folded, belief));
+		if (!joined.every(isItem) || !left.every(isItem)) throw new Error('Invalid item in table change');
 		const cause = last._tag === 'missing' ? ` after you added ${name(last.id)}` : last._tag === 'drop' ? ` after you removed ${name(last.id)}` : '';
 		const wasGuess = previous.guess >= 0 ? listOf(previous.guess) : null;
 		const move = !guess ? 'I couldn’t find a list that fits your answers'
@@ -405,7 +412,7 @@ const TURN: Record<DetailKind, number> = { item: 0, date: 1, amount: 2 };
 function offeredFrom(common: Common[], need: Extract<Need, { _tag: 'offered' }>): Offered[] {
 	const defining = new Set(need.defining);
 	const age = (x: Common) => Number(x.p.slice(1));
-	const oldestFirst = (common.filter((x) => x.n >= Math.max(2, need.sample.length * 0.6) && !defining.has(x.p) && x.p !== INSTANCE_OF) as Offered[]).sort((a, b) => b.n - a.n || age(a) - age(b));
+	const oldestFirst = common.filter((x): x is Offered => isProperty(x.p) && x.n >= Math.max(2, need.sample.length * 0.6) && !defining.has(x.p) && x.p !== INSTANCE_OF).sort((a, b) => b.n - a.n || age(a) - age(b));
 	const round = new Map(oldestFirst.map((x, i) => [x, oldestFirst.slice(0, i).filter((y) => y.n === x.n && y.kind === x.kind).length]));
 	return oldestFirst.sort((a, b) => b.n - a.n || round.get(a)! - round.get(b)! || TURN[a.kind] - TURN[b.kind]);
 }

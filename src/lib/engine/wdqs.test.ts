@@ -48,7 +48,8 @@ it('includes the last second of the final year in both membership paths and expo
 	const ids = dates.map((_, i) => `Q${i + 1}`);
 	const at = new Map(ids.map((id, i) => [id, i]));
 	const reader = createReader(createClient({ wait: async () => {}, fetch: async (_, init) => {
-		const query = (init?.body as URLSearchParams).get('query')!;
+		if (!(init?.body instanceof URLSearchParams)) throw new Error('Expected a form body');
+		const query = init.body.get('query')!;
 		const bindings = dates.map((value, i) => {
 			const x = { type: 'uri', value: `http://www.wikidata.org/entity/${ids[i]}` };
 			const d = { type: 'literal', value, datatype: `http://www.w3.org/2001/XMLSchema#${i === 4 ? 'string' : 'dateTime'}` };
@@ -141,7 +142,8 @@ it('paces distinct starts including retries, rechecks cooldown and shares duplic
 it.each([400, 415, 504])('keeps HTTP %i distinct from an empty graph answer and permits a later read', async status => {
 	const calls: [string, string | null][] = [];
 	const client = createClient({ wait: async () => {}, fetch: async (url, init) => {
-		calls.push([String(url), (init?.body as URLSearchParams).get('timeout')]);
+		if (!(init?.body instanceof URLSearchParams)) throw new Error('Expected a form body');
+		calls.push([String(url), init.body.get('timeout')]);
 		return calls.length === 1 ? new Response(null, { status }) : Response.json({ results: { bindings: [] } });
 	} });
 	expect(await client.sparql('same', [], 3500)).toBeInstanceOf(status === 504 ? TooSlow : Error);
@@ -153,7 +155,8 @@ it('keeps the intermediate holder on a two-hop relation', async () => {
 	const entity = (id: string) => ({ type: 'uri', value: `http://www.wikidata.org/entity/${id}` });
 	let query = '';
 	const reader = createReader(createClient({ wait: async () => {}, fetch: async (_, init) => {
-		query = (init?.body as URLSearchParams).get('query')!;
+		if (!(init?.body instanceof URLSearchParams)) throw new Error('Expected a form body');
+		query = init.body.get('query')!;
 		return Response.json({ results: { bindings: [{ x: entity('Q103569'), m: entity('Q56005'), v: entity('Q279000') }] } });
 	} }).client);
 	const values = await observe(reader.fill(['Q103569'], { shape: 'out2', key: ['P57', 'P19'] }));

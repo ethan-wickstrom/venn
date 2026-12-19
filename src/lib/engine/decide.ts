@@ -40,7 +40,9 @@ export function difference(space: Space, was: Marks, now: Marks) {
 	return { joined, left };
 }
 
-export function decide(space: Space, folded: { evidence: Evidence }, extra: Map<string, Map<string, boolean>>, how: { light?: boolean } = {}): Decision {
+export function decide(space: Space, folded: { evidence: Evidence }, extra: Decided['extra']): FullDecision;
+export function decide(space: Space, folded: { evidence: Evidence }, extra: Decided['extra'], how: { light?: boolean }): Decision;
+export function decide(space: Space, folded: { evidence: Evidence }, extra: Decided['extra'], how: { light?: boolean } = {}): Decision {
 	const { evidence } = folded;
 	const belief = believe(space, evidence, extra);
 	const classes = classesOf(space, belief);
