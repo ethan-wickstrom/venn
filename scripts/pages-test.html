@@ -34,8 +34,8 @@
 		};
 	};
 	const ready = () => main?.isConnected && chip() && replies.some(view => view.named[0]?.id === 'Q3123');
-	frame.src = '/project/robots.txt';
-	await until(() => frame.contentWindow.location.pathname === '/project/robots.txt');
+	frame.src = '/project/NOTICE.txt';
+	await until(() => frame.contentWindow.location.pathname === '/project/NOTICE.txt');
 	frame.src = '/project' + hash;
 	await until(ready);
 	const page = frame.contentWindow;
@@ -51,7 +51,7 @@
 	const updated = page.location.href;
 	if (page.history.length !== length) throw Error('Edit added a history entry');
 	page.history.back();
-	await until(() => page.location.pathname === '/project/robots.txt');
+	await until(() => page.location.pathname === '/project/NOTICE.txt');
 	page.history.forward();
 	await until(() => page.location.href === updated && main?.isConnected && !chip());
 	await fetch('/passed');

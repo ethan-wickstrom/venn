@@ -15,7 +15,7 @@ for (const name of readdirSync('build', { recursive: true, encoding: 'utf8' })) 
 	const stat = lstatSync(join('build', name));
 	if (stat.isDirectory()) continue;
 	assert(stat.isFile() && stat.nlink === 1, `Unexpected link: ${name}`);
-	assert.match(name, /^(index\.html|NOTICE\.txt|notices\.json|robots\.txt|_app\/(version\.json|immutable\/[\w/-]+[.\w-]*\.(js|css|woff2)))$/);
+	assert.match(name, /^(index\.html|NOTICE\.txt|notices\.json|_app\/(version\.json|immutable\/[\w/-]+[.\w-]*\.(js|css|woff2)))$/);
 	files.add(name);
 	bytes += stat.size;
 }
