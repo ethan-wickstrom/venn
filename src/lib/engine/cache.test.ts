@@ -31,6 +31,18 @@ describe('the cache', () => {
 		expect([settled, numbers.get(1)]).toEqual([true, 2]);
 	});
 
+	it('releases every key in a rejected batch after sharing the rejection', async () => {
+		const numbers = cache<number, number>();
+		const failure = new Error('batch failed');
+		const asked: number[][] = [];
+		const first = numbers.load([1, 2], async () => { throw failure; });
+		const second = numbers.load([2], doubled(asked));
+		await Promise.all([expect(first).rejects.toBe(failure), expect(second).rejects.toBe(failure)]);
+		await numbers.load([1, 2], doubled(asked));
+		expect(asked).toEqual([[1, 2]]);
+		expect([numbers.get(1), numbers.get(2)]).toEqual([2, 4]);
+	});
+
 	it('reads again a key its read brought no value for, and not the keys that arrived with it', async () => {
 		const asked: number[][] = [];
 		const numbers = cache<number, number>();

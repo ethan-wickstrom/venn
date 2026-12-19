@@ -24,8 +24,9 @@ export function cache<K, V extends {}>(): Cache<K, V> {
 					for (const key of missing) {
 						const value = valueOf(key);
 						if (value !== undefined) values.set(key, value);
-						reads.delete(key);
 					}
+				}).finally(() => {
+					for (const key of missing) reads.delete(key);
 				});
 				for (const key of missing) reads.set(key, arriving);
 			}
