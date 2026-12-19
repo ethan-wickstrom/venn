@@ -2,8 +2,6 @@ import { cache } from './cache.ts';
 import { createClient } from './net.ts';
 import { createReader } from './wikidata.ts';
 import { buildSpace, membershipOf } from './space.ts';
-import { believe, classesOf } from './belief.ts';
-import { choose, chooseLikeFirstEngine } from './ask.ts';
 import { decide } from './decide.ts';
 import { fold } from './fold.ts';
 import { present } from './view.ts';
@@ -11,7 +9,7 @@ import { lowerFirst } from './words.ts';
 import { HIERARCHY, INTERNAL_CLASSES, RECORD_PROPS } from './static.ts';
 import type { Command, ItemId, Suggestion, Thing, View } from '../contract.ts';
 import type { Cache } from './cache.ts';
-import type { DecideTools, FullDecision } from './decide.ts';
+import type { DecideOptions, FullDecision } from './decide.ts';
 import type { ClientOptions, Platform } from './net.ts';
 import type { Progress, Space, SpaceOptions } from './space.ts';
 import type { Loaded, Need, Offered, TitleOf, Wording } from './view.ts';
@@ -22,8 +20,8 @@ interface SpaceEntry { progress: Progress; listeners: Set<() => void>; promise: 
 
 export interface SessionOptions extends Partial<Pick<ClientOptions, 'endpoints' | 'headers' | 'parallel'>> {
 	space?: Partial<SpaceOptions>;
-	tuning?: DecideTools['tuning'];
-	asking?: DecideTools['asking'];
+	tuning?: DecideOptions['tuning'];
+	asking?: DecideOptions['asking'];
 	titleOf?: TitleOf;
 	/** Which names take "the", from the page's titles data. */
 	theData?: TheData;
@@ -56,7 +54,6 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 	const typed = cache<string, (Path | null)[]>();
 	const loaded: Loaded = { looks, cells, offered, typed };
 	const wording: Wording = { titleOf, theData };
-	const deciding: DecideTools = { asking, tuning, believe, classesOf, choose, chooseLikeFirstEngine };
 	const prefetched = new WeakSet<Space>();
 	const decisions = new Map<string, FullDecision>();
 	const remember = (commands: Command[], state: FullDecision) => { decisions.set(JSON.stringify(commands), state); if (decisions.size > 8) decisions.delete(decisions.keys().next().value!); };
@@ -156,10 +153,10 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 			for (const id of outside) { const m = await extras.get(key + ' ' + id)!; if (!(m instanceof Error)) extra.set(id, m); }
 		}
 		if (stop?.aborted) return;
-		const state = decide(space, folded, extra, deciding) as FullDecision;
+		const state = decide(space, folded, extra, { tuning, asking }) as FullDecision;
 		remember(commands, state);
 		const before = commands.slice(0, -1);
-		const previous = ['answer', 'rule', 'missing', 'drop', 'pick'].includes(commands.at(-1)?.t!) ? recall(before) ?? decide(space, fold(before), extra, deciding, { light: true }) : null;
+		const previous = ['answer', 'rule', 'missing', 'drop', 'pick'].includes(commands.at(-1)?.t!) ? recall(before) ?? decide(space, fold(before), extra, { tuning, asking }, { light: true }) : null;
 		const nameless = present.idsWanted(space, folded, state, previous, loaded).filter((id) => !looks.get(id));
 		if (nameless.length) { await lookUp(nameless); if (stop?.aborted) return; }
 		const first = present.view(space, folded, state, previous, commands.at(-1), loaded, wording, slowNote());

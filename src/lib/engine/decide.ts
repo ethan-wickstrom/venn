@@ -1,17 +1,16 @@
 import type { Answer, Phase } from '../contract.ts';
-import type { ASKING, Choice, choose, chooseLikeFirstEngine } from './ask.ts';
-import type { Belief, believe, classesOf, Evidence, ListClass, TUNING } from './belief.ts';
+import { choose, chooseLikeFirstEngine } from './ask.ts';
+import { believe, classesOf } from './belief.ts';
+import type { ASKING, Choice } from './ask.ts';
+import type { Belief, Evidence, ListClass, TUNING } from './belief.ts';
 import type { Space } from './space.ts';
 
 export interface Marks { marks: Uint8Array; outside: Set<string> }
 
 export interface Ahead { guess: string | null; guessIndex: number; chance: number; rowsIn: number; rowsOut: number; done: boolean }
 
-export interface DecideTools {
-	believe: typeof believe;
-	classesOf: typeof classesOf;
-	choose: typeof choose;
-	chooseLikeFirstEngine: typeof chooseLikeFirstEngine;
+/** Changes to the constants that belief and the choice of a question go by. */
+export interface DecideOptions {
 	tuning: Partial<typeof TUNING>;
 	asking: Partial<typeof ASKING> & { asker?: 'table' | 'first' };
 }
@@ -47,10 +46,10 @@ export function difference(space: Space, was: Marks, now: Marks) {
 	return { joined, left };
 }
 
-export function decide(space: Space, folded: { evidence: Evidence }, extra: Map<string, Map<string, boolean>>, tools: DecideTools, how: { light?: boolean } = {}): Decision {
+export function decide(space: Space, folded: { evidence: Evidence }, extra: Map<string, Map<string, boolean>>, options: DecideOptions, how: { light?: boolean } = {}): Decision {
 	const { evidence } = folded;
-	const belief = tools.believe(space, evidence, extra, tools.tuning);
-	const classes = tools.classesOf(space, belief, tools.tuning.same);
+	const belief = believe(space, evidence, extra, options.tuning);
+	const classes = classesOf(space, belief, options.tuning.same);
 	const picked = evidence.picked ? space.lists.findIndex((l) => l.key === evidence.picked) : -1;
 	const guess = picked >= 0 ? picked : classes[0]?.lead ?? -1;
 	const guessMass = picked >= 0 ? 1 - belief.other : classes[0]?.mass ?? 0;
@@ -59,16 +58,16 @@ export function decide(space: Space, folded: { evidence: Evidence }, extra: Map<
 
 	const closed = new Set([...space.named, ...evidence.answers.keys()]);
 	const ruled = new Set(evidence.rules.keys());
-	const ask = (b: Belief, c: ListClass[], shut: Set<string>, rules: Set<string>) => (tools.asking.asker === 'first'
-		? tools.chooseLikeFirstEngine(space, b, shut)
-		: tools.choose(space, b, c, shut, rules, tools.asking));
+	const ask = (b: Belief, c: ListClass[], shut: Set<string>, rules: Set<string>) => (options.asking.asker === 'first'
+		? chooseLikeFirstEngine(space, b, shut)
+		: choose(space, b, c, shut, rules, options.asking));
 	const nothingFits = picked < 0 && belief.other >= 0.5;
 	let choice = picked >= 0 || guess < 0 || nothingFits ? null : ask(belief, classes, closed, ruled);
 
 	const before = tableOf(space, folded, belief);
 	const outcomeOf = (changed: { evidence: Evidence }): Ahead => {
-		const b = tools.believe(space, changed.evidence, extra, tools.tuning);
-		const c = tools.classesOf(space, b, tools.tuning.same);
+		const b = believe(space, changed.evidence, extra, options.tuning);
+		const c = classesOf(space, b, options.tuning.same);
 		const g = c[0]?.lead ?? -1;
 		const { joined, left } = difference(space, before, tableOf(space, changed, b));
 		const rowsIn = joined.length, rowsOut = left.length;
