@@ -1,5 +1,7 @@
+import * as Effect from 'effect/Effect';
 import { expect, it, vi } from 'vitest';
-import { createClient, TooSlow } from './net.ts';
+import { createClient, observe } from './testing.ts';
+import { TooSlow } from './net.ts';
 import { queryPacer } from './wdqs.ts';
 import { createReader } from './wikidata.ts';
 import { getBit } from './bits.ts';
@@ -18,8 +20,8 @@ it('includes the last second of the final year in both membership paths and expo
 			return query.includes('SELECT ?x ?d') ? { x, d } : { x, p: { type: 'uri', value: 'http://www.wikidata.org/prop/direct/P575' }, v: d };
 		});
 		return Response.json({ results: { bindings } });
-	} }));
-	for (const result of [await reader.test([fact], ids, at), await reader.testFromThings([fact], ids, at)]) {
+	} }).client);
+	for (const result of [await observe(reader.test([fact], ids, at)), await observe(reader.testFromThings([fact], ids, at))]) {
 		expect(ids.map((_, i) => getBit(result.bits.get(fact)!, i))).toEqual([0, 1, 1, 0, 0]);
 	}
 	for (const subject of ['?x', '?item']) {
@@ -43,6 +45,23 @@ it('shares a rejected GET, then fetches once more and keeps the success', async 
 	expect(await read()).toBe('ok');
 	expect(await read()).toBe('ok');
 	expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it('decodes one response for different readers without evicting a newer successful read', async () => {
+	let calls = 0;
+	const client = createClient({ wait: async () => {}, fetch: async () => Response.json(++calls) });
+	const url = 'https://example.org/';
+	const gate = Promise.withResolvers<void>();
+	const late = client.get(url, async () => { await gate.promise; throw new Error('late'); });
+	const rejected = client.get(url, () => new Error('invalid'));
+	expect(await client.get(url, body => String(body))).toBe('1');
+	expect(await rejected).toBeInstanceOf(Error);
+	expect(await client.get(url, body => body)).toBe(2);
+	gate.resolve();
+	await expect(late).rejects.toThrow('late');
+	expect(await client.get(url, body => String(body))).toBe('2');
+	expect(calls).toBe(2);
+	await client.close();
 });
 
 it('releases a shared query when pacing rejects before fetch', async () => {
@@ -101,8 +120,8 @@ it('keeps the intermediate holder on a two-hop relation', async () => {
 	const reader = createReader(createClient({ wait: async () => {}, fetch: async (_, init) => {
 		query = (init?.body as URLSearchParams).get('query')!;
 		return Response.json({ results: { bindings: [{ x: entity('Q103569'), m: entity('Q56005'), v: entity('Q279000') }] } });
-	} }));
-	const values = await reader.fill(['Q103569'], { shape: 'out2', key: ['P57', 'P19'] });
+	} }).client);
+	const values = await observe(reader.fill(['Q103569'], { shape: 'out2', key: ['P57', 'P19'] }));
 	expect(query).toContain('?x wdt:P57 ?m');
 	expect(query).toContain('?m wdt:P19 ?v');
 	expect(values.get('Q103569')).toEqual([{ value: 'Q279000', holder: 'Q56005', property: 'P19', item: true }]);
@@ -112,9 +131,9 @@ it('does not invent a two-hop holder or turn a literal into an item link', async
 	const x = { type: 'uri', value: 'http://www.wikidata.org/entity/Q1' };
 	const v = { type: 'literal', value: 'Q5' };
 	const reader = createReader(createClient({ wait: async () => {}, fetch: async () =>
-		Response.json({ results: { bindings: [{ x, v }] } }) }));
-	expect((await reader.fill(['Q1'], { shape: 'out2', key: ['P57', 'P19'] })).has('Q1')).toBe(false);
-	expect((await reader.fill(['Q1'], { shape: 'out', key: ['P1448'] })).get('Q1')).toEqual([
+		Response.json({ results: { bindings: [{ x, v }] } }) }).client);
+	expect((await observe(reader.fill(['Q1'], { shape: 'out2', key: ['P57', 'P19'] }))).has('Q1')).toBe(false);
+	expect((await observe(reader.fill(['Q1'], { shape: 'out', key: ['P1448'] }))).get('Q1')).toEqual([
 		{ value: 'Q5', item: false, holder: 'Q1', property: 'P1448' }
 	]);
 });

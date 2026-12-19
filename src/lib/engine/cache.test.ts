@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cache } from './cache.ts';
+import { cache } from './testing.ts';
 
 describe('the cache', () => {
 	const doubled = (asked: number[][]) => async (missing: number[]) => (asked.push(missing), (key: number) => key * 2);

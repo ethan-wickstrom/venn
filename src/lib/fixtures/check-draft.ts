@@ -1,6 +1,6 @@
 // Fresh dev page with clipboard permissions (writes the clipboard and downloads two CSVs):
 // await (await import('/src/lib/fixtures/check-draft.ts')).checkDraft(listPage)
-import type { FromWorker, ToWorker } from '../contract.ts';
+import { control } from './control.ts';
 import type { Page } from '../page.svelte.ts';
 import { scenes, sceneView } from './scenes.ts';
 
@@ -66,14 +66,7 @@ export async function verifyFilmExports(partial: boolean) {
 }
 
 export async function checkDraft(page: Page) {
-	const requests: ToWorker[] = [];
-	const post = Worker.prototype.postMessage;
-	let worker: Worker;
-	Worker.prototype.postMessage = function (this: Worker, message: ToWorker) {
-		worker = this;
-		requests.push(message);
-	};
-	const reply = (data: FromWorker) => worker.dispatchEvent(new MessageEvent('message', { data }));
+	const { requests, reply, restore } = control();
 	const session = () => requests.findLast((message) => message.type === 'session')!;
 	const key = (key: string) => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 	try {
@@ -111,7 +104,7 @@ export async function checkDraft(page: Page) {
 			key('Enter');
 			const next = session();
 			const third = next.commands.at(2);
-			if (next.id === first || next.commands.length !== 3 || third?.t !== 'name' || third.id !== 'Q18547944' || third.cells?.join() !== '2015')
+			if (next.id === first || next.commands.length !== 3 || third?._tag !== 'name' || third.id !== 'Q18547944' || third.cells?.join() !== '2015')
 				throw new Error(`Enter ${timing} completion did not name the highlighted film with its year`);
 			if (timing === 'before') finish();
 			await until(() => page.pending && visible('.work') && !visible('table') && !visible('.asked')
@@ -123,7 +116,7 @@ export async function checkDraft(page: Page) {
 				&& document.querySelectorAll('tr.yours').length === 3, `Corrected result after Enter ${timing} completion`);
 		}
 	} finally {
-		Worker.prototype.postMessage = post;
+		restore();
 	}
 	await checkExports(page);
 }

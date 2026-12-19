@@ -141,7 +141,7 @@
 		const question = shown;
 		if (!question) return [];
 		return Match.value(question).pipe(
-			Match.discriminator('kind')('closing', ({ list }) => {
+			Match.tag('closing', ({ list }) => {
 				const alternatives = page.view.lists.some((other) => other.key !== list);
 				return [
 					{ label: 'Yes, that’s it', will: 'Ends the questions, and you can take the table with you.', press: () => answer('yes') },
@@ -149,7 +149,7 @@
 					{ label: 'Not quite', will: alternatives ? 'Shows the other lists I considered.' : 'I found no other lists. You can add an example or remove a row.', press: onnotquite }
 				];
 			}),
-			Match.discriminator('kind')('thing', 'rule', ({ outcomes }) => {
+			Match.tag('thing', 'rule', ({ outcomes }) => {
 				const entry = (value: Answer, label: string): Choice => ({
 					label,
 					will: consequence(outcomes[value], page.guess),
@@ -173,7 +173,7 @@
 	function aimAt(index: number) {
 		if (hidden) index = -1;
 		hint = index;
-		page.aim = shown?.kind === 'thing' && (index === 0 || index === 1) ? (index === 0 ? 'yes' : 'no') : null;
+		page.aim = shown?._tag === 'thing' && (index === 0 || index === 1) ? (index === 0 ? 'yes' : 'no') : null;
 	}
 
 	function answer(value: Answer) {
@@ -201,15 +201,15 @@
 	const WORD: Record<Answer, string> = { yes: 'yes', no: 'no', unsure: 'not sure' };
 	function words({ command, label }: Past): string {
 		return Match.value(command).pipe(
-			Match.discriminator('t')('answer', 'rule', (command) => `${label}, ${WORD[command.value]}`),
-			Match.discriminator('t')('pick', () => 'This is my list'),
-			Match.discriminator('t')('drop', () => `Removed ${label}`),
-			Match.discriminator('t')('missing', () => `Added ${label}`),
+			Match.tag('answer', 'rule', (command) => `${label}, ${WORD[command.value]}`),
+			Match.tag('pick', () => 'This is my list'),
+			Match.tag('drop', () => `Removed ${label}`),
+			Match.tag('missing', () => `Added ${label}`),
 			Match.exhaustive
 		);
 	}
 	const keyOf = (entry: Past): string =>
-		entry.command.t === 'answer' ? entry.command.thing : `${entry.command.t}-${entry.at}`;
+		entry.command._tag === 'answer' ? entry.command.thing : `${entry.command._tag}-${entry.at}`;
 
 	function revise(entry: Past, value: Answer | null) {
 		editing = -1;
@@ -236,7 +236,7 @@
 		notice.tell('Downloaded the table as a CSV file.');
 	}
 
-	const picked = $derived(page.past.findLast((entry) => entry.command.t === 'pick'));
+	const picked = $derived(page.past.findLast((entry) => entry.command._tag === 'pick'));
 	const rowCount = $derived(kept(page.view.table.rows).length);
 </script>
 
@@ -253,10 +253,10 @@
 	{#if shown}
 		<div class="ask" class:waiting={hidden} bind:offsetHeight={height} style:--out="{TEXT.out}ms" style:--in="{TEXT.in}ms" style:--shift="{TEXT.shift}px">
 			<p class="caption count" aria-hidden="true">
-				<span class="here"></span>{shown.kind === 'closing' ? 'Last question' : `Question ${number}`}
+				<span class="here"></span>{shown._tag === 'closing' ? 'Last question' : `Question ${number}`}
 			</p>
 			<div class="asked lead" class:hidden>
-				{#if shown.kind === 'thing'}
+				{#if shown._tag === 'thing'}
 					<div class="words">
 						<h2 id="{id}-q">
 							Is {#if face._tag === 'open'}<span
@@ -280,13 +280,13 @@
 				{/if}
 			</div>
 			<p class="working" role="status">{working ? 'Checking what your answer changes…' : ''}</p>
-			<div class="answers" inert={hidden} class:closing={shown.kind === 'closing'} role="group" aria-labelledby="{id}-q">
+			<div class="answers" inert={hidden} class:closing={shown._tag === 'closing'} role="group" aria-labelledby="{id}-q">
 				{#each choices as choice, index (choice)}
 					<button
 						type="button"
 						class="tap"
-						class:quiet={index === 2 && shown.kind !== 'closing'}
-						class:second={shown.kind === 'closing' && index > 0}
+						class:quiet={index === 2 && shown._tag !== 'closing'}
+						class:second={shown._tag === 'closing' && index > 0}
 						class:dim={pressed === index}
 						aria-keyshortcuts={String(index + 1)}
 						aria-describedby="{id}-will-{index}"
@@ -298,7 +298,7 @@
 					>
 				{/each}
 			</div>
-			<p class="will stack" class:thing={shown.kind === 'thing'} aria-hidden="true">
+			<p class="will stack" class:thing={shown._tag === 'thing'} aria-hidden="true">
 				{#each choices as choice, index (index)}<span id="{id}-will-{index}" class:on={hint === index}>{choice.will}</span>{/each}
 			</p>
 		</div>
@@ -335,7 +335,7 @@
 		<div class="after">
 			{#if page.past.length > 0}
 				<ul class="past" aria-label="Your answers. Select one to change it.">
-					{#each page.past.filter((entry) => entry.command.t !== 'pick') as entry (keyOf(entry))}
+					{#each page.past.filter((entry) => entry.command._tag !== 'pick') as entry (keyOf(entry))}
 						<li in:land={{ key: keyOf(entry) }}>
 							<button
 								type="button"
@@ -348,7 +348,7 @@
 				</ul>
 				{#each page.past.filter((entry) => entry.at === editing) as entry (entry.at)}
 					<p class="edit gray" transition:unfold>
-						{#if entry.command.t === 'answer' || entry.command.t === 'rule'}
+						{#if entry.command._tag === 'answer' || entry.command._tag === 'rule'}
 							Change it to
 							{#each ['yes', 'no', 'unsure'] as const as value (value)}
 								{#if value !== entry.command.value}

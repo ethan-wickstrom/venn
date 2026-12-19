@@ -49,26 +49,26 @@
 		return source ? `${source}: ${list.size.toLocaleString('en')} ${phrase(list.title)}` : phrase(list.title);
 	}
 	const lists = $derived(top.map((list) => ({ key: list.key, title: named(list), chance: list.chance, inside: list.inside ?? [] })));
-	const closing = $derived(page.view.question?.kind === 'closing');
+	const closing = $derived(page.view.question?._tag === 'closing');
 	const options = $derived(closing ? ranked.filter((list) => list.key !== page.view.guess) : ranked);
 	const more = $derived(closing ? options.length : ranked.length - top.length);
 
 	const yours = $derived([
 		...page.named.map((thing) => ({ id: thing.id, label: thing.label })),
 		...page.past.flatMap((entry) =>
-			entry.command.t === 'answer' && entry.command.value === 'yes'
+			entry.command._tag === 'answer' && entry.command.value === 'yes'
 				? [{ id: entry.command.thing, label: entry.label }]
 				: []
 		)
 	]);
 	const refused = $derived(
 		page.past.flatMap((entry) =>
-			entry.command.t === 'answer' && entry.command.value === 'no'
+			entry.command._tag === 'answer' && entry.command.value === 'no'
 				? [{ id: entry.command.thing, label: entry.label }]
 				: []
 		)
 	);
-	const question = $derived(!page.pending && page.view.question?.kind === 'thing' ? page.view.question : null);
+	const question = $derived(!page.pending && page.view.question?._tag === 'thing' ? page.view.question : null);
 	const asked = $derived(
 		question?.on
 			? { id: question.thing.id, label: question.thing.label, on: question.on }
@@ -120,7 +120,7 @@
 		}
 		if (asked) return membershipText(asked.label, top, asked.on, !!page.view.status.partial, page.view.lists);
 		if (question) return question.why;
-		if (page.view.question?.kind === 'closing' && page.guess) {
+		if (page.view.question?._tag === 'closing' && page.guess) {
 			if (page.view.status.partial) return 'Check the rows below for anything missing.';
 			return 'Check the rows below for anything missing or out of place.';
 		}

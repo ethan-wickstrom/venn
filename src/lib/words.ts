@@ -68,8 +68,8 @@ export function coverage(status: View['status']): string {
 	const { limit } = status;
 	const warnings = status.partial ? [uncertainty(status)] : [];
 	if (limit) warnings.push(Match.value(limit).pipe(
-		Match.discriminator('kind')('sample', ({ loaded, total }) => `I could check only ${loaded} of ${total} matches.`),
-		Match.discriminator('kind')('unmatched', ({ articles }) => `I couldn’t match ${articles} Wikipedia ${articles === 1 ? 'article' : 'articles'} to a Wikidata entry.`),
+		Match.tag('sample', ({ loaded, total }) => `I could check only ${loaded} of ${total} matches.`),
+		Match.tag('unmatched', ({ articles }) => `I couldn’t match ${articles} Wikipedia ${articles === 1 ? 'article' : 'articles'} to a Wikidata entry.`),
 		Match.exhaustive
 	));
 	return warnings.join(' ');
@@ -92,8 +92,8 @@ export function announcement(view: View): string {
 		parts.push(view.status.note);
 	}
 	if (view.question) parts.push(Match.value(view.question).pipe(
-		Match.discriminator('kind')('thing', ({ thing }) => `Is ${thing.label} on your list?`),
-		Match.discriminator('kind')('rule', 'closing', ({ text }) => text),
+		Match.tag('thing', ({ thing }) => `Is ${thing.label} on your list?`),
+		Match.tag('rule', 'closing', ({ text }) => text),
 		Match.exhaustive
 	));
 	return parts.join(' ');

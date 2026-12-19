@@ -1,8 +1,9 @@
+import * as Effect from 'effect/Effect';
 import { expect, it } from 'vitest';
 import type { Fact } from './facts.ts';
 import { assembleSpace, buildSpace, membershipOf, planReads } from './space.ts';
 import { createReader } from './wikidata.ts';
-import { createClient } from './net.ts';
+import { createClient, observe } from './testing.ts';
 import { decide } from './decide.ts';
 import { fold } from './fold.ts';
 import { present } from './view.ts';
@@ -11,7 +12,7 @@ import { coverage } from '../words.ts';
 it.each([500, 501])('checks question membership across the enumeration budget (third class: %i)', async (size) => {
 	// Three synthetic classes cost 1,500 or 1,501 slots. Q3 also comes from the first class;
 	// Q999 is only in the third. Neither the decision nor the question's membership is stubbed.
-	const folded = fold([{ t: 'name', id: 'Q1' }, { t: 'name', id: 'Q2' }]);
+	const folded = fold([{ _tag: 'name', id: 'Q1' }, { _tag: 'name', id: 'Q2' }]);
 	const ids = (first: number, n: number) => Array.from({ length: n }, (_, i) => `Q${first + i}`);
 	const groups = new Map([
 		['Q10001', [...folded.named, ...ids(3, 498)]],
@@ -35,24 +36,24 @@ it.each([500, 501])('checks question membership across the enumeration budget (t
 				: { x: entity(id), p: { type: 'uri', value: 'http://www.wikidata.org/prop/direct/P31' }, v: entity(v) });
 		});
 		return Response.json({ results: { bindings } });
-	} }));
+	} }).client);
 	const members = (f: Fact) => {
 		if (f.kind !== 'item') throw Error('Expected class');
 		return groups.get(f.v)!;
 	};
-	const space = await buildSpace({
+	const space = await observe(buildSpace({
 		...reader,
-		looks: async () => new Map(folded.named.map((id) => [id, { title: id, label: id, named: true, description: '', fame: 500 }])),
-		ancestorsAll: async () => ({ got: new Map(), gaps: [] }),
-		sharedCategories: async () => ({ got: [], gaps: [] }),
-		keptLists: async () => ({ got: [], gaps: [] }),
-		cappedCounts: async (facts) => ({ got: new Map(facts.map((f) => [f, members(f).length])), gaps: [] }),
-		membersMany: async (sets) => ({ got: {
+		looks: () => Effect.succeed(new Map(folded.named.map((id) => [id, { title: id, label: id, named: true, description: '', fame: 500 }]))),
+		ancestorsAll: () => Effect.succeed({ got: new Map(), gaps: [] }),
+		sharedCategories: () => Effect.succeed({ got: [], gaps: [] }),
+		keptLists: () => Effect.succeed({ got: [], gaps: [] }),
+		cappedCounts: (facts) => Effect.succeed({ got: new Map(facts.map((f) => [f, members(f).length])), gaps: [] }),
+		membersMany: (sets) => Effect.succeed({ got: {
 			members: sets.map(([f]) => members(f)),
 			fame: new Map([['Q3', 200], ['Q450', 501], ['Q950', 501]])
 		}, gaps: [] }),
-		fameOf: async () => ({ got: new Map(), gaps: [] })
-	}, folded.named);
+		fameOf: () => Effect.succeed({ got: new Map(), gaps: [] })
+	}, folded.named));
 	if (space instanceof Error) throw space;
 	expect(space.gaps).toEqual([]);
 	expect(checked.has('Q3')).toBe(true);
@@ -69,7 +70,7 @@ it.each([500, 501])('checks question membership across the enumeration budget (t
 		expect(view.status.partial).toBeUndefined();
 		expect(coverage(view.status)).toBe(limited ? 'I could check only 402 of 501 matches.' : '');
 		const q = view.question;
-		if (q?.kind !== 'thing') throw Error('Expected a membership question');
+		if (q?._tag !== 'thing') throw Error('Expected a membership question');
 		const id = q.thing.id;
 		expect(asked.has(id)).toBe(false);
 		asked.add(id);
@@ -81,7 +82,7 @@ it.each([500, 501])('checks question membership across the enumeration budget (t
 	}
 	expect(targeted).toEqual([]);
 	if (limited) {
-		const outside = await membershipOf(reader, space, 'Q999');
+		const outside = await observe(membershipOf(reader, space, 'Q999'));
 		expect(targeted).toEqual(['Q999']);
 		expect(outside.get(third)).toBe(true);
 		expect(outside.get('P31/P279*=Q10001')).toBe(false);
@@ -90,23 +91,23 @@ it.each([500, 501])('checks question membership across the enumeration budget (t
 
 it('still considers categories and reports their failures when statements have no overlap', async () => {
 	const ids = ['Q1', 'Q2'];
-	const reader = createReader(createClient({ fetch: async () => Response.json({ results: { bindings: [] } }), wait: async () => {} }));
+	const reader = createReader(createClient({ fetch: async () => Response.json({ results: { bindings: [] } }), wait: async () => {} }).client);
 	const members = [...ids, 'Q3', 'Q4'];
-	const looks = async () => new Map(ids.map((id) => [id, { title: id, named: true, label: id, description: '', fame: 1 }]));
+	const looks = () => Effect.succeed(new Map(ids.map((id) => [id, { title: id, named: true, label: id, description: '', fame: 1 }])));
 	const category = { title: 'Category:Test cases', url: '', members };
-	const space = await buildSpace({ ...reader, looks, sharedCategories: async () => ({ got: [category], gaps: [] }) }, ids);
+	const space = await observe(buildSpace({ ...reader, looks, sharedCategories: () => Effect.succeed({ got: [category], gaps: [] }) }, ids));
 	if (space instanceof Error) throw space;
 	expect(space.shared).toEqual([]);
 	expect(space.lists.map((list) => list.memberIds)).toEqual([new Set(members)]);
 	const gaps = [{ what: 'categories' as const, of: ids }];
-	const refused = await buildSpace({ ...reader, looks, sharedCategories: async () => ({ got: [], gaps }) }, ids);
+	const refused = await observe(buildSpace({ ...reader, looks, sharedCategories: () => Effect.succeed({ got: [], gaps }) }, ids));
 	expect(refused).toMatchObject({ lists: [], gaps });
-	const unavailable = { ...reader, looks, things: async () => new Error('No statements') };
-	const partial = await buildSpace({ ...unavailable, sharedCategories: async () => ({ got: [category], gaps: [] }) }, ids);
+	const unavailable = { ...reader, looks, things: () => Effect.succeed(new Error('No statements')) };
+	const partial = await observe(buildSpace({ ...unavailable, sharedCategories: () => Effect.succeed({ got: [category], gaps: [] }) }, ids));
 	if (partial instanceof Error) throw partial;
 	expect(partial.lists.map((list) => list.memberIds)).toEqual([new Set(members)]);
 	expect(partial.gaps).toEqual([{ what: 'facts', of: ids }]);
-	expect(await buildSpace({ ...unavailable, sharedCategories: async () => ({ got: [], gaps: [] }) }, ids)).toBeInstanceOf(Error);
+	expect(await observe(buildSpace({ ...unavailable, sharedCategories: () => Effect.succeed({ got: [], gaps: [] }) }, ids))).toBeInstanceOf(Error);
 });
 
 it.each([3, 9])('keeps all ten category members when only %i have the examples’ shared class', (count) => {
@@ -136,8 +137,8 @@ it('uses known exclusions and explicit members without turning unread conditions
 		{ key: 'excluded', facts: [unknown, no] }, { key: 'category', facts: [], memberIds: new Set(['Q1']) }
 	];
 	const bits = new Map(usable.map((fact) => [fact, Uint32Array.of(Number(fact === yes))]));
-	const test = async () => ({ bits, failed: new Set([unknown]), span: new Map() });
-	expect(await membershipOf({ test }, { usable, lists }, 'Q1')).toEqual(new Map([
+	const test = () => Effect.succeed({ bits, failed: new Set([unknown]), span: new Map() });
+	expect(await observe(membershipOf({ test }, { usable, lists }, 'Q1'))).toEqual(new Map([
 		['films', true], ['excluded', false], ['category', true]
 	]));
 });

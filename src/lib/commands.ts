@@ -6,13 +6,13 @@ export function namedIn(commands: readonly Command[]): ItemId[] {
 	const ids: ItemId[] = [];
 	for (const command of commands) {
 		Match.value(command).pipe(
-			Match.discriminator('t')('name', (command) => {
+			Match.tag('name', (command) => {
 				if (!ids.includes(command.id)) ids.push(command.id);
 			}),
-			Match.discriminator('t')('unname', (command) => {
+			Match.tag('unname', (command) => {
 				if (ids.includes(command.id)) ids.splice(ids.indexOf(command.id), 1);
 			}),
-			Match.discriminator('t')('answer', 'rule', 'pick', 'missing', 'drop', 'column', 'uncolumn', () => {}),
+			Match.tag('answer', 'rule', 'pick', 'missing', 'drop', 'column', 'uncolumn', () => {}),
 			Match.exhaustive
 		);
 	}
@@ -21,15 +21,15 @@ export function namedIn(commands: readonly Command[]): ItemId[] {
 
 export function subjectOf(command: Command): ItemId | ListKey | null {
 	return Match.value(command).pipe(
-		Match.discriminator('t')('name', 'unname', 'missing', 'drop', (command) => command.id),
-		Match.discriminator('t')('answer', (command) => command.thing),
-		Match.discriminator('t')('rule', 'pick', (command) => command.list),
-		Match.discriminator('t')('column', 'uncolumn', () => null),
+		Match.tag('name', 'unname', 'missing', 'drop', (command) => command.id),
+		Match.tag('answer', (command) => command.thing),
+		Match.tag('rule', 'pick', (command) => command.list),
+		Match.tag('column', 'uncolumn', () => null),
 		Match.exhaustive
 	);
 }
 
-export type PastCommand = Extract<Command, { t: 'answer' | 'rule' | 'pick' | 'missing' | 'drop' }>;
+export type PastCommand = Extract<Command, { _tag: 'answer' | 'rule' | 'pick' | 'missing' | 'drop' }>;
 
 export interface Past {
 	at: number;
@@ -39,17 +39,17 @@ export interface Past {
 
 function isPast(command: Command): command is PastCommand {
 	return Match.value(command).pipe(
-		Match.discriminator('t')('answer', 'rule', 'pick', 'missing', 'drop', () => true),
-		Match.discriminator('t')('name', 'unname', 'column', 'uncolumn', () => false),
+		Match.tag('answer', 'rule', 'pick', 'missing', 'drop', () => true),
+		Match.tag('name', 'unname', 'column', 'uncolumn', () => false),
 		Match.exhaustive
 	);
 }
 
 function pastLabel(command: PastCommand, labels: Readonly<Record<string, string>>): string {
 	return Match.value(command).pipe(
-		Match.discriminator('t')('answer', (command) => labels[command.thing] ?? command.thing),
-		Match.discriminator('t')('rule', 'pick', (command) => labels[command.list] ?? 'that list'),
-		Match.discriminator('t')('missing', 'drop', (command) => labels[command.id] ?? command.id),
+		Match.tag('answer', (command) => labels[command.thing] ?? command.thing),
+		Match.tag('rule', 'pick', (command) => labels[command.list] ?? 'that list'),
+		Match.tag('missing', 'drop', (command) => labels[command.id] ?? command.id),
 		Match.exhaustive
 	);
 }
@@ -58,42 +58,42 @@ export const pastOf = (commands: readonly Command[], labels: Readonly<Record<str
 	commands.flatMap((command, at) => (isPast(command) ? [{ at, command, label: pastLabel(command, labels) }] : []));
 
 export const askedIn = (commands: readonly Command[]): number =>
-	commands.filter((command) => command.t === 'answer' || command.t === 'rule').length;
+	commands.filter((command) => command._tag === 'answer' || command._tag === 'rule').length;
 
 export function answerTo(question: Question, value: Answer): Command | null {
 	return Match.value(question).pipe(
 		Match.withReturnType<Command | null>(),
-		Match.discriminator('kind')('thing', (question) => {
-			return { t: 'answer', thing: question.thing.id, value };
+		Match.tag('thing', (question) => {
+			return { _tag: 'answer', thing: question.thing.id, value };
 		}),
-		Match.discriminator('kind')('rule', (question) => {
-			return { t: 'rule', list: question.list, value };
+		Match.tag('rule', (question) => {
+			return { _tag: 'rule', list: question.list, value };
 		}),
-		Match.discriminator('kind')('closing', (question) => {
-			if (value === 'yes') return { t: 'pick', list: question.list };
-			return value === 'no' ? { t: 'rule', list: question.list, value: 'no' } : null;
+		Match.tag('closing', (question) => {
+			if (value === 'yes') return { _tag: 'pick', list: question.list };
+			return value === 'no' ? { _tag: 'rule', list: question.list, value: 'no' } : null;
 		}),
 		Match.exhaustive
 	);
 }
 
-export const naming = (id: ItemId, cells: string[]): Command => (cells.length > 0 ? { t: 'name', id, cells } : { t: 'name', id });
+export const naming = (id: ItemId, cells: string[]): Command => (cells.length > 0 ? { _tag: 'name', id, cells } : { _tag: 'name', id });
 
 export const confirmed = (commands: readonly Command[], thing: ItemId): Command[] => [
-	...commands.filter((command) => !(command.t === 'answer' && command.thing === thing)),
-	{ t: 'answer', thing, value: 'yes' }
+	...commands.filter((command) => !(command._tag === 'answer' && command.thing === thing)),
+	{ _tag: 'answer', thing, value: 'yes' }
 ];
 
 export const detailed = (commands: readonly Command[], id: ItemId, text: string): Command[] =>
-	commands.map((command) => (command.t === 'name' && command.id === id ? { ...command, cells: [...(command.cells ?? []), text] } : command));
+	commands.map((command) => (command._tag === 'name' && command.id === id ? { ...command, cells: [...(command.cells ?? []), text] } : command));
 
 export const undropped = (commands: readonly Command[], id: ItemId): Command[] =>
-	commands.filter((command) => !(command.t === 'drop' && command.id === id));
+	commands.filter((command) => !(command._tag === 'drop' && command.id === id));
 
 export function revised(commands: readonly Command[], at: number, value: Answer | null): Command[] | null {
 	const command = commands[at];
 	if (!command) return null;
 	if (value === null) return commands.filter((_, index) => index !== at);
-	if (command.t !== 'answer' && command.t !== 'rule') return null;
+	if (command._tag !== 'answer' && command._tag !== 'rule') return null;
 	return commands.map((other, index) => (index === at ? { ...command, value } : other));
 }

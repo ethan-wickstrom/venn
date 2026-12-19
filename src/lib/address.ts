@@ -1,5 +1,6 @@
 import * as Match from 'effect/Match';
-import type { Answer, Command, ItemId, ListKey, PropertyId, View } from './contract.ts';
+import { isItem } from './contract.ts';
+import type { Answer, Command, ItemId, PropertyId, View } from './contract.ts';
 
 export interface Session {
 	commands: Command[];
@@ -18,20 +19,19 @@ const pack = (...fields: string[]): string => fields.map((field) => encodeURICom
 
 function encodeCommand(command: Command): string {
 	return Match.value(command).pipe(
-		Match.discriminator('t')('name', (command) => pack('n', command.id, ...(command.cells ?? []))),
-		Match.discriminator('t')('unname', (command) => pack('u', command.id)),
-		Match.discriminator('t')('answer', (command) => pack('a', command.thing, ANSWER_CODE[command.value])),
-		Match.discriminator('t')('rule', (command) => pack('r', command.list, ANSWER_CODE[command.value])),
-		Match.discriminator('t')('pick', (command) => pack('p', command.list)),
-		Match.discriminator('t')('missing', (command) => pack('m', command.id)),
-		Match.discriminator('t')('drop', (command) => pack('d', command.id)),
-		Match.discriminator('t')('column', (command) => pack('c', command.property)),
-		Match.discriminator('t')('uncolumn', (command) => pack('x', command.property)),
+		Match.tag('name', (command) => pack('n', command.id, ...(command.cells ?? []))),
+		Match.tag('unname', (command) => pack('u', command.id)),
+		Match.tag('answer', (command) => pack('a', command.thing, ANSWER_CODE[command.value])),
+		Match.tag('rule', (command) => pack('r', command.list, ANSWER_CODE[command.value])),
+		Match.tag('pick', (command) => pack('p', command.list)),
+		Match.tag('missing', (command) => pack('m', command.id)),
+		Match.tag('drop', (command) => pack('d', command.id)),
+		Match.tag('column', (command) => pack('c', command.property)),
+		Match.tag('uncolumn', (command) => pack('x', command.property)),
 		Match.exhaustive
 	);
 }
 
-const isItem = (text: string | undefined): text is ItemId => text !== undefined && /^Q[1-9]\d*$/.test(text);
 const isProperty = (text: string | undefined): text is PropertyId =>
 	text !== undefined && /^P[1-9]\d*$/.test(text);
 
@@ -49,22 +49,22 @@ function decodeCommand(text: string): Command | Error {
 		Match.when('n', () => {
 			if (!isItem(first)) return bad;
 			const cells = second === undefined ? [] : [second, ...rest];
-			return cells.length > 0 ? { t: 'name', id: first, cells } : { t: 'name', id: first };
+			return cells.length > 0 ? { _tag: 'name', id: first, cells } : { _tag: 'name', id: first };
 		}),
-		Match.when('u', () => isItem(first) ? { t: 'unname', id: first } : bad),
+		Match.when('u', () => isItem(first) ? { _tag: 'unname', id: first } : bad),
 		Match.when('a', () => {
 			const value = ANSWER[second ?? ''];
-			return isItem(first) && value ? { t: 'answer', thing: first, value } : bad;
+			return isItem(first) && value ? { _tag: 'answer', thing: first, value } : bad;
 		}),
 		Match.when('r', () => {
 			const value = ANSWER[second ?? ''];
-			return first && value ? { t: 'rule', list: first as ListKey, value } : bad;
+			return first && value ? { _tag: 'rule', list: first, value } : bad;
 		}),
-		Match.when('p', () => first ? { t: 'pick', list: first as ListKey } : bad),
-		Match.when('m', () => isItem(first) ? { t: 'missing', id: first } : bad),
-		Match.when('d', () => isItem(first) ? { t: 'drop', id: first } : bad),
-		Match.when('c', () => isProperty(first) ? { t: 'column', property: first } : bad),
-		Match.when('x', () => isProperty(first) ? { t: 'uncolumn', property: first } : bad),
+		Match.when('p', () => first ? { _tag: 'pick', list: first } : bad),
+		Match.when('m', () => isItem(first) ? { _tag: 'missing', id: first } : bad),
+		Match.when('d', () => isItem(first) ? { _tag: 'drop', id: first } : bad),
+		Match.when('c', () => isProperty(first) ? { _tag: 'column', property: first } : bad),
+		Match.when('x', () => isProperty(first) ? { _tag: 'uncolumn', property: first } : bad),
 		Match.when(Match.any, () => bad),
 		Match.exhaustive
 	);

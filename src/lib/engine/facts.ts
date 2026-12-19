@@ -19,7 +19,7 @@ export const where = (facts: Fact[], subject = '?x') => facts.map((f) => f.kind 
 	? `${subject} wdt:${f.p}/wdt:${f.t}* wd:${f.v} .`
 	: `${subject} wdt:${f.p} ?d${f.p} . FILTER(YEAR(?d${f.p}) >= ${f.lo} && YEAR(?d${f.p}) <= ${f.hi})`).join('\n');
 
-export const keyOfList = (facts: Fact[]) => facts.map(keyOf).sort().join(' & ');
+export const keyOfList = (facts: Fact[]) => facts.map(x => keyOf(x)).sort().join(' & ');
 
 export const groupsOf = (facts: Fact[]) => {
 	const groups = new Map<string, Fact[]>();

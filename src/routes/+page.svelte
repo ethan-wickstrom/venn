@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { mount, onMount, tick, unmount, untrack } from 'svelte';
-	import { createBridge } from '#lib/bridge.ts';
 	import { address, copyText, engine, saveCsv } from '#lib/browser.ts';
 	import { still } from '#lib/motion.ts';
 	import { Page } from '#lib/page.svelte.ts';
@@ -17,7 +16,7 @@
 	import Work from '#lib/ui/Work.svelte';
 	import { announcement } from '#lib/words.ts';
 
-	const page = new Page(() => createBridge(engine), address);
+	const page = new Page(() => engine.connect(), address);
 
 	let naming: Naming | undefined = $state();
 	let question: Question | undefined = $state();
@@ -64,13 +63,19 @@
 	const thinking = $derived(page.view.status.phase === 'reading' || slow);
 
 	onMount(() => {
-		void opening(address.read()).then((how) => page.start(how));
+		let active = true;
+		void opening(address.read()).then((how) => { if (active) page.start(how); });
 		let dials: Record<string, unknown> | undefined;
-		if (import.meta.env.DEV) (window as unknown as { listPage: Page }).listPage = page;
-		if (import.meta.env.DEV)
-			void import('#lib/ui/Dials.svelte').then(({ default: Dials }) => (dials = mount(Dials, { target: document.body })));
+		if (import.meta.env.DEV) {
+			window.listPage = page;
+			void import('#lib/ui/Dials.svelte').then(({ default: Dials }) => {
+				if (active) dials = mount(Dials, { target: document.body });
+			});
+		}
 		return () => {
+			active = false;
 			page.stop();
+			if (import.meta.env.DEV && window.listPage === page) delete window.listPage;
 			if (dials) void unmount(dials);
 		};
 	});

@@ -68,7 +68,7 @@ describe('the columns a list is offered', () => {
 	it('offers what more of the things have first, then a thing, a date and an amount in turn, each time the one Wikidata made first', () => {
 		const counted = (p: string, n: number, kind: Common['kind']): Common => ({ p, n, kind });
 		// Of five films. Three of them must have a property, and the director defines the list.
-		const need: Extract<Need, { t: 'offered' }> = { t: 'offered', list: 'films', sample: ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'], defining: ['P57'] };
+		const need: Extract<Need, { _tag: 'offered' }> = { _tag: 'offered', list: 'films', sample: ['Q1', 'Q2', 'Q3', 'Q4', 'Q5'], defining: ['P57'] };
 		const common = [
 			counted('P2047', 5, 'amount'), counted('P161', 5, 'item'), counted('P577', 5, 'date'), counted('P58', 5, 'item'), counted('P2142', 5, 'amount'),
 			counted('P585', 4, 'date'), counted('P166', 4, 'item'), counted('P57', 5, 'item'), counted('P31', 5, 'item'), counted('P1411', 2, 'item')

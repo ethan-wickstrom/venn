@@ -19,7 +19,7 @@ export const guessOf = (view: View): List | undefined => view.lists.find((list) 
 export function labelsIn(view: View, before: View): Record<string, string> {
 	const labels: Record<string, string> = {};
 	for (const thing of [...view.named, ...view.table.rows, ...before.table.rows]) labels[thing.id] = thing.label;
-	if (before.question?.kind === 'thing') labels[before.question.thing.id] = before.question.thing.label;
+	if (before.question?._tag === 'thing') labels[before.question.thing.id] = before.question.thing.label;
 	for (const list of [...view.lists, ...before.lists]) labels[list.key] = list.title;
 	return labels;
 }

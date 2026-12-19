@@ -117,7 +117,7 @@ export function titleOf(list: { kind: Fact | null; facts: Fact[]; size: number }
 	const genre = conditions.find((f) => f.kind === 'item' && f.p === 'P136' && name(f.v).toLowerCase().endsWith(noun.toLowerCase().split(' ').pop()!));
 	const rest = conditions.filter((f) => f !== genre);
 	if (genre && genre.kind === 'item') noun = name(genre.v);
-	const extraKinds = kindFacts.slice(1).map((f) => f.kind === 'item' ? name(f.v) : '').filter(Boolean);
+	const extraKinds = kindFacts.slice(1).map((f) => f.kind === 'item' ? name(f.v) : '').filter(x => Boolean(x));
 	const nounPlural = (noun === 'things' ? noun : plural(noun)) + (extraKinds.length ? ` that are ${extraKinds.map((k) => (/^[aeiou]/i.test(k) ? 'an ' : 'a ') + k).join(' and ')}` : '');
 	const words = [nounPlural, ...rest.map((f) => conditionText(f, name))].join(' ').replace(/\s+/g, ' ');
 	return { title: cap(words), phrase: `the ${list.size.toLocaleString('en-US')} ${words}` };

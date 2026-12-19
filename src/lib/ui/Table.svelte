@@ -93,7 +93,7 @@
 		});
 		return list;
 	});
-	const asked = $derived(!page.pending && view.question?.kind === 'thing' ? view.question.thing.id : null);
+	const asked = $derived(!page.pending && view.question?._tag === 'thing' ? view.question.thing.id : null);
 	const offered = $derived(view.table.offered.filter((column) => column.property));
 	const found = $derived(
 		find.trim()
@@ -280,7 +280,7 @@
 	<div class="card">
 	<div class="top">
 		<p bind:this={count} tabindex="-1" class="count caption" id="{id}-count">
-			{#if page.pending && lastCommand?.t !== 'column'}
+			{#if page.pending && lastCommand?._tag !== 'column'}
 				Updating rows and counts…
 			{:else if page.preview}
 				{live.filter((row) => page.preview?.ids.has(row.id)).length} of these {live.length} rows are on that list
@@ -300,7 +300,7 @@
 		{/if}
 	</div>
 
-	{#if page.pending && lastCommand?.t === 'column'}
+	{#if page.pending && lastCommand?._tag === 'column'}
 		{@const property = lastCommand.property}
 		<p role="status">Loading {[...offered, ...columns].find((column) => column.property === property)?.label ?? 'column values'}…</p>
 	{/if}

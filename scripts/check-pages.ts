@@ -58,7 +58,7 @@ const server = createServer((req, res) => {
 		loaded.add(name);
 		res.writeHead(200, { 'Content-Type': types[extname(name)], 'Content-Security-Policy': "connect-src 'self'" });
 		const file = readFileSync(join('build', name));
-		// Observe the prerendered DOM and the app's own worker before SvelteKit starts.
+		// Observe the prerendered DOM before SvelteKit starts.
 		res.end(name === 'index.html' ? file.toString().replace('<script>', '<script>parent.observe(window);</script><script>') : file);
 	}
 });
@@ -75,10 +75,11 @@ const timeout = setTimeout(() => result.reject(new Error(`Chrome timed out. Miss
 try {
 	await Promise.race([result.promise, closed.then(([code]) => assert.fail(`Chrome exited early: ${code}`))]);
 	assert.deepEqual([...missing], []);
-	for (const part of ['.css', '.woff2', '/entry/', '/workers/worker-', '/workers/chunks/']) {
+	for (const part of ['.css', '.woff2', '/entry/']) {
 		assert([...loaded].some(name => name.includes(part)), `No request for ${part}`);
 	}
-	console.log('Passed /project redirect, main node reuse, hash reload, page worker, chip removal and Back/Forward at 320px.');
+	assert(![...files].some(name => name.includes('/workers/')));
+	console.log('Passed /project redirect, main node reuse, hash reload, local engine, chip removal and Back/Forward at 320px.');
 } finally {
 	clearTimeout(timeout);
 	server.close();

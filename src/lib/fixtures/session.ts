@@ -17,7 +17,8 @@ import type {
 	View,
 	Zone
 } from '../contract.ts';
-import type { Session } from '../serve.ts';
+import type { EngineSession } from '../engine/index.ts';
+import * as Effect from 'effect/Effect';
 import { emptyView } from '../view.ts';
 import { inTen, phrase, series } from '../words.ts';
 import recorded from './recorded.json' with { type: 'json' };
@@ -118,18 +119,18 @@ function fold(commands: Command[]): Folded {
 	};
 	for (const command of commands) {
 		Match.value(command).pipe(
-			Match.discriminator('t')('name', (command) => {
+			Match.tag('name', (command) => {
 				if (!folded.named.some((named) => named.id === command.id))
 					folded.named.push({ id: command.id, cells: command.cells ?? [] });
 			}),
-			Match.discriminator('t')('unname', (command) => {
+			Match.tag('unname', (command) => {
 				folded.named = folded.named.filter((named) => named.id !== command.id);
 			}),
-			Match.discriminator('t')('answer', (command) => {
+			Match.tag('answer', (command) => {
 				folded.answers = folded.answers.filter((answer) => answer.thing !== command.thing);
 				folded.answers.push({ thing: command.thing, value: command.value });
 			}),
-			Match.discriminator('t')('rule', (command) => {
+			Match.tag('rule', (command) => {
 				if (command.value === 'yes') folded.forced = command.list;
 				else if (command.value === 'no') {
 					folded.excluded.add(command.list);
@@ -137,23 +138,23 @@ function fold(commands: Command[]): Folded {
 					if (folded.picked === command.list) folded.picked = null;
 				}
 			}),
-			Match.discriminator('t')('pick', (command) => {
+			Match.tag('pick', (command) => {
 				folded.picked = command.list;
 				folded.excluded.delete(command.list);
 			}),
-			Match.discriminator('t')('missing', (command) => {
+			Match.tag('missing', (command) => {
 				if (!folded.missing.includes(command.id)) folded.missing.push(command.id);
 				folded.dropped.delete(command.id);
 			}),
-			Match.discriminator('t')('drop', (command) => {
+			Match.tag('drop', (command) => {
 				folded.dropped.add(command.id);
 				folded.missing = folded.missing.filter((id) => id !== command.id);
 			}),
-			Match.discriminator('t')('column', (command) => {
+			Match.tag('column', (command) => {
 				folded.columns.add(command.property);
 				folded.removed.delete(command.property);
 			}),
-			Match.discriminator('t')('uncolumn', (command) => {
+			Match.tag('uncolumn', (command) => {
 				folded.columns.delete(command.property);
 				folded.removed.add(command.property);
 			}),
@@ -375,10 +376,10 @@ function still(commands: Command[]): View {
 	let question: Question | null;
 	const asked = state.ask ? things.get(state.ask)?.thing : undefined;
 	if (folded.picked) question = null;
-	else if (moved || !asked) question = { kind: 'closing', list: top.key, text: 'Is this your whole list?' };
+	else if (moved || !asked) question = { _tag: 'closing', list: top.key, text: 'Is this your whole list?' };
 	else if (unsure) {
 		question = {
-			kind: 'rule',
+			_tag: 'rule',
 			list: top.key,
 			text: `Is your list “${top.title}”?`,
 			outcomes: {
@@ -396,7 +397,7 @@ function still(commands: Command[]): View {
 				? `Your answer tells ${phrase(holds[0].title)} apart from ${phrase(lacks[0].title)}.`
 				: 'It is the best known thing I am unsure of.';
 		question = {
-			kind: 'thing',
+			_tag: 'thing',
 			thing: asThing(asked),
 			why,
 			outcomes: {
@@ -407,7 +408,7 @@ function still(commands: Command[]): View {
 		};
 	}
 
-	const settled = question === null || question.kind === 'closing';
+	const settled = question === null || question._tag === 'closing';
 	const shown = rows.filter((row) => row.zone !== 'doubt').length;
 	const stray = folded.named.flatMap((entry) => {
 		const thing = things.get(entry.id)?.thing;
@@ -451,15 +452,15 @@ function changeOf(commands: Command[], view: View): View['change'] {
 	const guessBefore = before.lists.find((list) => list.key === before.guess);
 
 	const lead = Match.value(last).pipe(
-		Match.discriminator('t')('answer', (last) => `${WORD[last.value]} to ${label(last.thing)}.`),
-		Match.discriminator('t')('rule', (last) => `${WORD[last.value]} to the rule.`),
-		Match.discriminator('t')('pick', () => ({ text: 'You said this is your list. The rows I was unsure of are settled.', joined, left })),
-		Match.discriminator('t')('missing', (last) => `You added ${label(last.id)}.`),
-		Match.discriminator('t')('drop', (last) => `You removed ${label(last.id)}.`),
-		Match.discriminator('t')('name', (last) => `You named ${label(last.id)}.`),
-		Match.discriminator('t')('unname', (last) => `You took back ${label(last.id)}.`),
-		Match.discriminator('t')('column', () => ({ text: 'You added a column.', joined: [], left: [] })),
-		Match.discriminator('t')('uncolumn', () => ({ text: 'You removed a column.', joined: [], left: [] })),
+		Match.tag('answer', (last) => `${WORD[last.value]} to ${label(last.thing)}.`),
+		Match.tag('rule', (last) => `${WORD[last.value]} to the rule.`),
+		Match.tag('pick', () => ({ text: 'You said this is your list. The rows I was unsure of are settled.', joined, left })),
+		Match.tag('missing', (last) => `You added ${label(last.id)}.`),
+		Match.tag('drop', (last) => `You removed ${label(last.id)}.`),
+		Match.tag('name', (last) => `You named ${label(last.id)}.`),
+		Match.tag('unname', (last) => `You took back ${label(last.id)}.`),
+		Match.tag('column', () => ({ text: 'You added a column.', joined: [], left: [] })),
+		Match.tag('uncolumn', () => ({ text: 'You removed a column.', joined: [], left: [] })),
 		Match.exhaustive
 	);
 	if (typeof lead !== 'string') return lead;
@@ -508,7 +509,6 @@ export function readingView(commands: Command[], part: number): View {
 	};
 }
 
-const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function suggest(text: string, namedIds: ItemId[]): Suggestion[] {
 	const needle = text.trim().toLowerCase();
@@ -537,23 +537,23 @@ function suggest(text: string, namedIds: ItemId[]): Suggestion[] {
 		.map((entry) => entry.suggestion);
 }
 
-export function createSession(options: { pace?: number } = {}): Session {
+export function createSession(options: { pace?: number } = {}): EngineSession {
 	const pace = options.pace ?? 240;
 	return {
-		async *run(commands) {
+		run: (commands, _, emit) => Effect.gen(function*() {
 			const last = commands[commands.length - 1];
 			const final = viewOf(commands);
-			if (last?.t === 'name' && final.status.phase !== 'nothing') {
+			if (last?._tag === 'name' && final.status.phase !== 'nothing') {
 				for (const part of [0.2, 0.6, 1]) {
-					yield readingView(commands, part);
-					await wait(pace);
+					yield* emit(readingView(commands, part));
+					yield* Effect.sleep(pace);
 				}
-			} else if (pace > 0) await wait(Math.min(pace, 30));
-			yield final;
-		},
-		async search(text, named) {
-			if (pace > 0) await wait(Math.min(pace, 40));
+			} else if (pace > 0) yield* Effect.sleep(Math.min(pace, 30));
+			yield* emit(final);
+		}),
+		search: (text, named) => Effect.gen(function*() {
+			if (pace > 0) yield* Effect.sleep(Math.min(pace, 40));
 			return suggest(text, named);
-		}
+		})
 	};
 }

@@ -8,7 +8,7 @@ try {
 	for (const phase of ['visible', 'hidden', 'checked', 'updating', 'animating', 'failure', 'invalid-visible', 'invalid-hidden']) {
 		run('open', process.argv[2] ?? 'http://localhost:5173');
 		run('wait', '--fn', '!!window.listPage');
-		evaluate(`import('/src/lib/fixtures/scenes.ts').then(({scenes, sceneView}) => {
+		evaluate(`import('/src/lib/fixtures/scenes.ts').then(async ({scenes, sceneView}) => {
 			const phase = '${phase}', start = document.startViewTransition.bind(document);
 			window.events = [];
 			window.errors = [];
@@ -22,9 +22,7 @@ try {
 			addEventListener('error', e => errors.push({source:'window', message:e.message}));
 			document.addEventListener('visibilitychange', () => events.push(document.visibilityState));
 			// Stop at the outbound answer, before any live work starts.
-			Worker.prototype.postMessage = message => {
-				if (message.type === 'session') events.push(message.commands.at(-1));
-			};
+			(await import('/src/lib/browser.ts')).engine.connect = () => ({ session: commands => events.push(commands.at(-1)), cancel() {}, close() {} });
 			const cards = new Set();
 			new MutationObserver(() => {
 				const card = document.querySelector('.ask h2');
@@ -71,7 +69,7 @@ try {
 			};
 			const arrive = () => {
 				const scene = scenes.asking;
-				listPage.start({t:'scene', commands:scene.commands, labels:{}, view:sceneView(scene)});
+				listPage.start({_tag:'scene', commands:scene.commands, labels:{}, view:sceneView(scene)});
 			};
 			if (phase === 'hidden') document.addEventListener('visibilitychange', arrive, {once:true});
 			else arrive();

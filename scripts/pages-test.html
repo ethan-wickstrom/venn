@@ -6,7 +6,7 @@
 	window.addEventListener('error', event => fail(event.message));
 	window.addEventListener('unhandledrejection', event => fail(event.reason));
 	const frame = document.querySelector('iframe');
-	const hash = '#s=n:Q3123&l=Q3123:Io';
+	const hash = '#s=n:Q3123&l=Q3123:Moon';
 	const chip = () => frame.contentDocument.querySelector('button[aria-label="Remove Io"]');
 	async function until(test) {
 		const deadline = Date.now() + 5000;
@@ -22,18 +22,16 @@
 		replies = [];
 		win.addEventListener('error', event => fail(event.message));
 		win.addEventListener('unhandledrejection', event => fail(event.reason));
-		const messages = replies;
-		win.Worker = class extends win.Worker {
-			constructor(...args) {
-				super(...args);
-				this.addEventListener('error', event => fail(event.message));
-				this.addEventListener('message', ({ data }) => {
-					if (data.type === 'view' && data.done) messages.push(data.view);
-				});
-			}
+		const fetch = win.fetch.bind(win);
+		win.fetch = async (url, init) => {
+			if (!String(url).startsWith('https://')) return fetch(url, init);
+			const query = init.body?.get('query');
+			if (!query?.includes('wd:Q3123')) throw Error('Unexpected query');
+			replies.push(query);
+			return win.Response.json({ results: { bindings: [{ x: { type: 'uri', value: 'http://www.wikidata.org/entity/Q3123' }, english: { type: 'literal', value: 'Io' } }] } });
 		};
 	};
-	const ready = () => main?.isConnected && chip() && replies.some(view => view.named[0]?.id === 'Q3123');
+	const ready = () => main?.isConnected && chip() && replies.length && main.textContent.includes('Name one more');
 	frame.src = '/project/NOTICE.txt';
 	await until(() => frame.contentWindow.location.pathname === '/project/NOTICE.txt');
 	frame.src = '/project' + hash;

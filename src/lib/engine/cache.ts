@@ -1,3 +1,7 @@
+import * as Effect from 'effect/Effect';
+import * as Fiber from 'effect/Fiber';
+import type * as Scope from 'effect/Scope';
+
 /**
  * What a session has read, by key. `get` answers at once with a value that has arrived. `load` reads the keys that no
  * read has covered, all in one call, and settles when the read of every key it was given has ended, whoever started
@@ -5,32 +9,35 @@
  */
 export interface Cache<K, V extends {}> {
 	get(key: K): V | undefined;
-	load(keys: readonly K[], read: (missing: K[]) => Promise<(key: K) => V | undefined>): Promise<void>;
+	load(keys: readonly K[], read: (missing: K[]) => Effect.Effect<(key: K) => V | undefined>): Effect.Effect<void>;
 }
 
 /** A cache to read from and not to fill. */
 export type Reads<K, V extends {}> = Pick<Cache<K, V>, 'get'>;
 
-export function cache<K, V extends {}>(): Cache<K, V> {
+export function cache<K, V extends {}>(owner: Scope.Scope): Cache<K, V> {
 	const values = new Map<K, V>();
-	const reads = new Map<K, Promise<void>>();
+	const reads = new Map<K, Fiber.Fiber<void>>();
 	return {
 		get: (key) => values.get(key),
-		async load(keys, read) {
+		load: Effect.fnUntraced(function*(keys: readonly K[], read: (missing: K[]) => Effect.Effect<(key: K) => V | undefined>) {
 			const wanted = [...new Set(keys)];
 			const missing = wanted.filter((key) => !values.has(key) && !reads.has(key));
+			const pending = new Set(wanted.map(key => reads.get(key)));
 			if (missing.length) {
-				const arriving = read(missing).then((valueOf) => {
+				const arriving = yield* Effect.forkIn(Effect.map(read(missing), (valueOf) => {
 					for (const key of missing) {
 						const value = valueOf(key);
 						if (value !== undefined) values.set(key, value);
 					}
-				}).finally(() => {
+				}), owner, { startImmediately: true });
+				pending.add(arriving);
+				for (const key of missing) reads.set(key, arriving);
+				arriving.addObserver(() => {
 					for (const key of missing) reads.delete(key);
 				});
-				for (const key of missing) reads.set(key, arriving);
 			}
-			await Promise.all(wanted.map((key) => reads.get(key)));
-		},
+			for (const fiber of pending) if (fiber) yield* Fiber.join(fiber);
+		}),
 	};
 }

@@ -1,23 +1,12 @@
 # The engine
 
-The engine guesses the list a person means from a few things they name. It runs in a Web Worker. It speaks the contract in `../contract.ts`: the page sends the whole session as a list of commands, and the engine answers with Views. It reads which things are named with the same function the page uses, `namedIn` in `../commands.ts`.
+The engine guesses the list a person means from a few things they name. It runs on the page. It speaks the contract in `../contract.ts`: the page sends the whole session as a list of commands, and the engine answers with Views. It reads which things are named with the same function the page uses, `namedIn` in `../commands.ts`.
 
 ## How the page uses it
 
-Import `createSession` from `./index.ts` and make one session per worker.
+`../start.ts` starts one scoped program with `BrowserRuntime.runMain` when the page first needs the engine. `../application.ts` gives the session, preview and search separate slots. A replacement interrupts its predecessor and ignores late callbacks. Component teardown closes the connection; a non-persisted pagehide interrupts the root.
 
-```js
-import { createSession } from './engine/index.ts';
-import { queryPacer } from './engine/wdqs.ts';
-
-// What the engine does outside itself. It reaches for none of these on its own.
-const platform = { beforeQuery: queryPacer(), fetch: (...request) => fetch(...request), wait: (ms) => new Promise((go) => setTimeout(go, ms)) };
-const session = createSession(platform, { titleOf, theData }); // both from ../data/titles.ts
-for await (const view of session.run(commands)) show(view); // the last View is final
-const suggestions = await session.search('Ali', ['Q184843']);
-```
-
-`run(commands, stop, retry)` streams Views. The last View ends this run, even if `status.partial` reports missing reads or `status.limit` reports a sample or unmatched articles. Neither a successful read nor confirmation proves that the source covers the intended set. An optional `AbortSignal` stops the run at its next step. Ignore late replies by request ID, as `../serve.ts` does. A retry joins an active refresh rather than returning the cached partial space.
+`run(commands, retry, emit)` emits Views. The last View ends this run, even if `status.partial` reports missing reads or `status.limit` reports a sample or unmatched articles. Neither a successful read nor confirmation proves that the source covers the intended set. A retry joins an active refresh rather than returning the cached partial space.
 
 **Recovery contract.** The engine reports missing reads. The page keeps a partial `nothing` pending, including intermediate messages. Only the final failure starts one foreground retry of the same commands. Show its first usable result even if partial, or an error if still inconclusive. A background repair must not replace a question already on screen. Answer the displayed subject and confirm only the selected list key. Neither action repairs missing reads: carry the current list warning through confirmation and both exports until the engine returns a result without those gaps.
 
@@ -27,7 +16,7 @@ To replay this boundary, open a fresh `bun run dev` page in Chromium with clipbo
 await (await import('/src/lib/fixtures/check-recovery.ts')).checkRecovery(listPage, 'partial')
 ```
 
-The test reproduces the observed message sequence with recorded Io and Europa reads, not live film data. One worker runs the engine from naming through confirmation. It injects HTTP failures and skips network backoff. Only the partial run continues to refuse the P4224 read. An unexpected request fails the check. The control tests recovery of these reads, not completeness of Wikidata.
+The test reproduces the observed message sequence with recorded Io and Europa reads, not live film data. One session runs the engine from naming through confirmation. It injects HTTP failures and skips network backoff. Only the partial run continues to refuse the P4224 read. An unexpected request fails the check. The control tests recovery of these reads, not completeness of Wikidata.
 
 `search(text, named)` combines English Wikipedia and Wikidata search, omitting items already named. Only cached facts and labels contribute to shared-fact hints and ranking. A keystroke never waits for a graph query.
 
@@ -44,7 +33,7 @@ The page may set two options.
 
 Use the [WDQS v2](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/WDQS_backend_update/Migrate) main graph for both inference and exported queries. Do not retry on a different graph: the [scholarly split](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/WDQS_graph_split) affects which entities and paths exist. A missing edge is not evidence against a real-world relationship. `wdt:` reads best-rank values without qualifiers. The list-rule query separately joins P360/P4224 statements and qualifiers. Wikipedia category membership is editorial evidence, not a Wikidata edge.
 
-The live worker spaces query starts by 350 ms and shares three slots between inference and queued Action API reads. This limits one worker, not an IP or multiple tabs. The deadline starts after pacing. Cancelling a view detaches the subscriber; other views can share the underlying read. A 429 or 503 pauses that host, using Retry-After when visible and five seconds otherwise. A timeout ends that attempt. Autocomplete separately combines Wikipedia prefix and disambiguation results with Wikidata `wbsearchentities`. REST item search and prefix suggestions have distinct ranking and payloads.
+The live session spaces query starts by 350 ms and shares three slots between inference and queued Action API reads. This limits one session, not an IP or multiple tabs. The deadline starts after pacing. Cancelling a view detaches the subscriber; other views can share the underlying read. A 429 or 503 pauses that host, using Retry-After when visible and five seconds otherwise. A timeout ends that attempt. Autocomplete separately combines Wikipedia prefix and disambiguation results with Wikidata `wbsearchentities`. REST item search and prefix suggestions have distinct ranking and payloads.
 
 Before release, recheck [limits and response codes](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/API), browser preflight with `Api-User-Agent`, and a two-ID query for labels and a known path. Check that an unavailable service still reports gaps through confirmation and export. Offline replays accept historical v1 answers for identical query text; they do not validate v2 coverage. Recording uses the real endpoint and can generate substantial traffic. Do not run it as a routine test.
 

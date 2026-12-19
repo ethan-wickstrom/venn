@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { createClient, type Platform } from './net.ts';
+import { createClient } from './testing.ts';
+import { type Platform } from './net.ts';
 import { categoryMembers, selectResults } from './responses.ts';
 
 const wrong = (value: unknown) => (value instanceof Error ? value.message : value);

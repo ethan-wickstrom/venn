@@ -1,22 +1,11 @@
 // On a fresh dev page: await (await import('/src/lib/fixtures/check-question.ts')).checkQuestion(listPage)
 import { scenes, sceneView } from './scenes.ts';
-import type { FromWorker, ToWorker } from '../contract.ts';
+import { control } from './control.ts';
 import type { Page } from '../page.svelte.ts';
 import { initial } from '../view.ts';
 
 export async function checkQuestion(page: Page, verifyExports?: (partial: boolean) => Promise<void>) {
-	const requests: ToWorker[] = [];
-	const post = Worker.prototype.postMessage;
-	let worker: Worker;
-	Worker.prototype.postMessage = function (this: Worker, message: ToWorker) {
-		worker = this;
-		requests.push(message);
-		performance.mark(`${message.type} ${message.id}`);
-	};
-	const reply = (data: FromWorker) => {
-		performance.mark(`${data.type} ${data.id}`);
-		worker.dispatchEvent(new MessageEvent('message', { data }));
-	};
+	const { requests, reply, restore } = control();
 	const request = () => requests.findLast((m) => m.type === 'session')!.id;
 	const until = async (condition: () => boolean, description: string) => {
 		const start = performance.now();
@@ -57,7 +46,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		await until(() => request() !== interrupted, 'Retried automatically');
 		expectWaiting();
 		const next = sceneView(scenes.answered);
-		if (next.question?.kind !== 'thing') throw new Error('Expected a second subject');
+		if (next.question?._tag !== 'thing') throw new Error('Expected a second subject');
 		const subject = next.question.thing;
 		reply({ type: 'view', id: request(), view: next, done: true });
 		await until(() => !!visible('.asked') && document.querySelector('.asked h2')!.textContent!.includes(subject.label)
@@ -69,7 +58,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		await until(() => !!document.querySelector('.working')?.textContent, 'No pending');
 		expectWaiting();
 		const last = page.commands.at(-1);
-		if (last?.t !== 'answer' || last.thing !== subject.id || last.value !== 'no') throw new Error('Wrong answer recorded');
+		if (last?._tag !== 'answer' || last.thing !== subject.id || last.value !== 'no') throw new Error('Wrong answer recorded');
 		const closing = sceneView(scenes.guessed);
 		closing.status = { ...closing.status, partial: 'list' };
 		const closingId = request();
@@ -77,7 +66,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		await until(() => !!visible('.answers.closing') && !visible('.asked img'), 'Closing question ready');
 		reply({ type: 'view', id: closingId, view: next, done: true });
 		page.answer(next.question, 'yes');
-		if (page.pending || page.view.question?.kind !== 'closing') throw new Error('Reopened an obsolete question');
+		if (page.pending || page.view.question?._tag !== 'closing') throw new Error('Reopened an obsolete question');
 		if (!visible('.warning') || document.querySelector('.guess .sure, .change, .ring[aria-label*="in 10"]')
 			|| /in 10|\bSure\b/.test(document.querySelector('table')!.innerText)) throw new Error('Unqualified partial result');
 		document.querySelector<HTMLButtonElement>('.answers.closing button')!.click();
@@ -125,13 +114,13 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		reply({ type: 'view', id: proposal, view: closing, done: true });
 		await until(() => request() !== proposal, 'Repair during confirmation');
 		const offered = page.view.question;
-		if (offered?.kind !== 'closing') throw new Error('Expected a closing question');
+		if (offered?._tag !== 'closing') throw new Error('Expected a closing question');
 		reply({ type: 'view', id: request(), view: { ...next, status: { ...next.status, partial: 'list' } }, done: true });
 		await new Promise(requestAnimationFrame);
 		if (page.view.question !== offered || !visible('.warning')) throw new Error('Partial repair replaced the proposal');
 		document.querySelector<HTMLButtonElement>('.answers.closing button')!.click();
 		const pick = page.commands.at(-1);
-		if (pick?.t !== 'pick' || pick.list !== offered.list) throw new Error('Confirmed the wrong proposal');
+		if (pick?._tag !== 'pick' || pick.list !== offered.list) throw new Error('Confirmed the wrong proposal');
 		reply({ type: 'view', id: request(), view: { ...next, status: { ...next.status, partial: 'list' } }, done: true });
 		await until(() => !!visible('.asked') && !!visible('.warning') && !visible('.exports'), 'Replacement requires a new answer');
 		page.restart();
@@ -154,6 +143,6 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		reply({ type: 'view', id: request(), view: inconclusive, done: true });
 		await until(() => !!visible('[role=alert]') && !page.pending && !visible('.exports') && !visible('.asked'), 'No usable result after retry');
 	} finally {
-		Worker.prototype.postMessage = post;
+		restore();
 	}
 }

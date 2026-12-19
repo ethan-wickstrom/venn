@@ -1,32 +1,34 @@
+import * as Effect from 'effect/Effect';
 import { describe, expect, it } from 'vitest';
 import { decodeSession, encodeSession } from './address.ts';
-import { createBridge, type Transport } from './bridge.ts';
+import { application } from './application.ts';
 import { answerTo, namedIn, pastOf, revised, subjectOf } from './commands.ts';
 import { arrowStep, cellsOf, combobox, shown, type Event, type State as Box } from './ui/combobox.ts';
 import { mergeRows, showing } from './page/showing.ts';
-import type { Command, FromWorker, Phase, Question, ToWorker, View } from './contract.ts';
+import type { Command, Phase, Question, View } from './contract.ts';
 import type { Fact } from './engine/facts.ts';
 import { fold } from './engine/fold.ts';
-import { createClient, TooSlow, type Platform } from './engine/net.ts';
+import { createClient, observe } from './engine/testing.ts';
+import { TooSlow, type Platform } from './engine/net.ts';
 import { createReader } from './engine/wikidata.ts';
 import { SPARQL } from './engine/wdqs.ts';
 import { tableText, toCsv, toTsv } from './export.ts';
 import { scenes, sceneView } from './fixtures/scenes.ts';
 import { createSession, viewOf } from './fixtures/session.ts';
-import { serve, type Session } from './serve.ts';
+import type { EngineSession as Session } from './engine/index.ts';
 import { announcement, consequence, coverage, display, inTen, nameHead, phrase } from './words.ts';
 
 const every: Command[] = [
-	{ t: 'name', id: 'Q103569', cells: ['Ridley Scott; a: b', '1979'] },
-	{ t: 'name', id: 'Q184843' },
-	{ t: 'unname', id: 'Q184843' },
-	{ t: 'answer', thing: 'Q128518', value: 'unsure' },
-	{ t: 'rule', list: 'director: Ridley Scott|film', value: 'no' },
-	{ t: 'pick', list: 'member of: G20|sovereign state' },
-	{ t: 'missing', id: 'Q1' },
-	{ t: 'drop', id: 'Q2' },
-	{ t: 'column', property: 'P57' },
-	{ t: 'uncolumn', property: 'P57' }
+	{ _tag: 'name', id: 'Q103569', cells: ['Ridley Scott; a: b', '1979'] },
+	{ _tag: 'name', id: 'Q184843' },
+	{ _tag: 'unname', id: 'Q184843' },
+	{ _tag: 'answer', thing: 'Q128518', value: 'unsure' },
+	{ _tag: 'rule', list: 'director: Ridley Scott|film', value: 'no' },
+	{ _tag: 'pick', list: 'member of: G20|sovereign state' },
+	{ _tag: 'missing', id: 'Q1' },
+	{ _tag: 'drop', id: 'Q2' },
+	{ _tag: 'column', property: 'P57' },
+	{ _tag: 'uncolumn', property: 'P57' }
 ];
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -45,14 +47,14 @@ describe('the address', () => {
 });
 
 describe('the commands', () => {
-	const alien: Command = { t: 'name', id: 'Q103569' };
-	const blade: Command = { t: 'name', id: 'Q184843' };
+	const alien: Command = { _tag: 'name', id: 'Q103569' };
+	const blade: Command = { _tag: 'name', id: 'Q184843' };
 	it('name things in the order they were first named, and a thing named again after it was taken back comes last', () => {
 		expect(namedIn([alien, blade, alien])).toEqual(['Q103569', 'Q184843']);
-		expect(namedIn([alien, blade, { t: 'unname', id: 'Q103569' }, { t: 'unname', id: 'Q1' }, alien])).toEqual(['Q184843', 'Q103569']);
+		expect(namedIn([alien, blade, { _tag: 'unname', id: 'Q103569' }, { _tag: 'unname', id: 'Q1' }, alien])).toEqual(['Q184843', 'Q103569']);
 	});
 	it('name the same things wherever the other commands sit', () => {
-		const others = every.filter((command) => command.t !== 'name' && command.t !== 'unname');
+		const others = every.filter((command) => command._tag !== 'name' && command._tag !== 'unname');
 		for (let at = 0; at < 2; at++) expect(namedIn([alien, blade].flatMap((command, index) => (index === at ? [...others, command] : [command])))).toEqual(['Q103569', 'Q184843']);
 	});
 	it('keep a label in the address for every thing and list a command is about', () => {
@@ -62,17 +64,17 @@ describe('the commands', () => {
 	});
 	it('show an answer in the line of past answers under its label, or under its id until the label is known', () => {
 		const past = pastOf(every, { Q128518: 'Gladiator' });
-		expect(past.map((entry) => `${entry.at} ${entry.command.t} ${entry.label}`)).toEqual(['3 answer Gladiator', '4 rule that list', '5 pick that list', '6 missing Q1', '7 drop Q2']);
+		expect(past.map((entry) => `${entry.at} ${entry.command._tag} ${entry.label}`)).toEqual(['3 answer Gladiator', '4 rule that list', '5 pick that list', '6 missing Q1', '7 drop Q2']);
 	});
 	it('turn an answer into the command for the question it answers', () => {
-		const closing: Question = { kind: 'closing', list: 'a', text: 'Is this your whole list?' };
-		expect(answerTo(closing, 'yes')).toEqual({ t: 'pick', list: 'a' });
-		expect(answerTo(closing, 'no')).toEqual({ t: 'rule', list: 'a', value: 'no' });
+		const closing: Question = { _tag: 'closing', list: 'a', text: 'Is this your whole list?' };
+		expect(answerTo(closing, 'yes')).toEqual({ _tag: 'pick', list: 'a' });
+		expect(answerTo(closing, 'no')).toEqual({ _tag: 'rule', list: 'a', value: 'no' });
 		expect(answerTo(closing, 'unsure')).toBeNull();
 	});
 	it('change a past answer in place, take any command back, and refuse to give a value to a command that has none', () => {
-		expect(revised(every, 3, 'yes')?.[3]).toEqual({ t: 'answer', thing: 'Q128518', value: 'yes' });
-		expect(revised(every, 5, null)).toEqual(every.filter((command) => command.t !== 'pick'));
+		expect(revised(every, 3, 'yes')?.[3]).toEqual({ _tag: 'answer', thing: 'Q128518', value: 'yes' });
+		expect(revised(every, 5, null)).toEqual(every.filter((command) => command._tag !== 'pick'));
 		expect(revised(every, 5, 'yes')).toBeNull();
 		expect(revised(every, 99, null)).toBeNull();
 	});
@@ -82,34 +84,34 @@ describe('the engine’s reading of the commands', () => {
 	const alien = 'Q103569';
 	it('takes naming a thing as the last word on it, and otherwise the latest answer about a thing', () => {
 		const { named, evidence } = fold([
-			{ t: 'answer', thing: alien, value: 'no' },
-			{ t: 'name', id: alien },
-			{ t: 'answer', thing: 'Q1', value: 'yes' },
-			{ t: 'drop', id: 'Q1' },
-			{ t: 'missing', id: 'Q2' }
+			{ _tag: 'answer', thing: alien, value: 'no' },
+			{ _tag: 'name', id: alien },
+			{ _tag: 'answer', thing: 'Q1', value: 'yes' },
+			{ _tag: 'drop', id: 'Q1' },
+			{ _tag: 'missing', id: 'Q2' }
 		]);
 		expect(named).toEqual([alien]);
 		expect([...evidence.answers]).toEqual([['Q1', { value: 'no', how: 'drop' }], ['Q2', { value: 'yes', how: 'missing' }]]);
 	});
 	it('keeps "This is my list" until the person says that list is not theirs', () => {
-		const pick: Command = { t: 'pick', list: 'a' };
+		const pick: Command = { _tag: 'pick', list: 'a' };
 		const picked = (...after: Command[]) => fold([pick, ...after]).evidence.picked;
 		expect(picked()).toBe('a');
-		expect(picked({ t: 'rule', list: 'a', value: 'yes' }, { t: 'rule', list: 'b', value: 'no' })).toBe('a');
-		expect(picked({ t: 'rule', list: 'a', value: 'no' })).toBeNull();
-		expect(picked({ t: 'rule', list: 'a', value: 'unsure' })).toBeNull();
-		expect(picked({ t: 'rule', list: 'a', value: 'no' }, pick)).toBe('a');
+		expect(picked({ _tag: 'rule', list: 'a', value: 'yes' }, { _tag: 'rule', list: 'b', value: 'no' })).toBe('a');
+		expect(picked({ _tag: 'rule', list: 'a', value: 'no' })).toBeNull();
+		expect(picked({ _tag: 'rule', list: 'a', value: 'unsure' })).toBeNull();
+		expect(picked({ _tag: 'rule', list: 'a', value: 'no' }, pick)).toBe('a');
 	});
 	it('forgets the details of a thing that is taken back, and counts a column once', () => {
 		const folded = fold([
-			{ t: 'name', id: alien, cells: ['1979'] },
-			{ t: 'unname', id: alien },
-			{ t: 'name', id: alien },
-			{ t: 'column', property: 'P57' },
-			{ t: 'column', property: 'P57' },
-			{ t: 'column', property: 'P577' },
-			{ t: 'uncolumn', property: 'P57' },
-			{ t: 'uncolumn', property: 'P1' }
+			{ _tag: 'name', id: alien, cells: ['1979'] },
+			{ _tag: 'unname', id: alien },
+			{ _tag: 'name', id: alien },
+			{ _tag: 'column', property: 'P57' },
+			{ _tag: 'column', property: 'P57' },
+			{ _tag: 'column', property: 'P577' },
+			{ _tag: 'uncolumn', property: 'P57' },
+			{ _tag: 'uncolumn', property: 'P1' }
 		]);
 		expect([...folded.cellsOf]).toEqual([]);
 		expect(folded.columns).toEqual(['P577']);
@@ -170,9 +172,9 @@ describe('the engine’s requests', () => {
 		const { platform } = scripted((url, _, query) => ({ status: 200, json: query
 			? { results: { bindings: [binding] } }
 			: url.includes('wikipedia.org') ? { query: { pages: [page] } } : { search: [] } }));
-		const reader = createReader(createClient(platform));
-		expect(await reader.searchNames('Io')).toEqual([{ id: 'Q3123', label: 'Io', description: '' }]);
-		const look = (await reader.looks(['Q3123'])).get('Q3123');
+		const reader = createReader(createClient(platform).client);
+		expect(await observe(reader.searchNames('Io'))).toEqual([{ id: 'Q3123', label: 'Io', description: '' }]);
+		const look = (await observe(reader.looks(['Q3123']))).get('Q3123');
 		expect(look?.label).toBe('Io');
 		expect(look).not.toHaveProperty('image');
 	});
@@ -216,42 +218,42 @@ describe('the engine’s requests', () => {
 		const ids = Array.from({ length: 401 }, (_, at) => `Q${at + 1}`);
 		const entity = (id: string) => ({ type: 'uri', value: `http://www.wikidata.org/entity/${id}` });
 		const { platform } = scripted((_, nth) => (nth === 0 ? { status: 200, json: { results: { bindings: [{ x: entity('Q1'), v: entity('Q5') }] } } } : { status: 500 }));
-		const cells = await createReader(createClient(platform)).fill(ids, { shape: 'out', key: ['P31'] });
+		const cells = await observe(createReader(createClient(platform).client).fill(ids, { shape: 'out', key: ['P31'] }));
 		expect([cells.get('Q1')?.map((cell) => cell.value), cells.get('Q2'), cells.has('Q99'), cells.size]).toEqual([['Q5'], [], false, 400]);
 	});
 	it('says which sets of members it could not read, and nothing of a set it read at the second try', async () => {
 		// The query for both sets at once is refused. Asked for alone, the first set is answered and the second is refused again.
 		const part = (whole: string): Fact => ({ kind: 'item', p: 'P361', t: 'P279', v: whole });
 		const { platform } = scripted((_, __, query) => (query.includes('BIND(') || query.includes('wd:Q2 ') ? { status: 500 } : { status: 200, json: { results: { bindings: [{ x: { type: 'uri', value: 'http://www.wikidata.org/entity/Q7' } }] } } }));
-		const { got, gaps } = await createReader(createClient(platform)).membersMany([[part('Q1')], [part('Q2')]], 10);
+		const { got, gaps } = await observe(createReader(createClient(platform).client).membersMany([[part('Q1')], [part('Q2')]], 10));
 		expect([got.members, gaps]).toEqual([[['Q7'], []], [{ what: 'members', of: ['P361/P279*=Q2'] }]]);
 	});
 	it('says what it could not read of fame, counts, ancestors and categories when every service refuses', async () => {
-		const reader = () => createReader(createClient(scripted(() => ({ status: 500 })).platform));
+		const reader = () => createReader(createClient(scripted(() => ({ status: 500 })).platform).client);
 		const director: Fact = { kind: 'item', p: 'P57', t: 'P279', v: 'Q56005' };
-		expect((await reader().fameOf(['Q1', 'Q2'])).gaps).toEqual([{ what: 'fame', of: ['Q1', 'Q2'] }]);
-		expect((await reader().cappedCounts([director], 10, () => true)).gaps).toEqual([{ what: 'counts', of: ['P57/P279*=Q56005'] }]);
-		expect((await reader().ancestorsAll(['Q1'])).gaps.map((gap) => [gap.what, gap.of.at(-1)])).toContainEqual(['ancestors', 'Q1']);
-		expect((await reader().sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']]))).gaps).toEqual([{ what: 'categories', of: ['Io', 'Europa'] }]);
+		expect((await observe(reader().fameOf(['Q1', 'Q2']))).gaps).toEqual([{ what: 'fame', of: ['Q1', 'Q2'] }]);
+		expect((await observe(reader().cappedCounts([director], 10, () => true))).gaps).toEqual([{ what: 'counts', of: ['P57/P279*=Q56005'] }]);
+		expect((await observe(reader().ancestorsAll(['Q1']))).gaps.map((gap) => [gap.what, gap.of.at(-1)])).toContainEqual(['ancestors', 'Q1']);
+		expect((await observe(reader().sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']])))).gaps).toEqual([{ what: 'categories', of: ['Io', 'Europa'] }]);
 	});
 	it('keeps unlinked articles separate from matched identities and transport failures', async () => {
 		const pages = ['Io', 'Europa'].map((title, i) => ({ title, categories: [{ title: 'Category:Galilean moons' }], pageprops: { wikibase_item: `Q${i + 1}` } }));
 		const { platform } = scripted((url) => ({ status: 200, json: { query: { pages: url.includes('categorymembers')
 			? [...pages, { title: 'Galilean moons' }, { title: 'Unlinked' }, { title: 'Alias', pageprops: { wikibase_item: 'Q1' } }] : pages } } }));
-		const reader = createReader(createClient(platform));
-		expect(await reader.sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']]))).toMatchObject({
+		const reader = createReader(createClient(platform).client);
+		expect(await observe(reader.sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']])))).toMatchObject({
 			got: [{ members: ['Q1', 'Q2'], unmatched: 1 }], gaps: []
 		});
 	});
 	it('says which category it could not read the members of', async () => {
 		const inMoons = (title: string) => ({ title, categories: [{ title: 'Category:Galilean moons' }] });
 		const { platform } = scripted((url) => (url.includes('categorymembers') ? { status: 500 } : { status: 200, json: { query: { pages: [inMoons('Io'), inMoons('Europa')] } } }));
-		const read = createReader(createClient(platform));
-		expect(await read.sharedCategories(['Q3123', 'Q3143'], 100, new Map([['Q3123', 'Io'], ['Q3143', 'Europa']]))).toEqual({ got: [], gaps: [{ what: 'categories', of: ['Category:Galilean moons'] }] });
+		const read = createReader(createClient(platform).client);
+		expect(await observe(read.sharedCategories(['Q3123', 'Q3143'], 100, new Map([['Q3123', 'Io'], ['Q3143', 'Europa']])))).toEqual({ got: [], gaps: [{ what: 'categories', of: ['Category:Galilean moons'] }] });
 	});
 	it('reports the missing rules whether the service timed out or refused the query', async () => {
 		const late = Object.assign(new Error('late'), { name: 'TimeoutError' });
-		const rulesWhen = async (reply: Reply) => createReader(createClient(scripted(() => reply).platform)).keptLists([{ p: 'P57', v: 'Q56005' }]);
+		const rulesWhen = async (reply: Reply) => observe(createReader(createClient(scripted(() => reply).platform).client).keptLists([{ p: 'P57', v: 'Q56005' }]));
 		for (const reply of [late, { status: 500 }])
 			expect(await rulesWhen(reply)).toEqual({ got: [], gaps: [{ what: 'rules', of: ['P57=Q56005'] }] });
 	});
@@ -259,91 +261,90 @@ describe('the engine’s requests', () => {
 		// Topic has template (P1424) is about the record. Mass (P2067) is about the thing.
 		const count = (property: string, n: number) => ({ p: { type: 'uri', value: `http://www.wikidata.org/entity/${property}` }, type: { type: 'uri', value: 'http://wikiba.se/ontology#Quantity' }, n: { type: 'literal', value: String(n) } });
 		const { platform } = scripted(() => ({ status: 200, json: { results: { bindings: [count('P1424', 4), count('P2067', 3)] } } }));
-		expect(await createReader(createClient(platform)).commonProperties(['Q3123', 'Q3143', 'Q3169', 'Q3134'])).toEqual([{ p: 'P2067', n: 3, kind: 'amount' }]);
+		expect(await observe(createReader(createClient(platform).client).commonProperties(['Q3123', 'Q3143', 'Q3169', 'Q3134']))).toEqual([{ p: 'P2067', n: 3, kind: 'amount' }]);
 	});
 });
 
-describe('the bridge', () => {
-	function fake({ starts = true } = {}) {
-		const sent: ToWorker[] = [];
-		const ran: ToWorker[] = [];
-		let reply: (message: FromWorker) => void = () => {};
-		let fail = () => {};
-		const transport: Transport = {
-			spawn(receive, failed) {
-				if (!starts) throw new Error('workers are forbidden here');
-				reply = receive;
-				fail = failed;
-				return { post: (message) => sent.push(message), stop: () => {} };
-			},
-			local: async () => async (message, post) => {
-				ran.push(message);
-				reply = post;
-			}
-		};
-		return { bridge: createBridge(transport), sent, ran, reply: (message: FromWorker) => reply(message), fail: () => fail() };
+describe('the page program', () => {
+	function open(session: Session) {
+		const { program, connection } = application(Effect.succeed(session));
+		const ended = observe(program);
+		return { ...connection, async stop() { connection.close(); await ended; } };
 	}
 
-	it('tells the engine to stop a request that a newer one of its kind replaced, and never a request of another kind', () => {
-		const { bridge, sent } = fake();
-		bridge.session([], () => {}, () => {});
-		bridge.preview([], () => {});
-		bridge.search('al', [], () => {}, () => {});
-		expect(sent.map((message) => message.type)).toEqual(['session', 'session', 'search']);
-		bridge.session([], () => {}, () => {});
-		bridge.cancel('preview');
-		bridge.cancel('preview');
-		expect(sent.slice(3)).toEqual([{ type: 'cancel', id: sent[0]!.id }, { type: 'session', id: 4, commands: [] }, { type: 'cancel', id: sent[1]!.id }]);
-	});
-	it('drops a reply to a request that a newer one of its kind replaced, and keeps the kinds apart', () => {
-		const { bridge, sent, reply } = fake();
+	it('delivers reading immediately, marks only the last view final and gives previews just that view', async () => {
+		const reading: View = { ...view('Reading'), status: { phase: 'reading', note: 'Reading' } };
 		const seen: string[] = [];
-		bridge.session([], (shown) => seen.push(`first ${shown.status.note}`), () => {});
-		bridge.search('al', [], (items) => seen.push(`${items.length} suggestions`), () => {});
-		bridge.session([], (shown, done) => seen.push(`second ${shown.status.note}${done ? ', done' : ''}`), () => {});
-		const [first, search, second] = sent.filter((message) => message.type !== 'cancel').map((message) => message.id);
-		reply({ type: 'view', id: first!, view: view('stale'), done: true });
-		reply({ type: 'view', id: second!, view: view('reading'), done: false });
-		reply({ type: 'suggestions', id: search!, items: [] });
-		reply({ type: 'view', id: second!, view: view('asking'), done: true });
-		reply({ type: 'view', id: second!, view: view('late'), done: true });
-		expect(seen).toEqual(['second reading', '0 suggestions', 'second asking, done']);
+		const final = Promise.withResolvers<void>();
+		const preview = Promise.withResolvers<string>();
+		const app = open({ search: () => Effect.succeed([]), run: (_, retry, emit) => Effect.gen(function*() {
+			yield* emit(reading);
+			if (retry) expect(seen).toEqual(['Reading false']);
+			yield* emit(view('First'));
+			yield* emit(view('Last'));
+		}) });
+		try {
+			app.session([], (shown, done) => {
+				seen.push(`${shown.status.note} ${done}`);
+				if (done) final.resolve();
+			}, final.reject, true);
+			app.preview([], shown => preview.resolve(shown.status.note));
+			await final.promise;
+			expect(await preview.promise).toBe('Last');
+			expect(seen).toEqual(['Reading false', 'First false', 'Last true']);
+		} finally { await app.stop(); }
 	});
-	it('gives a preview only its final view, and nothing once it is cancelled', () => {
-		const { bridge, sent, reply } = fake();
-		const seen: string[] = [];
-		bridge.preview([], (shown) => seen.push(shown.status.note));
-		reply({ type: 'view', id: sent[0]!.id, view: view('early'), done: false });
-		reply({ type: 'view', id: sent[0]!.id, view: view('final'), done: true });
-		bridge.preview([], (shown) => seen.push(shown.status.note));
-		bridge.cancel('preview');
-		reply({ type: 'view', id: sent[1]!.id, view: view('cancelled'), done: true });
-		expect(seen).toEqual(['final']);
-	});
-	it('runs the engine on the page when the worker cannot start, or fails before it has answered, and asks again', async () => {
-		const forbidden = fake({ starts: false });
-		forbidden.bridge.session([], () => {}, () => {});
-		await settle();
-		expect(forbidden.ran.map((message) => message.type)).toEqual(['session']);
 
-		const failing = fake();
+	it('keeps search independent when a session is replaced and a preview is cancelled', async () => {
+		const app = open(createSession({ pace: 0 }));
 		const seen: string[] = [];
-		failing.bridge.session([], (shown) => seen.push(shown.status.note), () => {});
-		failing.bridge.search('al', [], () => seen.push('suggestions'), () => {});
-		failing.fail();
-		await settle();
-		expect(failing.ran.map((message) => message.id)).toEqual(failing.sent.map((message) => message.id));
-		failing.reply({ type: 'view', id: failing.ran[0]!.id, view: view('from the page'), done: true });
-		expect(seen).toEqual(['from the page']);
+		const final = Promise.withResolvers<void>();
+		const search = Promise.withResolvers<unknown>();
+		try {
+			app.session([], () => seen.push('stale'), final.reject);
+			app.preview([], () => seen.push('preview'));
+			app.search('Ali', ['Q184843'], items => search.resolve(items[0]), search.reject);
+			app.session(scenes.asking.commands, (shown, done) => {
+				if (done) { seen.push(shown.status.phase); final.resolve(); }
+			}, final.reject);
+			app.cancel('preview');
+			await final.promise;
+			expect(await search.promise).toMatchObject({ label: 'Alien', shared: ['directed by Ridley Scott', 'made in the United States'] });
+			expect(seen).toEqual(['asking']);
+		} finally { await app.stop(); }
 	});
-	it('stays with a worker that has answered once, even when it reports an error later', async () => {
-		const { bridge, sent, ran, reply, fail } = fake();
-		bridge.session([], () => {}, () => {});
-		reply({ type: 'view', id: sent[0]!.id, view: view('asking'), done: true });
-		bridge.session([], () => {}, () => {});
-		fail();
+
+	it.each(['cancel', 'replace', 'close'])('interrupts an active request on %s and ignores late completion', async action => {
+		const started = Promise.withResolvers<AbortSignal>();
+		const gate = Promise.withResolvers<void>();
+		const seen: string[] = [];
+		const app = open({ search: () => Effect.succeed([]), run: (_, retry, emit) => Effect.gen(function*() {
+			if (!retry) yield* Effect.promise(signal => { started.resolve(signal); return gate.promise; });
+			yield* emit(view(retry ? 'replacement' : 'stale'));
+		}) });
+		const receive = (shown: View) => seen.push(shown.status.note);
+		app.session([], receive, message => seen.push(message));
+		const signal = await started.promise;
+		if (action === 'close') await app.stop();
+		else if (action === 'cancel') app.cancel('session');
+		else app.session([], receive, message => seen.push(message), true);
+		await new Promise<void>(resolve => signal.aborted ? resolve() : signal.addEventListener('abort', () => resolve()));
+		gate.resolve();
 		await settle();
-		expect(ran).toEqual([]);
+		await app.stop();
+		expect(seen).toEqual(action === 'replace' ? ['replacement'] : []);
+	});
+
+	it('reports a defect without losing the next request', async () => {
+		const app = open({ search: () => Effect.succeed([]), run: (_, retry, emit) => retry ? emit(view('Ready')) : Effect.die(new Error('No service answered.')) });
+		const failure = Promise.withResolvers<string>();
+		const ready = Promise.withResolvers<string>();
+		try {
+			app.session([], failure.reject, failure.resolve);
+			expect(await failure.promise).toBe('No service answered.');
+			app.session([], shown => ready.resolve(shown.status.note), ready.reject, true);
+			expect(await ready.promise).toBe('Ready');
+		} finally { await app.stop(); }
 	});
 });
 
@@ -354,7 +355,7 @@ describe('the fixtures', () => {
 		expect([...phases].sort()).toEqual(
 			(['asking', 'empty', 'error', 'guessed', 'naming', 'nothing', 'reading'] satisfies Phase[]).sort()
 		);
-		expect(new Set(views.map((view) => view.question?.kind ?? 'none'))).toEqual(
+		expect(new Set(views.map((view) => view.question?._tag ?? 'none'))).toEqual(
 			new Set(['thing', 'rule', 'closing', 'none'])
 		);
 		const rows = views.flatMap((view) => view.table.rows);
@@ -408,68 +409,6 @@ describe('the table rows', () => {
 	});
 });
 
-describe('the protocol', () => {
-	it('delivers reading progress before the next network response', async () => {
-		const posted: FromWorker[] = [];
-		const reading: View = { ...view('Reading'), status: { phase: 'reading', note: 'Reading' } };
-		const session: Session = { search: () => [], async *run() {
-			yield reading;
-			expect(posted).toEqual([{ type: 'view', id: 1, view: reading, done: false }]);
-			yield view('Ready');
-		} };
-		await serve(session)({ type: 'session', id: 1, commands: [] }, (message) => posted.push(message));
-		expect(posted.at(-1)).toMatchObject({ type: 'view', done: true });
-	});
-	it('marks only the last view of a session as done and echoes the request id', async () => {
-		const posted: FromWorker[] = [];
-		await serve(createSession({ pace: 0 }))({ type: 'session', id: 7, commands: scenes.asking!.commands }, (m) => posted.push(m));
-		const views = posted.filter((message) => message.type === 'view');
-		expect(views.length).toBeGreaterThan(1);
-		expect(views.map((message) => message.done)).toEqual([...views.slice(1).map(() => false), true]);
-		expect(posted.every((message) => message.id === 7)).toBe(true);
-		expect((views.at(-1)!.view as View).status.phase).toBe('asking');
-	});
-	it('ranks a suggestion that shares a fact first and says which fact', async () => {
-		const posted: FromWorker[] = [];
-		await serve(createSession({ pace: 0 }))({ type: 'search', id: 1, text: 'Ali', named: ['Q184843'] }, (m) => posted.push(m));
-		const reply = posted[0]!;
-		expect(reply.type === 'suggestions' && reply.items[0]).toMatchObject({ label: 'Alien', shared: ['directed by Ridley Scott', 'made in the United States'] });
-	});
-	it('posts nothing more for a cancelled run, whether or not the engine stops it, while another run goes on', async () => {
-		for (const obeys of [true, false]) {
-			const posted: string[] = [];
-			const stops: AbortSignal[] = [];
-			let open = () => {};
-			const gate = new Promise<void>((go) => (open = go));
-			const slow: Session = {
-				async *run(_commands, stop) {
-					stops.push(stop);
-					yield view('first');
-					await gate;
-					if (obeys && stop.aborted) return;
-					yield view('second');
-				},
-				search: () => []
-			};
-			const reply = serve(slow);
-			const post = (m: FromWorker) => posted.push(`${m.id} ${m.type === 'view' ? `${m.view.status.note}${m.done ? ', done' : ''}` : m.type}`);
-			const runs = [1, 2].map((id) => reply({ type: 'session', id, commands: [] }, post));
-			await settle();
-			await reply({ type: 'cancel', id: 1 }, post);
-			open();
-			await Promise.all(runs);
-			expect(stops.map((stop) => stop.aborted)).toEqual([true, false]);
-			expect(posted).toEqual(['2 first', '2 second, done']);
-		}
-	});
-	it('turns a throwing engine into an error message', async () => {
-		const posted: FromWorker[] = [];
-		const broken = { run: () => Promise.reject(new Error('No service answered.')), search: () => [] };
-		await serve(broken)({ type: 'session', id: 3, commands: [] }, (m) => posted.push(m));
-		expect(posted).toEqual([{ type: 'error', id: 3, message: 'No service answered.' }]);
-	});
-});
-
 describe('the words', () => {
 	it('never round an uncertain chance to certain', () => {
 		expect(inTen(0.996)).toBe('more than 9 in 10');
@@ -478,7 +417,7 @@ describe('the words', () => {
 	});
 	it('announces known omissions even after confirmation, without presenting model scores as odds', () => {
 		const view = sceneView(scenes.picked!);
-		const text = announcement({ ...view, status: { ...view.status, limit: { kind: 'unmatched', articles: 2 } } });
+		const text = announcement({ ...view, status: { ...view.status, limit: { _tag: 'unmatched', articles: 2 } } });
 		expect(text).toContain('2 Wikipedia articles');
 		expect(text).not.toMatch(/in 10|Your list is/);
 	});
@@ -534,13 +473,13 @@ describe('the export', () => {
 	});
 	it('reports a limited sample separately from a failed read', () => {
 		const view = sceneView(scenes.small!);
-		const { rows } = tableText({ ...view, status: { ...view.status, limit: { kind: 'sample', loaded: 3, total: 90 } } });
+		const { rows } = tableText({ ...view, status: { ...view.status, limit: { _tag: 'sample', loaded: 3, total: 90 } } });
 		expect(rows[0]?.at(-2)).toBe('Sample: 3/90');
 	});
 	it('keeps omitted rows, uncertain membership and unmatched articles distinct in one cell', () => {
 		const view = sceneView(scenes.small!);
 		const { rows } = tableText({ ...view, table: { ...view.table, more: 12 },
-			status: { ...view.status, partial: 'membership', limit: { kind: 'unmatched', articles: 2 } } });
+			status: { ...view.status, partial: 'membership', limit: { _tag: 'unmatched', articles: 2 } } });
 		expect(rows[0]?.at(-2)).toBe('Omitted: 12 rows; Unmatched: 2; I couldn’t check whether every example fits this list.');
 	});
 	it('drops only the repaired checks from the visible warning and export', () => {

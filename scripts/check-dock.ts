@@ -75,7 +75,7 @@ function confirmation() {
 	run('mouse', 'down');
 	run('mouse', 'up');
 	run('wait', '500');
-	check(evaluate(`!recovery.errors.length && recovery.requests.length === 4 && listPage.commands.at(-1).t === 'pick'
+	check(evaluate(`!recovery.errors.length && recovery.requests.length === 4 && listPage.commands.at(-1)._tag === 'pick'
 		&& listPage.commands.at(-1).list === 'P361/P279*=Q3203' && !!document.querySelector('.ask.done')
 		&& !document.querySelector('.closing') && !document.documentElement.style.getPropertyValue('--stuck-bottom')`), 'Original center did not confirm and undock the selected list');
 }
@@ -91,7 +91,7 @@ try {
 			evaluate(`import('/src/lib/fixtures/scenes.ts').then(({ scenes, sceneView }) => {
 				const scene = scenes.asking, view = sceneView(scene);
 				if (${height === 640 || width === 820}) view.question.thing.label = 'The Assassination of Jesse James by the Coward Robert Ford';
-				listPage.start({t:'scene', commands:scene.commands, labels:{}, view});
+				listPage.start({_tag:'scene', commands:scene.commands, labels:{}, view});
 				return true;
 			})`);
 			run('wait', '.showmore');

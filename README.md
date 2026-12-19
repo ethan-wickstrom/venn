@@ -1,6 +1,6 @@
 # Guess a list
 
-Name two things and answer questions about what belongs with them. A worker compares Wikidata sets and Wikipedia categories, then suggests a list you can edit and export. Counts and suggestions depend on the available records and query limits.
+Name two things and answer questions about what belongs with them. The page compares Wikidata sets and Wikipedia categories, then suggests a list you can edit and export. Counts and suggestions depend on the available records and query limits.
 
 ## Run it
 
@@ -25,9 +25,9 @@ See the [release checklist](RELEASE.md) for clean builds, source credits, live c
 - `src/lib/machine.ts` is the shape every stateful part has: a state machine written as data, with a first state and one pure function, `step(state, event)`, that returns the next state and the effects it asks for. `actor` runs one, an event at a time. `machine.svelte.ts` makes its state reactive.
 - `src/lib/page/` holds the page's three machines: `session.ts` (the commands, their labels, Start over and its undo), `showing.ts` (the View on the page and the run that will replace it) and `peek.ts` (the look at a list a person points at). None imports another, and none performs an effect. A test holds every machine to that.
 - `src/lib/page.svelte.ts` is the one place that knows all three. It turns what a person does into events, carries one machine's effects to another (a changed session is written to the address and asked of the engine; a shown View teaches the session its labels), and reaches the engine and the address only through the two parameters it is made with.
-- `src/lib/browser.ts` holds the page's effects on the browser: the engine's worker, the address bar, the clipboard and a saved file. `src/routes/+page.svelte` is the one place that imports them and hands them on.
-- `src/lib/source.ts` names the engine the page runs and gives it its platform (`fetch`, the clock, a pause). A normal build runs `./engine/index.ts`. A build made with `VITE_FIXTURES=1` runs the stand-in in `src/lib/fixtures/`.
-- `src/lib/worker.ts` runs the engine in a Web Worker. `src/lib/bridge.ts` is the page's side of it: it takes a transport as a parameter, tells the engine to stop a request that a newer one of its kind replaced, and drops stale replies. `src/lib/serve.ts` is the protocol itself, with no Worker in it, so it is tested directly and also runs on the page when a host forbids workers.
+- `src/lib/browser.ts` connects the page to the engine, address bar, clipboard and file downloads.
+- `src/lib/start.ts` runs one scoped Effect program on the page. It loads `engine/index.ts` and the title data, or `fixtures/session.ts` when built with `VITE_FIXTURES=1`.
+- `src/lib/application.ts` replaces stale subscriptions separately for search, preview and the current list. Reads shared across views belong to the page. Closing the connection interrupts the program and releases its resources.
 - `src/lib/address.ts` reads and writes the session in the address.
 - `src/lib/ui/` holds the components. A component with more state than a flag keeps it in a machine beside it (`combobox.ts`, `question.ts`, `work.ts`, `notice.ts`) and carries out that machine's effects itself: its timers, focus and scrolling. What leaves the page (the clipboard, a saved file, the live region) comes in as the `outside` prop. Each animated one starts with a storyboard comment and its timing and element constants. `storyboard.ts` holds the timing of one answer, which several components share.
 - `src/app.css` defines the dark palette, type scale, weights, shadows, corner radii and motion curves. `src/routes/+layout.svelte` loads Host Grotesk and Geist Mono for the `--sans` and `--mono` font stacks.

@@ -13,8 +13,7 @@ export default defineConfig({
 			adapter: adapter()
 		})
 	],
-	worker: { format: 'es' },
-	// The lazy worker can otherwise trigger a second optimization and reload an in-progress session.
+	// Discover the lazy engine's dependencies before a session starts.
 	optimizeDeps: { include: ['effect/Effect', 'effect/Schema'] },
 	build: { license: { fileName: 'notices.json' } },
 	server: { watch: { ignored: ['**/.amp/**'] } },

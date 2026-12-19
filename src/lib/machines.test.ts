@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { decodeSession } from './address.ts';
-import type { Bridge } from './bridge.ts';
+import type { Connection } from './application.ts';
 import { Live } from './machine.svelte.ts';
 import { actor, replay, type Machine } from './machine.ts';
 import { notice } from './ui/notice.ts';
@@ -77,12 +77,12 @@ describe('the session', () => {
 	const play = (events: SessionEvent[], from = session.initial) => events.reduce((state, event) => session.step(state, event)[0], from);
 	const named: SessionEvent[] = [
 		{ _tag: 'named', thing: thing('Q1', 'Io (moon)'), cells: ['1610'] },
-		{ _tag: 'did', command: { t: 'answer', thing: 'Q2', value: 'no' }, label: 'Europa' }
+		{ _tag: 'did', command: { _tag: 'answer', thing: 'Q2', value: 'no' }, label: 'Europa' }
 	];
 
 	it('reports every change with the commands and only the labels they still use', () => {
 		const state = play(named);
-		expect(state.commands).toEqual([{ t: 'name', id: 'Q1', cells: ['1610'] }, { t: 'answer', thing: 'Q2', value: 'no' }]);
+		expect(state.commands).toEqual([{ _tag: 'name', id: 'Q1', cells: ['1610'] }, { _tag: 'answer', thing: 'Q2', value: 'no' }]);
 		const [after, effects] = session.step(state, { _tag: 'revised', at: 1, value: null });
 		expect(effects).toEqual([{ _tag: 'changed', commands: after.commands, labels: { Q1: 'Io' } }]);
 		expect(after.labels).toEqual({ Q1: 'Io', Q2: 'Europa' });
@@ -112,7 +112,7 @@ describe('the session', () => {
 		expect(session.step(state, { _tag: 'detailed', id: 'Q1', text: '  ' })).toEqual([state, []]);
 		expect(session.step(state, { _tag: 'revised', at: 0, value: 'yes' })).toEqual([state, []]);
 		expect(session.step(state, { _tag: 'revised', at: 7, value: null })).toEqual([state, []]);
-		expect(play([{ _tag: 'detailed', id: 'Q1', text: ' Galileo ' }], state).commands[0]).toEqual({ t: 'name', id: 'Q1', cells: ['1610', 'Galileo'] });
+		expect(play([{ _tag: 'detailed', id: 'Q1', text: ' Galileo ' }], state).commands[0]).toEqual({ _tag: 'name', id: 'Q1', cells: ['1610', 'Galileo'] });
 	});
 });
 
@@ -211,7 +211,7 @@ describe('the showing', () => {
 		expect([bare.view, bare.work, bare.beat]).toEqual([reading, { _tag: 'running', progress: null }, 0]);
 	});
 	it('says a run failed over the table it has, and asks nothing', () => {
-		const state = play([asked, { _tag: 'failed', message: 'No service answered.' }], { ...shown, view: { ...first, question: { kind: 'closing', list: 'films', text: '' } } });
+		const state = play([asked, { _tag: 'failed', message: 'No service answered.' }], { ...shown, view: { ...first, question: { _tag: 'closing', list: 'films', text: '' } } });
 		expect([state.view.status, state.view.question, state.view.table, state.work]).toEqual([{ phase: 'error', note: 'No service answered.' }, null, first.table, { _tag: 'idle' }]);
 	});
 	it('ignores what a run sends after the run was dropped', () => {
@@ -266,7 +266,7 @@ describe('the page', () => {
 		const runs: Run[] = [];
 		const previews: { commands: Command[]; view: (view: View) => void }[] = [];
 		const log: string[] = [];
-		const bridge: Bridge = {
+		const connection: Connection = {
 			session: (commands, view, error) => void runs.push({ commands, view, error }),
 			preview: (commands, view) => void (previews.push({ commands, view }), log.push('preview')),
 			cancel: (kind) => void log.push(`cancel ${kind}`),
@@ -276,7 +276,7 @@ describe('the page', () => {
 		const written: string[] = [];
 		const address: Address = { read: () => fragment, write: (next) => void written.push(next), href: () => `https://example.org/#${written.at(-1) ?? fragment}` };
 		let connected = 0;
-		const page = new Page(() => (connected++, bridge), address);
+		const page = new Page(() => (connected++, connection), address);
 		return { page, runs, previews, log, written, connected: () => connected };
 	}
 	const io = thing('Q1', 'Io (moon)');
@@ -288,7 +288,7 @@ describe('the page', () => {
 		named: [thing('Q1', 'Io')],
 		lists,
 		guess: 'moons',
-		question: { kind: 'closing', list: 'moons', text: 'Is this your whole list?' }
+		question: { _tag: 'closing', list: 'moons', text: 'Is this your whole list?' }
 	});
 
 	it('stays pending through an inline retry failure and cancels a scheduled retry on stop', () => {
@@ -340,7 +340,7 @@ describe('the page', () => {
 	it('writes each change to the address, asks the engine, and shows the View that comes back', () => {
 		const { page, runs, written } = world();
 		page.name(io, ['1610']);
-		expect(written.map(decodeSession)).toEqual([{ commands: [{ t: 'name', id: 'Q1', cells: ['1610'] }], labels: { Q1: 'Io' } }]);
+		expect(written.map(decodeSession)).toEqual([{ commands: [{ _tag: 'name', id: 'Q1', cells: ['1610'] }], labels: { Q1: 'Io' } }]);
 		expect(runs.map((run) => run.commands)).toEqual([page.commands]);
 		expect([page.pending, page.named.map((named) => named.label), page.beat]).toEqual([true, ['Io'], 0]);
 		runs[0]!.view(asking, true);
@@ -354,11 +354,11 @@ describe('the page', () => {
 		page.answer(page.view.question, 'yes');
 		expect(runs).toHaveLength(1);
 		runs[0]!.view(asking, true);
-		page.answer({ kind: 'closing', list: 'previous', text: 'Old question' }, 'yes');
+		page.answer({ _tag: 'closing', list: 'previous', text: 'Old question' }, 'yes');
 		page.answer(page.view.question, 'unsure');
 		expect(runs).toHaveLength(1);
 		page.answer(page.view.question, 'no');
-		expect(page.past).toEqual([{ at: 1, command: { t: 'rule', list: 'moons', value: 'no' }, label: 'Moons of Jupiter' }]);
+		expect(page.past).toEqual([{ at: 1, command: { _tag: 'rule', list: 'moons', value: 'no' }, label: 'Moons of Jupiter' }]);
 		page.answer(page.view.question, 'yes');
 		expect(runs).toHaveLength(2);
 	});
@@ -371,7 +371,7 @@ describe('the page', () => {
 		expect([page.view, page.rows, page.commands, page.pending]).toEqual([emptyView, [], [], false]);
 		expect(decodeSession(written.at(-1)!)).toEqual({ commands: [], labels: {} });
 		page.undoRestart();
-		expect(runs.at(-1)!.commands).toEqual([{ t: 'name', id: 'Q1' }]);
+		expect(runs.at(-1)!.commands).toEqual([{ _tag: 'name', id: 'Q1' }]);
 		expect(page.restarted).toBeNull();
 	});
 	it('previews the list a person points at, and drops the preview when the session changes', () => {
@@ -381,7 +381,7 @@ describe('the page', () => {
 		page.peek('moons');
 		expect(previews).toEqual([]);
 		page.peek('galilean');
-		expect(previews[0]!.commands).toEqual([...page.commands, { t: 'rule', list: 'galilean', value: 'yes' }]);
+		expect(previews[0]!.commands).toEqual([...page.commands, { _tag: 'rule', list: 'galilean', value: 'yes' }]);
 		expect(page.preview).toBeNull();
 		previews[0]!.view(viewOf([row('Q1', 'yours'), row('Q7', 'sure')]));
 		expect(page.preview).toMatchObject({ list: 'galilean', size: 4, ids: new Set(['Q1', 'Q7']) });
@@ -392,13 +392,13 @@ describe('the page', () => {
 	});
 	it('opens a session by asking the engine without writing the address, and a scene without the engine', () => {
 		const opened = world();
-		opened.page.start({ _tag: 'session', commands: [{ t: 'name', id: 'Q1' }], labels: { Q1: 'Io' } });
+		opened.page.start({ _tag: 'session', commands: [{ _tag: 'name', id: 'Q1' }], labels: { Q1: 'Io' } });
 		expect([opened.runs.length, opened.written, opened.page.named[0]?.label]).toEqual([1, [], 'Io']);
 		const blank = world();
 		blank.page.start({ _tag: 'session', commands: [], labels: {} });
 		expect([blank.connected(), blank.page.view, blank.page.beat]).toEqual([0, emptyView, 0]);
 		const scene = world();
-		scene.page.start({ _tag: 'scene', commands: [{ t: 'name', id: 'Q1' }], labels: {}, view: asking });
+		scene.page.start({ _tag: 'scene', commands: [{ _tag: 'name', id: 'Q1' }], labels: {}, view: asking });
 		scene.page.peek('galilean');
 		expect([scene.connected(), scene.page.view, scene.page.pending, scene.page.beat]).toEqual([0, asking, false, 1]);
 		const unread = world();
@@ -411,7 +411,7 @@ describe('the page', () => {
 
 describe('the question card', () => {
 	const card = questionCard({ questionIn: 120, working: 400 });
-	const asked = (text: string): Question => ({ kind: 'closing', list: 'list', text });
+	const asked = (text: string): Question => ({ _tag: 'closing', list: 'list', text });
 	const [q1, q2, q3] = [asked('first'), asked('second'), asked('third')];
 	let state: CardState;
 	let effects: readonly CardEffect[];

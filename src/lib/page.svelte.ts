@@ -5,7 +5,7 @@
 
 import * as Match from 'effect/Match';
 import { encodeSession, type Opening } from './address.ts';
-import type { Bridge } from './bridge.ts';
+import type { Connection } from './application.ts';
 import { answerTo, askedIn, namedIn, pastOf } from './commands.ts';
 import { Live } from './machine.svelte.ts';
 import { peek } from './page/peek.ts';
@@ -26,9 +26,9 @@ export class Page {
 	/** The answer the person is pointing at, so the drawing can preview what it would do. */
 	aim = $state<'yes' | 'no' | null>(null);
 
-	readonly #connect: () => Bridge;
+	readonly #connect: () => Connection;
 	readonly #address: Address;
-	#bridge: Bridge | undefined;
+	#connection: Connection | undefined;
 	#repairTimer: ReturnType<typeof setTimeout> | undefined;
 	#repairAttempted = false;
 	recovered = $state(false);
@@ -63,7 +63,7 @@ export class Page {
 				);
 			}),
 			Match.tag('cancel', () => {
-				this.#bridge?.cancel('session');
+				this.#connection?.cancel('session');
 			}),
 			Match.tag('showed', (effect) => {
 				this.#session.send({ _tag: 'learned', labels: labelsIn(effect.view, effect.before), things: effect.view.named });
@@ -88,14 +88,14 @@ export class Page {
 				this.#engine().preview(effect.ask, (view) => send({ _tag: 'previewed', list: effect.list, ids: new Set(view.table.rows.map((row) => row.id)) }));
 			}),
 			Match.tag('cancel', () => {
-				this.#bridge?.cancel('preview');
+				this.#connection?.cancel('preview');
 			}),
 			Match.exhaustive
 		);
 	});
 
 	/** `connect` reaches the engine and is called when the first request goes out. */
-	constructor(connect: () => Bridge, address: Address) {
+	constructor(connect: () => Connection, address: Address) {
 		this.#connect = connect;
 		this.#address = address;
 	}
@@ -171,7 +171,8 @@ export class Page {
 	}
 	stop(): void {
 		clearTimeout(this.#repairTimer);
-		this.#bridge?.close();
+		this.#connection?.close();
+		this.#connection = undefined;
 	}
 
 	name(thing: Thing, cells: string[]): void {
@@ -182,26 +183,26 @@ export class Page {
 		this.#session.send({ _tag: 'began', things });
 	}
 	unname(id: ItemId): void {
-		this.#do({ t: 'unname', id });
+		this.#do({ _tag: 'unname', id });
 	}
 	answer(question: Question | null, value: Answer): void {
 		if (!question || question !== this.view.question || this.pending) return;
 		const command = answerTo(question, value);
 		if (!command) return;
 		const label = Match.value(question).pipe(
-			Match.discriminator('kind')('thing', ({ thing }) => thing.label),
-			Match.discriminator('kind')('rule', 'closing', ({ list }) => this.#titleOf(list)),
+			Match.tag('thing', ({ thing }) => thing.label),
+			Match.tag('rule', 'closing', ({ list }) => this.#titleOf(list)),
 			Match.exhaustive
 		);
 		this.#do(command, label);
 	}
 	/** "This is my list." */
 	pick(list: ListKey): void {
-		this.#do({ t: 'pick', list }, this.#titleOf(list));
+		this.#do({ _tag: 'pick', list }, this.#titleOf(list));
 	}
 	/** Pressing another list makes it the guess, and the questions go on from there. */
 	lean(list: ListKey): void {
-		this.#do({ t: 'rule', list, value: 'yes' }, this.#titleOf(list));
+		this.#do({ _tag: 'rule', list, value: 'yes' }, this.#titleOf(list));
 	}
 	/** "On my list" on a row counts as Yes for that thing. */
 	confirm(row: Thing): void {
@@ -212,16 +213,16 @@ export class Page {
 		this.#session.send({ _tag: 'detailed', id, text });
 	}
 	drop(row: Thing): void {
-		this.#do({ t: 'drop', id: row.id }, row.label);
+		this.#do({ _tag: 'drop', id: row.id }, row.label);
 	}
 	undrop(id: ItemId): void {
 		this.#session.send({ _tag: 'undropped', id });
 	}
 	column(property: PropertyId): void {
-		this.#do({ t: 'column', property });
+		this.#do({ _tag: 'column', property });
 	}
 	uncolumn(property: PropertyId): void {
-		this.#do({ t: 'uncolumn', property });
+		this.#do({ _tag: 'uncolumn', property });
 	}
 	/** Changes a past answer in place, or takes the command back when `value` is null. */
 	revise(at: number, value: Answer | null): void {
@@ -255,7 +256,7 @@ export class Page {
 		if (this.#showing.state.work._tag === 'frozen') return;
 		if (list === null || list === this.view.guess) return this.#peek.send({ _tag: 'left' });
 		const size = this.view.lists.find((entry) => entry.key === list)?.size ?? 0;
-		this.#peek.send({ _tag: 'pointed', list, size, ask: [...this.commands, { t: 'rule', list, value: 'yes' }] });
+		this.#peek.send({ _tag: 'pointed', list, size, ask: [...this.commands, { _tag: 'rule', list, value: 'yes' }] });
 	}
 
 	/** Removes the rows that have finished folding. */
@@ -269,8 +270,8 @@ export class Page {
 	#titleOf(key: ListKey): string | undefined {
 		return this.view.lists.find((entry) => entry.key === key)?.title;
 	}
-	#engine(): Bridge {
-		return (this.#bridge ??= this.#connect());
+	#engine(): Connection {
+		return (this.#connection ??= this.#connect());
 	}
 	#run(commands: Command[], retry = false): void {
 		clearTimeout(this.#repairTimer);
@@ -279,7 +280,7 @@ export class Page {
 		const ids = namedIn(commands);
 		const replace = ids.length !== this.view.named.length || ids.some((id, i) => this.view.named[i]?.id !== id);
 		if (retry || replace || !commands.length) this.#repairAttempted = retry;
-		if (!commands.length && !this.pending) this.#bridge?.cancel('session');
+		if (!commands.length && !this.pending) this.#connection?.cancel('session');
 		this.#showing.send(commands.length === 0 ? { _tag: 'cleared' } : { _tag: 'asked', ask: { commands, retry }, replace });
 	}
 }

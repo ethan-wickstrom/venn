@@ -1,5 +1,6 @@
 /** A Wikidata item id, e.g. "Q103569". */
 export type ItemId = `Q${number}`;
+export const isItem = (text: string | undefined): text is ItemId => text !== undefined && /^Q[1-9]\d*$/.test(text);
 
 /** A Wikidata property id, e.g. "P57". */
 export type PropertyId = `P${number}`;
@@ -11,15 +12,15 @@ export type Answer = 'yes' | 'no' | 'unsure';
 
 /** What the person did, in order. The session is exactly this array. */
 export type Command =
-	| { t: 'name'; id: ItemId; cells?: string[] } // named a thing, with any details typed beside it, e.g. ["1979"]
-	| { t: 'unname'; id: ItemId } // removed a named thing
-	| { t: 'answer'; thing: ItemId; value: Answer } // answered "Is X on your list?"
-	| { t: 'rule'; list: ListKey; value: Answer } // answered "Is your list every film Ridley Scott directed?"
-	| { t: 'pick'; list: ListKey } // pressed "This is my list"
-	| { t: 'missing'; id: ItemId } // named a thing the guess left out
-	| { t: 'drop'; id: ItemId } // removed a row the person does not want, as an exception
-	| { t: 'column'; property: PropertyId } // added an offered column
-	| { t: 'uncolumn'; property: PropertyId }; // removed a column
+	| { _tag: 'name'; id: ItemId; cells?: string[] } // named a thing, with any details typed beside it, e.g. ["1979"]
+	| { _tag: 'unname'; id: ItemId } // removed a named thing
+	| { _tag: 'answer'; thing: ItemId; value: Answer } // answered "Is X on your list?"
+	| { _tag: 'rule'; list: ListKey; value: Answer } // answered "Is your list every film Ridley Scott directed?"
+	| { _tag: 'pick'; list: ListKey } // pressed "This is my list"
+	| { _tag: 'missing'; id: ItemId } // named a thing the guess left out
+	| { _tag: 'drop'; id: ItemId } // removed a row the person does not want, as an exception
+	| { _tag: 'column'; property: PropertyId } // added an offered column
+	| { _tag: 'uncolumn'; property: PropertyId }; // removed a column
 
 /** A thing as the page shows it. */
 export interface Thing {
@@ -46,9 +47,9 @@ export interface List {
 
 /** A question the site asks. Every outcome is computed ahead, so each answer button can say what it will do. */
 export type Question =
-	| { kind: 'thing'; thing: Thing; why: string; on?: ListKey[]; outcomes: Record<Answer, Outcome> } // on: the shown lists that hold the thing
-	| { kind: 'rule'; list: ListKey; text: string; outcomes: Record<Answer, Outcome> }
-	| { kind: 'closing'; list: ListKey; text: string }; // "Is this your whole list?"
+	| { _tag: 'thing'; thing: Thing; why: string; on?: ListKey[]; outcomes: Record<Answer, Outcome> } // on: the shown lists that hold the thing
+	| { _tag: 'rule'; list: ListKey; text: string; outcomes: Record<Answer, Outcome> }
+	| { _tag: 'closing'; list: ListKey; text: string }; // "Is this your whole list?"
 
 export interface Outcome {
 	guess: ListKey | null; // the list the site would lean to after this answer
@@ -115,7 +116,7 @@ export interface Status {
 	partial?: 'list' | 'membership';
 	gaps?: readonly GapKind[];
 	/** Known coverage limits that repeating the same successful read cannot fix. */
-	limit?: { kind: 'unmatched'; articles: number } | { kind: 'sample'; loaded: number; total: number };
+	limit?: { _tag: 'unmatched'; articles: number } | { _tag: 'sample'; loaded: number; total: number };
 	note: string; // what the site is doing, with real counts, e.g. "Reading 214 facts about Alien."
 	slow?: string; // temporary network or recovery notice
 	/** While reading, the step and the counts so far, so the page can log the work as it happens. */
@@ -140,14 +141,3 @@ export interface View {
 	change: Change | null;
 	query: { sparql: string; url: string } | null; // the query that rebuilds the guessed table
 }
-
-export type ToWorker =
-	| { type: 'session'; id: number; commands: Command[]; retry?: boolean }
-	| { type: 'cancel'; id: number } // the answer to request `id` is no longer wanted
-	| { type: 'search'; id: number; text: string; named: ItemId[] };
-
-/** Messages from the worker. A session may send several views as data arrives; the last one with done is final. */
-export type FromWorker =
-	| { type: 'view'; id: number; view: View; done: boolean }
-	| { type: 'suggestions'; id: number; items: Suggestion[] }
-	| { type: 'error'; id: number; message: string };

@@ -1,3 +1,5 @@
+import * as Effect from 'effect/Effect';
+import * as Fiber from 'effect/Fiber';
 import { and, empty as emptyBits, getBit, hash, same, setBit, sizeOf, subset } from './bits.ts';
 import { factsOf, INSTANCE_OF, keyOf, keyOfList, order } from './facts.ts';
 import { STATIC_WEIGHTS } from './weights.ts';
@@ -39,12 +41,7 @@ interface AtLoading extends Omit<AtShared, 'stage' | 'single' | 'provisional' | 
 interface AtTesting extends Omit<AtLoading, 'stage' | 'things' | 'index' | 'fame'> { stage: 'testing'; things: number; index: string[]; fame: Map<string, number> }
 export type Progress = AtStart | AtThings | AtShared | AtLoading | AtTesting;
 
-export type ProgressReport =
-	| [stage: 'things', read: Pick<AtThings, 'known'>]
-	| [stage: 'shared', read: Pick<AtShared, 'known' | 'shared'>]
-	| [stage: 'loading', read: Pick<AtLoading, 'known' | 'shared' | 'single' | 'provisional' | 'seeds'>]
-	| [stage: 'testing', read: Pick<AtTesting, 'known' | 'shared' | 'single' | 'things' | 'index' | 'fame'>];
-export type OnProgress = (...report: ProgressReport) => void;
+export type OnProgress = (progress: Progress) => Effect.Effect<void>;
 
 type Extent = Pick<ListDef, 'facts' | 'set' | 'size' | 'loaded'>;
 interface KeptBy { rule: KeptList; leads: Fact[]; set: Bits; conditionLeads: Fact[]; conditionFacts: ItemFact[] }
@@ -79,57 +76,52 @@ export const DEFAULTS = {
 
 type SpaceReader = Pick<Reader, 'looks' | 'sharedCategories' | 'things' | 'ancestorsAll' | 'cappedCounts' | 'keptLists' | 'membersMany' | 'testFromThings' | 'fameOf'>;
 
-// Observe parallel reads immediately, even if another read fails before we reach their await.
-// Awaiting the original promise still propagates its failure to the owner.
-function readAhead<T>(promise: Promise<T>): Promise<T> {
-	void promise.catch(() => {});
-	return promise;
-}
-
-export async function buildSpace(read: SpaceReader, named: string[], onProgress: OnProgress = () => {}): Promise<Space | Error> {
+export const buildSpace = Effect.fnUntraced(function*(read: SpaceReader, named: string[], onProgress: OnProgress = () => Effect.void): Effect.fn.Return<Space | Error> {
 	// What no service answered for, though reading again might bring it. Each read below says what it lacks.
 	const gaps: Gap[] = [];
 	const take = <T>(brought: Brought<T>): T => { gaps.push(...brought.gaps); return brought.got; };
-	const looked = read.looks(named);
+	const looked = Fiber.join(yield* Effect.forkChild(read.looks(named), { startImmediately: true }));
 	// Lists also come from the Wikipedia categories all named things share.
-	const categories = readAhead(looked.then((l) => read.sharedCategories(named, 1000, new Map(named.filter((id) => l.get(id)?.title).map((id) => [id, l.get(id)!.title!])))));
-	const statements = await read.things(named);
+	const categories = Fiber.join(yield* Effect.forkChild(Effect.flatMap(looked, l =>
+		read.sharedCategories(named, 1000, new Map(named.filter(id => l.get(id)?.title).map(id => [id, l.get(id)!.title!])))
+	), { startImmediately: true }));
+	const statements = yield* read.things(named);
 	if (statements instanceof Error) {
-		if (!(await categories).got.some((category) => category.members.length > named.length)) return statements;
+		if (!(yield* categories).got.some((category) => category.members.length > named.length)) return statements;
 		gaps.push({ what: 'facts', of: named });
 	}
 	const loaded = statements instanceof Error ? new Map<string, Known>() : statements;
 	const yes = [...loaded.values()];
-	onProgress('things', { known: loaded });
+	yield* onProgress({ stage: 'things', known: loaded });
 	const values = new Set(yes.flatMap((thing) => [...thing.items.values()].flatMap((s) => [...s])));
-	const anc = take(await read.ancestorsAll([...values]));
+	const anc = take(yield* read.ancestorsAll([...values]));
 	const shared = sharedFacts(yes, anc);
-	onProgress('shared', { known: loaded, shared });
+	yield* onProgress({ stage: 'shared', known: loaded, shared });
 	// An empty intersection of statements says nothing about shared editorial categories.
 	const outright = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
-	const single = take(await read.cappedCounts(shared, DEFAULTS.factCap, outright));
-	const rulesLater = readAhead(read.keptLists(shared.flatMap((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outright(f) || Number.isFinite(single.get(f))) ? [{ p: f.p, v: f.v }] : [])));
+	const single = take(yield* read.cappedCounts(shared, DEFAULTS.factCap, outright));
+	const rulesLater = yield* Effect.forkChild(read.keptLists(shared.flatMap((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outright(f) || Number.isFinite(single.get(f))) ? [{ p: f.p, v: f.v }] : [])), { startImmediately: true });
 	const facts = { shared, single, outright };
 	const plan = planReads(facts);
-	onProgress('loading', { known: loaded, shared, single, provisional: plan.provisional, seeds: plan.seeds.length });
-	const { members: seedMembers, fame: quickFame } = take(await read.membersMany(plan.seeds, DEFAULTS.factCap + 1));
-	const shelves = take(await categories);
+	yield* onProgress({ stage: 'loading', known: loaded, shared, single, provisional: plan.provisional, seeds: plan.seeds.length });
+	const { members: seedMembers, fame: quickFame } = take(yield* read.membersMany(plan.seeds, DEFAULTS.factCap + 1));
+	const shelves = take(yield* categories);
 	const index = [...new Set([...named, ...seedMembers.flat(), ...shelves.flatMap((c) => c.members)])].sort();
 	const at = new Map(index.map((id, i) => [id, i]));
-	onProgress('testing', { known: loaded, shared, single, things: index.length, index, fame: quickFame });
+	yield* onProgress({ stage: 'testing', provisional: plan.provisional, seeds: plan.seeds.length, known: loaded, shared, single, things: index.length, index, fame: quickFame });
 
-	const namedLooks = await looked;
+	const namedLooks = yield* looked;
 	const unlooked = named.filter((id) => !namedLooks.has(id));
 	if (unlooked.length) gaps.push({ what: 'looks', of: unlooked });
-	const [tested, rest] = await Promise.all([
+	const [tested, rest] = yield* Effect.all([
 		read.testFromThings(shared, index, at, anc, index.length),
 		read.fameOf(index.filter((id) => !quickFame.has(id) && !namedLooks.has(id))),
-	]);
+	], { concurrency: 'unbounded' });
 	const fame = new Map([...take(rest), ...quickFame, ...[...namedLooks].map(([id, l]): [string, number] => [id, l.fame ?? 0])]);
-	if (tested.failed.size) gaps.push({ what: 'facts', of: [...tested.failed].map(keyOf) });
-	const rules = take(await rulesLater);
+	if (tested.failed.size) gaps.push({ what: 'facts', of: [...tested.failed].map(x => keyOf(x)) });
+	const rules = take(yield* Fiber.join(rulesLater));
 	return assembleSpace({ ...facts, named, known: loaded, index, at, fame, gaps, anc, tested, rules, shelves }, plan);
-}
+});
 
 interface SharedFacts extends Pick<Space, 'shared' | 'single'> { outright: (fact: Fact) => boolean }
 const listed = new Map(Object.entries(STATIC_WEIGHTS));
@@ -371,9 +363,9 @@ function sharedFacts(yes: Known[], anc: Ancestors): Fact[] {
 }
 
 /** Omit unresolved lists. A single known counterexample settles a conjunction even if another fact failed. */
-export async function membershipOf(read: Pick<Reader, 'test'>, space: { usable: Fact[]; lists: Pick<ListDef, 'key' | 'facts' | 'memberIds'>[] }, id: string): Promise<Map<string, boolean>> {
+export const membershipOf = Effect.fnUntraced(function*(read: Pick<Reader, 'test'>, space: { usable: Fact[]; lists: Pick<ListDef, 'key' | 'facts' | 'memberIds'>[] }, id: string): Effect.fn.Return<Map<string, boolean>> {
 	const at = new Map([[id, 0]]);
-	const { bits, failed } = await read.test(space.usable, [id], at);
+	const { bits, failed } = yield* read.test(space.usable, [id], at);
 	const known = new Map<string, boolean>();
 	for (const { key, memberIds, facts } of space.lists) {
 		if (memberIds) known.set(key, memberIds.has(id));
@@ -381,7 +373,7 @@ export async function membershipOf(read: Pick<Reader, 'test'>, space: { usable: 
 		else if (!facts.some((f) => failed.has(f))) known.set(key, true);
 	}
 	return known;
-}
+});
 
 export function price(lists: ListDef[]) {
 	if (lists.length) {

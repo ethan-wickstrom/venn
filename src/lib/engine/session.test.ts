@@ -9,7 +9,8 @@ import { READ_STAGES, type Command, type View } from '../contract.ts';
 import { theData, titleOf } from '../data/titles.ts';
 import { tableText, toCsv, toTsv } from '../export.ts';
 import { accepted } from '../view.ts';
-import { createSession, type Platform } from './index.ts';
+import type { Platform } from './index.ts';
+import { createSession } from './testing.ts';
 import { replay, request, type Answer } from './recording.ts';
 import { queryPacer, SITE_AGENT, SPARQL } from './wdqs.ts';
 
@@ -90,8 +91,37 @@ async function viewsOf(run: AsyncIterable<View>): Promise<View[]> {
 	return views;
 }
 
-const io: Command = { t: 'name', id: 'Q3123' };
-const europa: Command = { t: 'name', id: 'Q3143' };
+const io: Command = { _tag: 'name', id: 'Q3123' };
+const europa: Command = { _tag: 'name', id: 'Q3143' };
+
+it('rejoins a detached read without retrying failed shared labels as offered columns in the same round', async () => {
+	const gate = Promise.withResolvers<void>();
+	const properties: string[] = [];
+	let facts = 0;
+	const session = engine({ wait: async () => {}, fetch: async (input, init) => {
+		const { key, query } = request(input, init);
+		await gate.promise;
+		if (query?.includes('SELECT ?x ?p ?v WHERE { VALUES ?x { wd:Q3123 wd:Q3143 }')) facts++;
+		if (query?.includes('SAMPLE(?en)') && !query.includes('wd:Q3123 wd:Q3143 } OPTIONAL')) return new Response(null, { status: 500 });
+		if (key.includes('wbgetentities')) properties.push(...new URL(String(input)).searchParams.get('ids')!.split('|'));
+		return replay(answers[key]);
+	} });
+	try {
+		const stop = new AbortController();
+		const first = session.run([io, europa], stop.signal);
+		await first.next();
+		stop.abort();
+		await first.return(undefined);
+		gate.resolve();
+		await new Promise(resolve => setImmediate(resolve));
+		const last = (await viewsOf(session.run([io, europa]))).at(-1)!;
+		expect(facts).toBe(1);
+		expect(last.guess).toBe('P361/P279*=Q3203');
+		expect(properties).not.toContain('P3938');
+		expect(last.shared.map(fact => fact.label)).toContain('have Q76684 as their P3938');
+		expect(last.table.offered).toHaveLength(17);
+	} finally { await session.close(); }
+});
 
 it('starts facts and reports progress while labels are blocked; cancelling detaches the reader', async () => {
 	let release!: () => void;
@@ -125,8 +155,8 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		expect(stages).toEqual([...stages].sort((a, b) => a - b));
 		expect(views.slice(reading.length).map((view) => view.status.phase)).toEqual(views.slice(reading.length).map(() => 'asking'));
 		expect([guessed(last), labels(last, 'yours'), labels(last, 'sure')]).toEqual(['Galilean moons', ['Io', 'Europa'], ['Ganymede', 'Callisto']]);
-		expect(last.question?.kind).toBe('thing');
-		expect([...labels(last, 'yours'), ...labels(last, 'sure')]).not.toContain(last.question?.kind === 'thing' && last.question.thing.label);
+		expect(last.question?._tag).toBe('thing');
+		expect([...labels(last, 'yours'), ...labels(last, 'sure')]).not.toContain(last.question?._tag === 'thing' && last.question.thing.label);
 	});
 
 	it('reports gathering before labels arrive and gives its first guess while members are still loading', async () => {
@@ -176,15 +206,15 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		const [before, after] = await played(async (platform) => {
 			const session = engine(platform);
 			const first = (await viewsOf(session.run([io, europa]))).at(-1)!;
-			if (first.question?.kind !== 'thing') throw new Error('the engine asked about no thing');
-			const no: Command = { t: 'answer', thing: first.question.thing.id, value: 'no' };
+			if (first.question?._tag !== 'thing') throw new Error('the engine asked about no thing');
+			const no: Command = { _tag: 'answer', thing: first.question.thing.id, value: 'no' };
 			return [first, (await viewsOf(session.run([io, europa, no]))).at(-1)!];
 		});
-		const asked = before.question?.kind === 'thing' ? before.question.thing : null;
+		const asked = before.question?._tag === 'thing' ? before.question.thing : null;
 		const chance = (view: View) => view.lists.find((list) => list.key === view.guess)!.chance;
 		expect(guessed(after)).toBe('Galilean moons');
 		expect(chance(after)).toBeGreaterThan(chance(before));
-		expect(after.question?.kind === 'thing' && after.question.thing.id).not.toBe(asked?.id);
+		expect(after.question?._tag === 'thing' && after.question.thing.id).not.toBe(asked?.id);
 		expect(after.table.rows.length).toBeLessThan(before.table.rows.length);
 	});
 
@@ -192,8 +222,8 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		const [heard, opened] = await played(async (platform) => {
 			const session = engine(platform);
 			const first = (await viewsOf(session.run([io, europa]))).at(-1)!;
-			if (first.question?.kind !== 'thing') throw new Error('the engine asked about no thing');
-			const answered: Command[] = [io, europa, { t: 'answer', thing: first.question.thing.id, value: 'no' }];
+			if (first.question?._tag !== 'thing') throw new Error('the engine asked about no thing');
+			const answered: Command[] = [io, europa, { _tag: 'answer', thing: first.question.thing.id, value: 'no' }];
 			return [(await viewsOf(session.run(answered))).at(-1)!, (await viewsOf(engine(platform).run(answered))).at(-1)!];
 		});
 		expect(heard.table.offered.length).toBeGreaterThan(6);
@@ -206,7 +236,7 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 			const first = (await viewsOf(engine(platform).run([io, europa]))).at(-1)!;
 			const other = first.lists.find((list) => list.key !== first.guess)!;
 			const fresh = engine(platform);
-			const both = await Promise.all([viewsOf(fresh.run([io, europa])), viewsOf(fresh.run([io, europa, { t: 'rule', list: other.key, value: 'yes' }]))]);
+			const both = await Promise.all([viewsOf(fresh.run([io, europa])), viewsOf(fresh.run([io, europa, { _tag: 'rule', list: other.key, value: 'yes' }]))]);
 			return [first, both[0].at(-1)!, both[1].at(-1)!, other] as const;
 		});
 		expect(session).toEqual(alone);
@@ -321,12 +351,12 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 			expect(services.refused.length).toBeGreaterThan(0);
 			expect(first.status.partial).toBe('list');
 			expect(first.guess).toMatch(/^cat:/);
-			commands.push({ t: 'answer', thing: 'Q194', value: 'no' }); // Rings of Saturn
+			commands.push({ _tag: 'answer', thing: 'Q194', value: 'no' }); // Rings of Saturn
 			const answered = await last(session.run(commands));
 			expect(answered.status.partial).toBe('list');
 			const category = 'cat:Category:Galilean moons';
 			expect(answered.lists.map((list) => list.key)).toContain(category);
-			commands.push({ t: 'pick', list: category });
+			commands.push({ _tag: 'pick', list: category });
 			const confirmed = await last(session.run(commands));
 			expect(accepted(confirmed)).toBe(true);
 			expect(confirmed.guess).toBe(category);
@@ -355,24 +385,24 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		await played(async (platform) => {
 			const session = engine(platform);
 			const first = await last(session.run([io, europa]));
-			if (first.question?.kind !== 'thing') throw new Error('Expected a moon question');
-			const commands: Command[] = [io, europa, { t: 'answer', thing: first.question.thing.id, value: 'no' }];
+			if (first.question?._tag !== 'thing') throw new Error('Expected a moon question');
+			const commands: Command[] = [io, europa, { _tag: 'answer', thing: first.question.thing.id, value: 'no' }];
 			const proposed = await last(session.run(commands));
-			expect(proposed.question?.kind).toBe('closing');
-			const restored = await last(session.run([...commands, { t: 'pick', list: 'cat:Category:Removed' }]));
+			expect(proposed.question?._tag).toBe('closing');
+			const restored = await last(session.run([...commands, { _tag: 'pick', list: 'cat:Category:Removed' }]));
 			expect(accepted(restored)).toBe(false);
-			expect(restored.question).toMatchObject({ kind: 'closing', list: proposed.guess, text: expect.stringContaining('couldn’t find') });
+			expect(restored.question).toMatchObject({ _tag: 'closing', list: proposed.guess, text: expect.stringContaining('couldn’t find') });
 			expect(restored.change).toBeNull();
-			const confirmed = await last(session.run([...commands, { t: 'pick', list: proposed.guess! }]));
+			const confirmed = await last(session.run([...commands, { _tag: 'pick', list: proposed.guess! }]));
 			expect(accepted(confirmed)).toBe(true);
 			expect(confirmed.guess).toBe(proposed.guess);
 		});
 	});
 
 	it.each([
-		['a column it was asked to add', [io, europa, { t: 'column', property: 'P61' }]],
+		['a column it was asked to add', [io, europa, { _tag: 'column', property: 'P61' }]],
 		['details typed beside the names', [{ ...io, cells: ['1610'] }, { ...europa, cells: ['1610'] }]],
-		['a thing it had not read about', [io, europa, { t: 'answer', thing: 'Q7547', value: 'yes' }]]
+		['a thing it had not read about', [io, europa, { _tag: 'answer', thing: 'Q7547', value: 'yes' }]]
 	] satisfies [string, Command[]][])('shows %s as if the query services had never been down, once they are back', async (_, commands) => {
 		const [healthy, during, after] = await played(async (platform) => {
 			const untouched = engine(platform);
@@ -409,7 +439,7 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		const [before, atFirstView, atLastView] = await played(async (platform) => {
 			const { services, session } = switched(platform);
 			// Distance from Earth: a property the first run had no reason to read the name of.
-			const withColumn: Command[] = [io, europa, { t: 'column', property: 'P2583' }];
+			const withColumn: Command[] = [io, europa, { _tag: 'column', property: 'P2583' }];
 			await viewsOf(session.run([io, europa]));
 			services.down = true;
 			await viewsOf(session.run(withColumn));
@@ -428,8 +458,8 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 			// A No to what the engine asks first, as a session with no outage hears it.
 			const untouched = engine(platform);
 			const first = await last(untouched.run([io, europa]));
-			if (first.question?.kind !== 'thing') throw new Error('the engine asked about no thing');
-			const answered: Command[] = [io, europa, { t: 'answer', thing: first.question.thing.id, value: 'no' }];
+			if (first.question?._tag !== 'thing') throw new Error('the engine asked about no thing');
+			const answered: Command[] = [io, europa, { _tag: 'answer', thing: first.question.thing.id, value: 'no' }];
 			const healthy = await last(untouched.run(answered));
 
 			const { services, session, idle } = switched(platform);

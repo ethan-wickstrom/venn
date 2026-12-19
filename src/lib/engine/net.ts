@@ -1,6 +1,13 @@
+import * as Cache from 'effect/Cache';
+import * as Context from 'effect/Context';
+import * as Layer from 'effect/Layer';
+import * as FetchHttpClient from 'effect/http/FetchHttpClient';
+import * as Fiber from 'effect/Fiber';
+import * as Match from 'effect/Match';
 import * as Effect from 'effect/Effect';
+import * as Semaphore from 'effect/Semaphore';
 import { selectResults, type Row } from './responses.ts';
-import { SPARQL as endpoint } from './wdqs.ts';
+import { SITE_AGENT, SPARQL as endpoint } from './wdqs.ts';
 
 export const PREFIXES = [
 	'PREFIX wd: <http://www.wikidata.org/entity/>',
@@ -30,11 +37,9 @@ function bound<K extends keyof Row>(rows: readonly Row[], need: readonly K[]): B
 	return out;
 }
 
-type Thrown = { name?: unknown } | null | undefined;
-
 export class TooSlow extends Error { constructor(message = 'ran out of time') { super(message); this.name = 'TooSlow'; } }
 
-const late = (e: Thrown) => e?.name === 'TimeoutError' || e?.name === 'AbortError';
+const late = (e: unknown) => e !== null && typeof e === 'object' && 'name' in e && (e.name === 'TimeoutError' || e.name === 'AbortError');
 
 /** What the engine does outside itself. Its caller gives each one, so the engine reaches for none. */
 export interface Platform {
@@ -54,16 +59,30 @@ function throttled(error: unknown) {
 		(error.code === 'maxlag' || error.code === 'ratelimited');
 }
 
-export function createClient({ fetch, wait, beforeQuery }: Platform, { headers = {}, parallel = 3, onSlow = () => {} }: ClientOptions = {}) {
-	const memo = new Map<string, Promise<unknown>>();
-	function remember<T>(key: string, answer: Promise<T>) {
-		memo.set(key, answer);
-		answer.then(
-			(value) => { if (value instanceof Error) memo.delete(key); },
-			() => memo.delete(key)
-		);
-		return answer;
-	}
+type Read = { url: string } | { query: string; limitMs: number; optional: boolean };
+export type Failure =
+	| { _tag: 'Transport'; cause: Error }
+	| { _tag: 'Deadline'; cause: Error }
+	| { _tag: 'InvalidAnswer'; cause: Error }
+	| { _tag: 'Paused'; cause: Error };
+
+interface Answer { body: unknown; recovered: boolean }
+const Lookup = Context.Service<Effect.Effect<Answer, Failure>>('engine/Lookup');
+export const recover = <A>(read: Effect.Effect<A, Failure>) => Effect.catch(read, failure => Effect.succeed(failure.cause));
+
+export const createClient = Effect.fnUntraced(function*({ fetch, wait, beforeQuery }: Platform, { headers = {}, parallel = 3, onSlow = () => {} }: ClientOptions = {}) {
+	const owner = yield* Effect.scope;
+	const slots = Semaphore.makeUnsafe(parallel);
+	const memo = yield* Cache.makeWith((_: string) => Lookup.use(task => slots.withPermit(task)), {
+		capacity: Infinity,
+		requireServicesAt: 'lookup',
+		timeToLive: exit => Match.value(exit).pipe(
+			Match.tag('Success', () => Infinity),
+			Match.tag('Failure', () => 0),
+			Match.exhaustive
+		)
+	});
+
 	// A rate limit applies to the host, including queued work, not just the query that hit it.
 	const cooling = new Map<string, Promise<void>>();
 	function pause(url: string, response: Response, minimum = 1000) {
@@ -77,60 +96,95 @@ export function createClient({ fetch, wait, beforeQuery }: Platform, { headers =
 		cooling.set(host, gate);
 		return { gate, delay };
 	}
-	let active = 0;
-	const waiting: (() => void)[] = [];
-	const slot = async <T>(job: () => Promise<T>): Promise<T> => {
-		while (active >= parallel) await new Promise<void>((go) => waiting.push(go));
-		active++;
-		try { return await job(); } finally { active--; waiting.shift()?.(); }
-	};
 
-	function sparql<K extends keyof Row>(body: string, need: readonly K[], limitMs = 30000, optional = false): Promise<Bound<K>[] | Error> {
-		const key = `sparql ${need.join(',')} ${body}`;
-		if (memo.has(key)) return memo.get(key) as Promise<Bound<K>[] | Error>;
-		const answer = slot(async (): Promise<Bound<K>[] | Error> => {
-			const host = new URL(endpoint).host;
+	function background<T>(key: string, read: Read, parse: (body: unknown) => T | Error): Effect.Effect<T, Failure> {
+		const lookup = Effect.gen(function*() {
+			const graph = 'query' in read;
+			const url = graph ? endpoint : read.url;
+			const host = new URL(url).host;
+			const limit = graph ? read.limitMs : 8000;
+			const paused = new Error(graph ? 'Wikidata query service paused' : `${host} did not answer`);
+			const failed = (cause: unknown): Failure => {
+				if (graph && (cause instanceof TooSlow || late(cause))) {
+					return { _tag: 'Deadline', cause: new TooSlow() };
+				}
+				return { _tag: late(cause) ? 'Deadline' : 'Transport', cause: cause instanceof Error ? cause : new Error(String(cause)) };
+			};
 			for (let attempt = 0; attempt < 2; attempt++) {
 				if (cooling.has(host)) break;
-				if (beforeQuery) await beforeQuery();
+				if (graph && beforeQuery) yield* Effect.promise(() => beforeQuery());
 				if (cooling.has(host)) break;
-				try {
-					const r = await fetch(endpoint, {
-						method: 'POST',
-						headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/sparql-results+json', ...headers },
-						body: new URLSearchParams({ query: PREFIXES + '\n' + body, timeout: `${limitMs}ms` }),
-						signal: AbortSignal.timeout(limitMs),
-					});
-					if (r.status === 429 || r.status === 503) {
-						const { gate, delay } = pause(endpoint, r);
-						if (attempt || delay > limitMs) break;
-						await gate;
-						continue;
-					}
-					if (r.status === 504) throw new TooSlow();
-					if (!r.ok) throw new Error(`${host} answered ${r.status}`);
-					const rows = bound(selectResults(await r.json()).results.bindings, need);
-					if (rows instanceof Error) return rows;
-					if (attempt) onSlow('Wikidata’s query service is answering again.', true);
-					return rows;
-				} catch (e) {
-					if (e instanceof TooSlow || late(e as Thrown)) {
-						if (!optional) onSlow('One lookup took too long. I’m continuing with the answers I have.');
-						return new TooSlow();
-					}
-					onSlow('One lookup failed. I’m continuing with the answers I have.');
-					return e instanceof Error ? e : new Error(String(e));
+				const result = yield* Effect.tryPromise({
+					try: async signal => {
+						const deadline = AbortSignal.any([signal, AbortSignal.timeout(limit)]);
+						const r = await fetch(url, graph ? {
+							method: 'POST', signal: deadline,
+							headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/sparql-results+json', ...headers },
+							body: new URLSearchParams({ query: PREFIXES + '\n' + read.query, timeout: `${limit}ms` })
+						} : { headers, signal: deadline });
+						if (r.status === 429 || r.status === 503) return pause(url, r, graph ? 1000 : 5000);
+						if (graph && r.status === 504) throw new TooSlow();
+						if (!r.ok) throw new Error(`${host} answered ${r.status}`);
+						const body: unknown = await r.json();
+						if (!graph && body && typeof body === 'object' && 'error' in body) {
+							if (throttled(body.error)) return pause(url, r, 5000);
+							return { error: paused };
+						}
+						return { body };
+					},
+					catch: failed
+				});
+				if ('gate' in result) {
+					if (attempt || result.delay > limit) break;
+					yield* Effect.tryPromise({ try: () => result.gate, catch: failed });
+					continue;
 				}
+				if (result.error) return yield* Effect.fail<Failure>({ _tag: 'InvalidAnswer', cause: result.error });
+				return { body: result.body, recovered: graph && attempt > 0 };
 			}
-			return new Error('Wikidata query service paused');
+			return yield* Effect.fail<Failure>({ _tag: 'Paused', cause: paused });
 		});
-		return remember(key, answer);
+		return Effect.gen(function*() {
+			const observed = Effect.tapError(lookup, failure => Effect.sync(() => {
+				if ('query' in read) Match.value(failure).pipe(
+					Match.tag('Deadline', () => { if (!read.optional) onSlow('One lookup took too long. I’m continuing with the answers I have.'); }),
+					Match.tag('Transport', () => onSlow('One lookup failed. I’m continuing with the answers I have.')),
+					Match.tag('InvalidAnswer', 'Paused', () => {}),
+					Match.exhaustive
+				);
+			}));
+			// The cache shares JSON, not a caller's choice of result type. A late decoder failure
+			// can evict only its own response, never the result of a newer request.
+			const readAnswer = Effect.gen(function*() {
+				const answer = yield* Effect.provideService(Cache.get(memo, key), Lookup, observed);
+				const decode = Effect.gen(function*() {
+					const decoded = yield* Effect.try({ try: () => parse(answer.body), catch: cause => ({
+						_tag: 'InvalidAnswer', cause: cause instanceof Error ? cause : new Error(String(cause))
+					} satisfies Failure) });
+					const value = yield* Effect.promise(() => Promise.resolve(decoded));
+					if (value instanceof Error) return yield* Effect.fail<Failure>({ _tag: 'InvalidAnswer', cause: value });
+					if (answer.recovered) {
+						answer.recovered = false;
+						onSlow('Wikidata’s query service is answering again.', true);
+					}
+					return value;
+				});
+				return yield* Effect.onError(decode, () => Cache.invalidateWhen(memo, key, current => current === answer));
+			});
+			const producer = yield* Effect.forkIn(readAnswer, owner, { startImmediately: true });
+			return yield* Fiber.join(producer);
+		});
+	}
+
+	function sparql<K extends keyof Row>(body: string, need: readonly K[], limitMs = 30000, optional = false) {
+		return background(`sparql ${need.join(',')} ${body}`, { query: body, limitMs, optional },
+			value => bound(selectResults(value).results.bindings, need));
 	}
 
 	// Interactive requests must not queue behind inference or its retry delays.
-	function search<T>(url: string, parse: (value: unknown) => T): Promise<T | Error> {
-		if (cooling.has(new URL(url).host)) return Promise.resolve(new Error('Search paused'));
-		return Effect.runPromise(Effect.tryPromise({
+	function search<T>(url: string, parse: (value: unknown) => T): Effect.Effect<T | Error> {
+		if (cooling.has(new URL(url).host)) return Effect.succeed(new Error('Search paused'));
+		return Effect.tryPromise({
 			try: async (signal) => {
 				const response = await fetch(url, { headers, signal });
 				if (response.status === 429 || response.status === 503) pause(url, response);
@@ -143,36 +197,34 @@ export function createClient({ fetch, wait, beforeQuery }: Platform, { headers =
 				return parse(body);
 			},
 			catch: (cause) => new Error('Search failed', { cause })
-		}).pipe(Effect.timeout('5 seconds'), Effect.catch((error) => Effect.succeed(error))));
+		}).pipe(Effect.timeout('5 seconds'), Effect.catch((error) => Effect.succeed(error)));
 	}
 	const api = <T>(params: Record<string, string>, parse: (value: unknown) => T) => search(API + '?' + new URLSearchParams({ format: 'json', origin: '*', ...params }), parse);
 
-	/** The parsed answer, or an Error. An answer that does not parse is not asked for again. */
-	function get<T>(url: string, parse: (value: unknown) => T): Promise<T | Error> {
-		const key = 'get ' + url;
-		if (memo.has(key)) return memo.get(key) as Promise<T | Error>;
-		const answer = slot(async (): Promise<T | Error> => {
-			const lastError = new Error(`${new URL(url).host} did not answer`);
-			for (let attempt = 0; attempt < 2; attempt++) {
-				if (cooling.has(new URL(url).host)) break;
-				try {
-					const r = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
-					if (r.ok) {
-						const body: unknown = await r.json();
-						if (!body || typeof body !== 'object' || !('error' in body)) return parse(body);
-						if (!throttled(body.error)) return lastError;
-					} else if (r.status !== 429 && r.status !== 503) return new Error(`${new URL(url).host} answered ${r.status}`);
-					const { gate, delay } = pause(url, r, 5000);
-					if (attempt || delay > 8000) break;
-					await gate;
-				} catch (e) {
-					return e instanceof Error ? e : new Error(String(e));
-				}
-			}
-			return lastError;
-		});
-		return remember(key, answer);
+	function get<T>(url: string, parse: (value: unknown) => T) {
+		return background('get ' + url, { url }, parse);
 	}
 
 	return { sparql, api, get, search };
+});
+
+const makeNetwork = Effect.gen(function*() {
+	const fetch = yield* FetchHttpClient.Fetch;
+	const timing = yield* Timing;
+	const listeners = new Set<(text: string, recovered: boolean) => void>();
+	const client = yield* createClient({ ...timing, fetch }, {
+		headers: { 'Api-User-Agent': SITE_AGENT },
+		onSlow: (text, recovered = false) => { for (const hear of listeners) hear(text, recovered); }
+	});
+	const listen = (hear: (text: string, recovered: boolean) => void) => Effect.acquireRelease(
+		Effect.sync(() => { listeners.add(hear); }),
+		() => Effect.sync(() => { listeners.delete(hear); })
+	);
+	return { client, listen };
+});
+
+export class Timing extends Context.Service<Timing, Omit<Platform, 'fetch'>>()('venn/Timing') {}
+
+export class Network extends Context.Service<Network>()('venn/Network', { make: makeNetwork }) {
+	static readonly layer = Layer.effect(this, this.make);
 }

@@ -1,22 +1,9 @@
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
-import type { Transport } from './bridge.ts';
-import type { FromWorker } from './contract.ts';
 import type { Address } from './page.svelte.ts';
-import { createSession } from './source.ts';
+import { start } from './start.ts';
 
-export const engine: Transport = {
-	spawn(receive, failed) {
-		const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-		worker.onmessage = (event: MessageEvent<FromWorker>) => receive(event.data);
-		worker.onerror = failed;
-		return { post: (message) => worker.postMessage(message), stop: () => worker.terminate() };
-	},
-	async local() {
-		const { serve } = await import('./serve.ts');
-		return serve(await createSession());
-	}
-};
+export const engine = { connect: start };
 
 export const address: Address = {
 	read: () => location.hash.slice(1),

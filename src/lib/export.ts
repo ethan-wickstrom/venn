@@ -22,8 +22,8 @@ export function tableText({ table, status }: View, links = false): { header: str
 	const notes = [
 		table.more > 0 && `Omitted: ${table.more} rows`,
 		limit && Match.value(limit).pipe(
-			Match.discriminator('kind')('sample', ({ loaded, total }) => `Sample: ${loaded}/${total}`),
-			Match.discriminator('kind')('unmatched', ({ articles }) => `Unmatched: ${articles}`),
+			Match.tag('sample', ({ loaded, total }) => `Sample: ${loaded}/${total}`),
+			Match.tag('unmatched', ({ articles }) => `Unmatched: ${articles}`),
 			Match.exhaustive
 		),
 		uncertainty(status)

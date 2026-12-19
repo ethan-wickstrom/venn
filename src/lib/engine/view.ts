@@ -1,3 +1,4 @@
+import { isItem } from '../contract.ts';
 import { membershipText } from '../words.ts';
 import { WDQS } from './wdqs.ts';
 import { getBit } from './bits.ts';
@@ -7,7 +8,6 @@ import { factText, keptTitle, lowerFirst, predicateText, titleOf as fallbackTitl
 import { STATIC_WEIGHTS } from './weights.ts';
 import { RATING_PROPS } from './static.ts';
 import type { Cell, Change, Column, Command, ItemId, List, Outcome, PropertyId, Question, Row, Suggestion, Table, Thing, View, Zone } from '../contract.ts';
-import type { Choice } from './ask.ts';
 import type { Bits } from './bits.ts';
 import type { Reads } from './cache.ts';
 import type { Ahead, Decision, FullDecision } from './decide.ts';
@@ -47,7 +47,6 @@ type Titled = Pick<ListDef, 'kept' | 'facts' | 'kind' | 'size'>;
 interface ShownRow { id: string; zone: Zone; exception?: 'added' | 'dropped' }
 interface ColumnPath { key: string; path: Path; from: 'typed' | 'offered' }
 type Natural = ((f: Fact) => number) | null;
-type RuleChoice = Extract<Choice, { kind: 'rule' }>;
 
 const MOST_ROWS = 300; // rows a View carries; the rest are counted in `more`
 const SHOWN_LISTS = 6;
@@ -55,10 +54,10 @@ const SHOWN_FACTS = 12;
 
 /** A read the table waits for. The session carries it out. */
 export type Need =
-	| { t: 'typed'; key: string; rows: { id: ItemId; texts: string[] }[] }
-	| { t: 'cells'; key: string; path: Path; ids: string[] }
-	| { t: 'offered'; list: string; sample: string[]; defining: string[] }
-	| { t: 'looks'; ids: string[] };
+	| { _tag: 'typed'; key: string; rows: { id: ItemId; texts: string[] }[] }
+	| { _tag: 'cells'; key: string; path: Path; ids: string[] }
+	| { _tag: 'offered'; list: string; sample: string[]; defining: string[] }
+	| { _tag: 'looks'; ids: string[] };
 
 const propertyUrl = (item: string, property: string) => `https://www.wikidata.org/wiki/${item}#${property}`;
 
@@ -264,16 +263,18 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 	};
 	if (state.question?.kind === 'thing') {
 		const id = state.question.id, i = space.at.get(id)!;
+		if (!isItem(id)) throw new Error(`Invalid question item: ${id}`);
 		const on = shownClasses.filter((c) => getBit(listOf(c.lead).set, i)).map((c) => listOf(c.lead).key);
 		const why = membershipText(name(id), lists, on, !!partial);
-		question = { kind: 'thing', thing: thingOf(id as ItemId), why, on, outcomes: { yes: outcome(state.outcomes!.yes), no: outcome(state.outcomes!.no), unsure: outcome(state.outcomes!.unsure) } };
+		question = { _tag: 'thing', thing: thingOf(id), why, on, outcomes: { yes: outcome(state.outcomes!.yes), no: outcome(state.outcomes!.no), unsure: outcome(state.outcomes!.unsure) } };
 	} else if (state.question?.kind === 'rule') {
-		const at = space.lists.findIndex((x) => x.key === (state.question as RuleChoice).key), l = space.lists[at], t = nameOf(at);
+		const { key } = state.question;
+		const at = space.lists.findIndex((x) => x.key === key), l = space.lists[at], t = nameOf(at);
 		const text = l === guess ? `Is your list “${t.title}”?` : `Could it be “${t.title}” instead?`;
-		question = { kind: 'rule', list: l.key, text, outcomes: { yes: outcome(state.outcomes!.yes), no: outcome(state.outcomes!.no), unsure: outcome(state.outcomes!.unsure) } };
+		question = { _tag: 'rule', list: l.key, text, outcomes: { yes: outcome(state.outcomes!.yes), no: outcome(state.outcomes!.no), unsure: outcome(state.outcomes!.unsure) } };
 	} else if (state.phase === 'guessed' && guess && folded.evidence.picked !== guess.key) {
 		const text = folded.evidence.picked ? 'I couldn’t find the list you chose. Is this one right?' : 'Is this your whole list?';
-		question = { kind: 'closing', list: guess.key, text };
+		question = { _tag: 'closing', list: guess.key, text };
 	}
 
 	const { shown, more, chanceOf } = rowsOf(space, folded, state);
@@ -291,31 +292,31 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 	const table: Table = { columns: [{ key: 'name', label: kindLabel.charAt(0).toUpperCase() + kindLabel.slice(1), from: 'name' }, ...columns.map((c) => headerOf(c, looks, kindLabel))], rows, offered, more };
 
 	let change: Change | null = null;
-	if (previous && last && (last.t === 'pick' ? last.list === guess?.key : ['answer', 'rule', 'missing', 'drop'].includes(last.t))) {
+	if (previous && last && (last._tag === 'pick' ? last.list === guess?.key : ['answer', 'rule', 'missing', 'drop'].includes(last._tag))) {
 		const was = tableOf(space, { ...folded, evidence: previous.evidence ?? folded.evidence }, previous.belief);
 		const { joined, left } = difference(space, was, state.table ?? tableOf(space, folded, belief)) as Pick<Change, 'joined' | 'left'>;
-		const cause = last.t === 'missing' ? ` after you added ${name(last.id)}` : last.t === 'drop' ? ` after you removed ${name(last.id)}` : '';
+		const cause = last._tag === 'missing' ? ` after you added ${name(last.id)}` : last._tag === 'drop' ? ` after you removed ${name(last.id)}` : '';
 		const wasGuess = previous.guess >= 0 ? listOf(previous.guess) : null;
 		const move = !guess ? 'I couldn’t find a list that fits your answers'
-			: last.t === 'pick' ? `Your list is now ${guessTitle?.phrase ?? 'the list you chose'}`
+			: last._tag === 'pick' ? `Your list is now ${guessTitle?.phrase ?? 'the list you chose'}`
 				: wasGuess?.key === guess.key ? 'My guess stayed the same' : `My guess changed to ${guessTitle!.phrase}`;
 		const rowsText = joined.length && left.length ? `${joined.length} ${joined.length === 1 ? 'row' : 'rows'} joined the table and ${left.length} left`
 			: joined.length ? `${joined.length} ${joined.length === 1 ? 'row' : 'rows'} joined the table`
 				: left.length ? `${left.length} ${left.length === 1 ? 'row' : 'rows'} left the table` : '';
-		change = { text: `${move}${cause}${rowsText && last.t !== 'pick' ? `, and ${rowsText}` : ''}.`, joined, left };
+		change = { text: `${move}${cause}${rowsText && last._tag !== 'pick' ? `, and ${rowsText}` : ''}.`, joined, left };
 	}
 
 	const phase = state.phase;
 	const lead = lists.find((list) => list.key === guess?.key);
 	const limit: View['status']['limit'] = phase === 'nothing' ? undefined
-		: guess?.category?.unmatched ? { kind: 'unmatched', articles: guess.category.unmatched }
-		: lead && lead.loaded < lead.size ? { kind: 'sample', loaded: lead.loaded, total: lead.size } : undefined;
+		: guess?.category?.unmatched ? { _tag: 'unmatched', articles: guess.category.unmatched }
+		: lead && lead.loaded < lead.size ? { _tag: 'sample', loaded: lead.loaded, total: lead.size } : undefined;
 	const note = phase === 'asking' ? (guessTitle ? `My guess is ${guessTitle.phrase}.` : 'I have a question about your list.')
 		: phase === 'guessed' ? `I think your list is ${guessTitle?.phrase ?? 'this one'}.`
 			: space.named.length > 2 || folded.evidence.answers.size
 				? 'I can’t find a list that fits your answers. Name one more thing on your list, or change an answer.'
 				: `I can’t find a list with both ${space.named.map((id) => name(id)).join(' and ')} on it. Name a third thing on your list, or remove one that doesn’t belong.`;
-	const named = folded.named.map(thingOf);
+	const named = folded.named.map(x => thingOf(x));
 	return {
 		status: { phase, note, ...(slow ? { slow } : {}), partial, limit,
 			...(space.gaps.length ? { gaps: [...new Set(space.gaps.map(gap => gap.what))].sort() } : {}) },
@@ -358,7 +359,7 @@ function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: 
 }
 
 /** The looks still to read for ids a View names. None when all are read. */
-const unread = (ids: string[], looks: Looks): Extract<Need, { t: 'looks' }>[] => { const nameless = ids.filter((id) => id && !looks.get(id)); return nameless.length ? [{ t: 'looks', ids: nameless }] : []; };
+const unread = (ids: string[], looks: Looks): Extract<Need, { _tag: 'looks' }>[] => { const nameless = ids.filter((id) => id && !looks.get(id)); return nameless.length ? [{ _tag: 'looks', ids: nameless }] : []; };
 
 /**
  * The reads a whole View still waits for, in the order to start them: the paths of typed columns, the cells of every
@@ -368,16 +369,16 @@ function needs(space: Space, folded: Folded, state: FullDecision, previous: Deci
 	const out: Need[] = [];
 	const key = typedKey(folded);
 	const typedRows = folded.named.filter((id) => folded.cellsOf.get(id)?.length);
-	if (typedRows.length && !loaded.typed.get(key)) out.push({ t: 'typed', key, rows: typedRows.map((id) => ({ id, texts: folded.cellsOf.get(id)! })) });
+	if (typedRows.length && !loaded.typed.get(key)) out.push({ _tag: 'typed', key, rows: typedRows.map((id) => ({ id, texts: folded.cellsOf.get(id)! })) });
 	const { shown } = rowsOf(space, folded, state);
 	const ids = shown.map((r) => r.id);
 	for (const column of columnsOf(space, folded, loaded)) {
 		const have = loaded.cells.get(pathKey(column.path));
 		const missing = ids.filter((id) => !have?.get(id));
-		if (missing.length) out.push({ t: 'cells', key: pathKey(column.path), path: column.path, ids: missing });
+		if (missing.length) out.push({ _tag: 'cells', key: pathKey(column.path), path: column.path, ids: missing });
 	}
 	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
-	if (guess && !loaded.offered.get(guess.key)) out.push({ t: 'offered', list: guess.key, sample: sampleOf(space, guess), defining: guess.facts.map((f) => f.p) });
+	if (guess && !loaded.offered.get(guess.key)) out.push({ _tag: 'offered', list: guess.key, sample: sampleOf(space, guess), defining: guess.facts.map((f) => f.p) });
 	return [...out, ...unread(idsWanted(space, folded, state, previous, loaded, wording), loaded.looks)];
 }
 
@@ -401,7 +402,7 @@ const TURN: Record<DetailKind, number> = { item: 0, date: 1, amount: 2 };
  * first, but its first things before its first dates and those before its first amounts, so age alone would offer
  * the plainest amounts (population, mass) after many less plain things.
  */
-function offeredFrom(common: Common[], need: Extract<Need, { t: 'offered' }>): Offered[] {
+function offeredFrom(common: Common[], need: Extract<Need, { _tag: 'offered' }>): Offered[] {
 	const defining = new Set(need.defining);
 	const age = (x: Common) => Number(x.p.slice(1));
 	const oldestFirst = (common.filter((x) => x.n >= Math.max(2, need.sample.length * 0.6) && !defining.has(x.p) && x.p !== INSTANCE_OF) as Offered[]).sort((a, b) => b.n - a.n || age(a) - age(b));
@@ -420,7 +421,7 @@ function commonFacts(things: Known[]): ItemFact[] {
  * Suggestions for a name being typed, in the order they were found, those that share a fact with the named things
  * first. Each says up to three of the facts it shares.
  */
-function suggestions(hits: (Hit & { id: ItemId })[], things: Map<string, Known>, common: ItemFact[], looks: Looks): Suggestion[] {
+function suggestions(hits: Hit[], things: Map<string, Known>, common: ItemFact[], looks: Looks): Suggestion[] {
 	const name = namer(looks);
 	const out = hits.map((h, rank) => {
 		const thing = things.get(h.id);
