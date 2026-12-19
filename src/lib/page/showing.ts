@@ -8,7 +8,7 @@ export interface ShownRow extends Row {
 	leaving: boolean;
 }
 
-export type Work = { t: 'idle' } | { t: 'frozen' } | { t: 'running'; progress: Status | null };
+export type Work = { _tag: 'idle' } | { _tag: 'frozen' } | { _tag: 'running'; progress: Status | null };
 
 export interface State {
 	view: View;
@@ -23,16 +23,16 @@ export interface State {
 
 /** `Ask` is whatever the engine is to be asked. This machine only hands it on. */
 export type Event<Ask> =
-	| { t: 'asked'; ask: Ask; replace?: boolean }
-	| { t: 'cleared' }
-	| { t: 'viewed'; view: View; done: boolean }
-	| { t: 'repaired'; view: View }
-	| { t: 'failed'; message: string }
-	| { t: 'froze'; view: View }
-	| { t: 'swept' };
+	| { _tag: 'asked'; ask: Ask; replace?: boolean }
+	| { _tag: 'cleared' }
+	| { _tag: 'viewed'; view: View; done: boolean }
+	| { _tag: 'repaired'; view: View }
+	| { _tag: 'failed'; message: string }
+	| { _tag: 'froze'; view: View }
+	| { _tag: 'swept' };
 
 /** `ask` replaces whatever was asked before. `cancel` says the last thing asked is no longer wanted. */
-export type Effect<Ask> = { t: 'ask'; ask: Ask } | { t: 'cancel' } | { t: 'showed'; view: View; before: View };
+export type Effect<Ask> = { _tag: 'ask'; ask: Ask } | { _tag: 'cancel' } | { _tag: 'showed'; view: View; before: View };
 
 export function mergeRows(shown: ShownRow[], next: Row[]): ShownRow[] {
 	const kept = new Set(next.map((row) => row.id));
@@ -66,31 +66,31 @@ function show<Ask>(state: State, view: View, work: Work): [State, Effect<Ask>[]]
 	// A refreshed space recomputes the previous answer too. Its comparison is not with the visible table.
 	if (state.view.status.partial && view.change) view = { ...view, change: null };
 	const shown = { view, rows: mergeRows(state.rows, view.table.rows), fresh: freshIn(view, state.view), beat: state.beat + 1, work };
-	return [shown, [{ t: 'showed', view, before: state.view }]];
+	return [shown, [{ _tag: 'showed', view, before: state.view }]];
 }
 
 function step<Ask>(state: State, event: Event<Ask>): [State, Effect<Ask>[]] {
-	switch (event.t) {
+	switch (event._tag) {
 		case 'asked': {
 			const current = event.replace ? { ...state, view: emptyView, rows: [], fresh: new Set<ItemId>() } : state;
-			return [{ ...current, work: { t: 'running', progress: null } }, [{ t: 'ask', ask: event.ask }]];
+			return [{ ...current, work: { _tag: 'running', progress: null } }, [{ _tag: 'ask', ask: event.ask }]];
 		}
 		case 'cleared': {
-			const [cleared, effects] = show<Ask>(state, emptyView, { t: 'idle' });
-			return [cleared, state.work.t === 'running' ? [{ t: 'cancel' }, ...effects] : effects];
+			const [cleared, effects] = show<Ask>(state, emptyView, { _tag: 'idle' });
+			return [cleared, state.work._tag === 'running' ? [{ _tag: 'cancel' }, ...effects] : effects];
 		}
 		case 'viewed':
-			if (state.work.t !== 'running') return [state, []];
-			if (event.done) return show(state, event.view, { t: 'idle' });
+			if (state.work._tag !== 'running') return [state, []];
+			if (event.done) return show(state, event.view, { _tag: 'idle' });
 			if (state.view.table.rows.length > 0)
 				return event.view.status.phase === 'reading'
-					? [{ ...state, work: { t: 'running', progress: event.view.status } }, []]
+					? [{ ...state, work: { _tag: 'running', progress: event.view.status } }, []]
 					: [state, []];
-			return [{ ...state, view: event.view, work: { t: 'running', progress: null } }, []];
+			return [{ ...state, view: event.view, work: { _tag: 'running', progress: null } }, []];
 		case 'repaired':
 			// An answer must still refer to the exact card the person saw. The engine keeps
 			// the repaired space for the next command even when we cannot replace this view.
-			if (state.work.t !== 'idle' || state.view.question || !state.view.status.partial || event.view.status.phase === 'error') return [state, []];
+			if (state.work._tag !== 'idle' || state.view.question || !state.view.status.partial || event.view.status.phase === 'error') return [state, []];
 			if (event.view.status.partial) {
 				const before = state.view.status.gaps;
 				const after = event.view.status.gaps ?? [];
@@ -99,16 +99,16 @@ function step<Ask>(state: State, event: Event<Ask>): [State, Effect<Ask>[]] {
 			}
 			return show(state, event.view, state.work);
 		case 'failed':
-			if (state.work.t !== 'running') return [state, []];
-			return [{ ...state, view: { ...state.view, status: { ...state.view.status, phase: 'error', note: event.message }, question: null }, work: { t: 'idle' } }, []];
+			if (state.work._tag !== 'running') return [state, []];
+			return [{ ...state, view: { ...state.view, status: { ...state.view.status, phase: 'error', note: event.message }, question: null }, work: { _tag: 'idle' } }, []];
 		case 'froze':
-			return show(state, event.view, { t: 'frozen' });
+			return show(state, event.view, { _tag: 'frozen' });
 		case 'swept':
 			return [state.rows.some((row) => row.leaving) ? { ...state, rows: state.rows.filter((row) => !row.leaving) } : state, []];
 	}
 }
 
 export const showing = <Ask>(): Machine<State, Event<Ask>, Effect<Ask>> => ({
-	initial: { view: emptyView, rows: [], fresh: new Set(), beat: 0, work: { t: 'idle' } },
+	initial: { view: emptyView, rows: [], fresh: new Set(), beat: 0, work: { _tag: 'idle' } },
 	step
 });

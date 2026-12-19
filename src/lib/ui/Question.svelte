@@ -74,11 +74,11 @@
 	const timers: Record<'swap' | 'late', ReturnType<typeof setTimeout> | undefined> = { swap: undefined, late: undefined };
 
 	const live = new Live(questionCard(TIMING), (effect, send) => {
-		switch (effect.t) {
+		switch (effect._tag) {
 			case 'wait':
 				clearTimeout(timers[effect.timer]);
 				timers[effect.timer] = setTimeout(
-					() => send({ t: 'due', timer: effect.timer, ticket: effect.ticket, pending: page.pending }),
+					() => send({ _tag: 'due', timer: effect.timer, ticket: effect.ticket, pending: page.pending }),
 					effect.ms
 				);
 				return;
@@ -98,10 +98,10 @@
 	});
 	const face = $derived(live.state.card);
 	const current = $derived(page.view.question);
-	const shown = $derived(face.t === 'empty' ? null : face.question);
-	const hidden = $derived(page.pending || face.t === 'answered' || shown !== current);
-	const working = $derived(face.t === 'answered' && face.working);
-	const pressed = $derived(face.t === 'empty' ? null : face.pressed);
+	const shown = $derived(face._tag === 'empty' ? null : face.question);
+	const hidden = $derived(page.pending || face._tag === 'answered' || shown !== current);
+	const working = $derived(face._tag === 'answered' && face.working);
+	const pressed = $derived(face._tag === 'empty' ? null : face.pressed);
 
 	const moving = $derived(!prefersReducedMotion.current);
 	const docks = new MediaQuery('(width < 60em) and (height >= 40em)');
@@ -161,7 +161,7 @@
 		const question = current;
 		void page.beat;
 		whyOpen = false;
-		untrack(() => live.send({ t: 'changed', question, now: performance.now(), smooth: moving && !fromKeyboard() }));
+		untrack(() => live.send({ _tag: 'changed', question, now: performance.now(), smooth: moving && !fromKeyboard() }));
 		return () => clearTimeout(timers.swap);
 	});
 
@@ -174,11 +174,11 @@
 	function answer(value: Answer) {
 		aimAt(-1);
 		if (card?.contains(document.activeElement)) card.focus({ preventScroll: true });
-		live.send({ t: 'answered', value, now: performance.now() });
+		live.send({ _tag: 'answered', value, now: performance.now() });
 	}
 
 	function press(index: number) {
-		live.send({ t: 'pressed', index, current, pending: page.pending });
+		live.send({ _tag: 'pressed', index, current, pending: page.pending });
 	}
 
 	function onkeydown(event: KeyboardEvent) {
@@ -258,7 +258,7 @@
 				{#if shown.kind === 'thing'}
 					<div class="words">
 						<h2 id="{id}-q">
-							Is {#if face.t === 'open'}<span
+							Is {#if face._tag === 'open'}<span
 									class="thing"
 									out:leave={{ key: shown.thing.id }}>{shown.thing.label}</span
 								>{/if} on your list?

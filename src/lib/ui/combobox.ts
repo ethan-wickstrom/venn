@@ -13,22 +13,22 @@ export interface State<Item> {
 }
 
 export type Event<Item> =
-	| { t: 'typed'; text: string }
-	| { t: 'found'; query: string; items: Item[] }
-	| { t: 'failed'; query: string }
-	| { t: 'retry' }
-	| { t: 'focused' }
-	| { t: 'blurred' }
-	| { t: 'stepped'; by: 1 | -1 }
-	| { t: 'pointed'; at: number }
-	| { t: 'picked'; item: Item }
-	| { t: 'dismissed' };
+	| { _tag: 'typed'; text: string }
+	| { _tag: 'found'; query: string; items: Item[] }
+	| { _tag: 'failed'; query: string }
+	| { _tag: 'retry' }
+	| { _tag: 'focused' }
+	| { _tag: 'blurred' }
+	| { _tag: 'stepped'; by: 1 | -1 }
+	| { _tag: 'pointed'; at: number }
+	| { _tag: 'picked'; item: Item }
+	| { _tag: 'dismissed' };
 
 export type Effect<Item> =
-	| { t: 'search'; query: string }
-	| { t: 'unsearch' }
-	| { t: 'reveal'; at: number }
-	| { t: 'pick'; item: Item; cells: string[] };
+	| { _tag: 'search'; query: string }
+	| { _tag: 'unsearch' }
+	| { _tag: 'reveal'; at: number }
+	| { _tag: 'pick'; item: Item; cells: string[] };
 
 export const queryOf = (text: string): string => text.split(',')[0]?.trim() ?? '';
 
@@ -50,20 +50,20 @@ export function arrowStep({ key, isComposing }: Pick<KeyboardEvent, 'key' | 'isC
 }
 
 function step<Item>(box: State<Item>, event: Event<Item>): [State<Item>, Effect<Item>[]] {
-	switch (event.t) {
+	switch (event._tag) {
 		case 'typed': {
 			const next = { ...box, text: event.text, closed: false };
 			const query = queryOf(event.text);
 			if (query === queryOf(box.text)) return [next, []];
-			if (query === '') return [{ ...next, answer: null }, [{ t: 'unsearch' }]];
-			return [{ ...next, answer: null }, [{ t: 'unsearch' }, { t: 'search', query }]];
+			if (query === '') return [{ ...next, answer: null }, [{ _tag: 'unsearch' }]];
+			return [{ ...next, answer: null }, [{ _tag: 'unsearch' }, { _tag: 'search', query }]];
 		}
 		case 'failed':
 			if (event.query !== queryOf(box.text)) return [box, []];
 			return [{ ...box, answer: { query: event.query, failed: true } }, []];
 		case 'retry':
 			if (!box.answer || !('failed' in box.answer)) return [box, []];
-			return [{ ...box, answer: null, closed: false }, [{ t: 'search', query: box.answer.query }]];
+			return [{ ...box, answer: null, closed: false }, [{ _tag: 'search', query: box.answer.query }]];
 		case 'found':
 			if (event.query !== queryOf(box.text)) return [box, []];
 			return [{ ...box, answer: { query: event.query, items: event.items }, markedAt: 0 }, []];
@@ -76,15 +76,15 @@ function step<Item>(box: State<Item>, event: Event<Item>): [State<Item>, Effect<
 			if (!list) return [event.by === 1 && box.answer ? { ...box, closed: false } : box, []];
 			const count = Math.max(1, list.items.length);
 			const markedAt = (box.markedAt + event.by + count) % count;
-			return [{ ...box, markedAt }, [{ t: 'reveal', at: markedAt }]];
+			return [{ ...box, markedAt }, [{ _tag: 'reveal', at: markedAt }]];
 		}
 		case 'pointed':
 			return [{ ...box, markedAt: event.at }, []];
 		case 'picked':
 			if (!shown(box)?.items.includes(event.item)) return [box, []];
-			return [{ ...box, text: '', answer: null }, [{ t: 'unsearch' }, { t: 'pick', item: event.item, cells: cellsOf(box.text) }]];
+			return [{ ...box, text: '', answer: null }, [{ _tag: 'unsearch' }, { _tag: 'pick', item: event.item, cells: cellsOf(box.text) }]];
 		case 'dismissed':
-			return shown(box) ? [{ ...box, closed: true }, []] : step(box, { t: 'typed', text: '' });
+			return shown(box) ? [{ ...box, closed: true }, []] : step(box, { _tag: 'typed', text: '' });
 	}
 }
 

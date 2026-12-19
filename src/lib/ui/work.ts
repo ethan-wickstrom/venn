@@ -9,13 +9,13 @@ export interface Done {
 
 /** `things` counts candidates beyond the examples in this reading. */
 export type State =
-	| { t: 'idle'; things: number }
-	| { t: 'reading'; things: number; began: number; reached: number; stage: ReadStage; log: Done[] };
+	| { _tag: 'idle'; things: number }
+	| { _tag: 'reading'; things: number; began: number; reached: number; stage: ReadStage; log: Done[] };
 
 /** `stage` is null when the site is not reading. */
-export type Event = { t: 'status'; stage: ReadStage | null; things: number; now: number; names: string; facts: number };
+export type Event = { _tag: 'status'; stage: ReadStage | null; things: number; now: number; names: string; facts: number };
 
-export type Effect = { t: 'summary'; text: string };
+export type Effect = { _tag: 'summary'; text: string };
 
 function done(stage: ReadStage, names: string, facts: number, things: number): string {
 	switch (stage) {
@@ -33,23 +33,23 @@ function done(stage: ReadStage, names: string, facts: number, things: number): s
 
 function step(state: State, event: Event): [State, Effect[]] {
 	if (event.stage === null) {
-		if (state.t === 'idle') return [state, []];
-		const idle: State = { t: 'idle', things: 0 };
+		if (state._tag === 'idle') return [state, []];
+		const idle: State = { _tag: 'idle', things: 0 };
 		if (state.log.length === 0) return [idle, []];
 		const seconds = ((event.now - state.began) / 1000).toFixed(1);
 		const text = state.things > 0 ? `Considered ${state.things.toLocaleString('en')} possible ${state.things === 1 ? 'match' : 'matches'} in ${seconds} s` : `Read in ${seconds} s`;
-		return [idle, [{ t: 'summary', text }]];
+		return [idle, [{ _tag: 'summary', text }]];
 	}
 	const things = event.things > 0 ? event.things : state.things;
-	const was = state.t === 'reading' ? state : { began: event.now, reached: 0, log: [] };
+	const was = state._tag === 'reading' ? state : { began: event.now, reached: 0, log: [] };
 	const index = READ_STAGES.indexOf(event.stage);
 	const log = [...was.log];
 	for (let at = was.reached; at < index; at++) {
 		const text = done(READ_STAGES[at], event.names, event.facts, things);
 		if (text) log.push({ key: READ_STAGES[at], text, ms: event.now - was.began });
 	}
-	const next: State = { t: 'reading', things, began: was.began, reached: Math.max(was.reached, index), stage: event.stage, log };
-	return [next, state.t === 'reading' ? [] : [{ t: 'summary', text: '' }]];
+	const next: State = { _tag: 'reading', things, began: was.began, reached: Math.max(was.reached, index), stage: event.stage, log };
+	return [next, state._tag === 'reading' ? [] : [{ _tag: 'summary', text: '' }]];
 }
 
-export const work: Machine<State, Event, Effect> = { initial: { t: 'idle', things: 0 }, step };
+export const work: Machine<State, Event, Effect> = { initial: { _tag: 'idle', things: 0 }, step };

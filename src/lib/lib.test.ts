@@ -546,17 +546,17 @@ describe('the export', () => {
 	it('drops only the repaired checks from the visible warning and export', () => {
 		const view = sceneView(scenes.picked);
 		const machine = showing();
-		const [running] = machine.step(machine.initial, { t: 'asked', ask: scenes.picked.commands });
-		const [both] = machine.step(running, { t: 'viewed', done: true, view: {
+		const [running] = machine.step(machine.initial, { _tag: 'asked', ask: scenes.picked.commands });
+		const [both] = machine.step(running, { _tag: 'viewed', done: true, view: {
 			...view, status: { ...view.status, partial: 'list', gaps: ['categories', 'facts'] }
 		} });
 		expect(coverage(both.view.status)).toBe('I couldn’t check Wikipedia categories and facts on Wikidata. Some entries may be missing.');
-		const [one] = machine.step(both, { t: 'repaired', view: {
+		const [one] = machine.step(both, { _tag: 'repaired', view: {
 			...view, status: { ...view.status, partial: 'list', gaps: ['categories'] }
 		} });
 		expect(coverage(one.view.status)).toBe('I couldn’t check Wikipedia categories. Some entries may be missing.');
 		expect(tableText(one.view).rows[0]?.at(-2)).toBe(coverage(one.view.status));
-		const [done] = machine.step(one, { t: 'repaired', view });
+		const [done] = machine.step(one, { _tag: 'repaired', view });
 		expect(coverage(done.view.status)).toBe('');
 		expect(tableText(done.view).header).not.toContain('List status');
 	});
@@ -573,8 +573,8 @@ describe('the export', () => {
 describe('the combobox', () => {
 	const { initial: empty, step } = combobox<string>();
 	const play = (events: Event<string>[], from: Box<string> = empty) => events.reduce((box, event) => step(box, event)[0], from);
-	const typed = (text: string): Event<string> => ({ t: 'typed', text });
-	const found = (query: string, ...items: string[]): Event<string> => ({ t: 'found', query, items });
+	const typed = (text: string): Event<string> => ({ _tag: 'typed', text });
+	const found = (query: string, ...items: string[]): Event<string> => ({ _tag: 'found', query, items });
 
 	it.each([['ArrowDown', 1], ['ArrowUp', -1]] as const)('leaves %s to the input method during composition', (key, by) => {
 		expect(arrowStep({ key, isComposing: true }, true)).toBeNull();
@@ -587,25 +587,25 @@ describe('the combobox', () => {
 
 	it('searches when the query changes, and not when only the details after the comma do', () => {
 		const [box, effects] = step(empty, typed('Alien'));
-		expect(effects).toContainEqual({ t: 'search', query: 'Alien' });
+		expect(effects).toContainEqual({ _tag: 'search', query: 'Alien' });
 		expect(step(box, typed(' Alien , 1979'))[1]).toEqual([]);
-		expect(step(box, typed('Aliens'))[1]).toContainEqual({ t: 'search', query: 'Aliens' });
-		expect(step(box, typed(''))[1]).toEqual([{ t: 'unsearch' }]);
+		expect(step(box, typed('Aliens'))[1]).toContainEqual({ _tag: 'search', query: 'Aliens' });
+		expect(step(box, typed(''))[1]).toEqual([{ _tag: 'unsearch' }]);
 	});
 	it('retries only the current failed query and never offers stale matches', () => {
 		const waiting = play([typed('lion'), typed('tiger')]);
-		expect(play([{ t: 'failed', query: 'lion' }], waiting)).toEqual(waiting);
-		const failed = play([{ t: 'failed', query: 'tiger' }], waiting);
-		expect(step(failed, { t: 'retry' })).toEqual([waiting, [{ t: 'search', query: 'tiger' }]]);
+		expect(play([{ _tag: 'failed', query: 'lion' }], waiting)).toEqual(waiting);
+		const failed = play([{ _tag: 'failed', query: 'tiger' }], waiting);
+		expect(step(failed, { _tag: 'retry' })).toEqual([waiting, [{ _tag: 'search', query: 'tiger' }]]);
 		const noMatch = play([found('tiger')], waiting);
-		for (const box of [empty, waiting, noMatch]) expect(step(box, { t: 'retry' })).toEqual([box, []]);
+		for (const box of [empty, waiting, noMatch]) expect(step(box, { _tag: 'retry' })).toEqual([box, []]);
 	});
 	it('rejects a stale pointer selection and out-of-order replies through rapid edits', () => {
 		const waiting = play([typed('Berlin'), found('Berlin', 'Berlin'), typed('P'), typed('Paris'), typed('Tokyo')]);
-		expect(step(waiting, { t: 'picked', item: 'Berlin' })).toEqual([waiting, []]);
+		expect(step(waiting, { _tag: 'picked', item: 'Berlin' })).toEqual([waiting, []]);
 		const empty = play([found('Tokyo'), found('Paris', 'Paris'), found('Berlin', 'Berlin')], waiting);
 		expect(shown(empty)).toEqual({ query: 'Tokyo', items: [] });
-		expect(step(empty, { t: 'picked', item: 'Berlin' })).toEqual([empty, []]);
+		expect(step(empty, { _tag: 'picked', item: 'Berlin' })).toEqual([empty, []]);
 	});
 	it('shows only an answer to the current text', () => {
 		const waiting = play([typed('al')]);
@@ -614,32 +614,32 @@ describe('the combobox', () => {
 		expect(shown(answered)).toEqual({ query: 'al', items: ['Alien', 'Albania'] });
 		expect(shown(play([typed('alb')], answered))).toBeNull();
 		expect(shown(play([typed('')], answered))).toBeNull();
-		expect(shown(play([{ t: 'blurred' }], answered))).toBeNull();
-		expect(shown(play([{ t: 'blurred' }, { t: 'focused' }], answered))?.query).toBe('al');
+		expect(shown(play([{ _tag: 'blurred' }], answered))).toBeNull();
+		expect(shown(play([{ _tag: 'blurred' }, { _tag: 'focused' }], answered))?.query).toBe('al');
 	});
 	it('moves the mark through the list and around its ends, and asks for the marked thing to be in view', () => {
 		for (const items of [['a'], ['a', 'b'], ['a', 'b', 'c', 'd']]) {
 			const start = play([typed('x'), found('x', ...items)]);
-			const down = Array<Event<string>>(items.length).fill({ t: 'stepped', by: 1 });
+			const down = Array<Event<string>>(items.length).fill({ _tag: 'stepped', by: 1 });
 			expect(down.map((_, count) => play(down.slice(0, count + 1), start).markedAt)).toEqual([...items.keys()].map((at) => (at + 1) % items.length));
-			expect(step(start, { t: 'stepped', by: -1 })).toEqual([{ ...start, markedAt: items.length - 1 }, [{ t: 'reveal', at: items.length - 1 }]]);
-			expect(play([{ t: 'stepped', by: 1 }, { t: 'stepped', by: -1 }], start).markedAt).toBe(0);
+			expect(step(start, { _tag: 'stepped', by: -1 })).toEqual([{ ...start, markedAt: items.length - 1 }, [{ _tag: 'reveal', at: items.length - 1 }]]);
+			expect(play([{ _tag: 'stepped', by: 1 }, { _tag: 'stepped', by: -1 }], start).markedAt).toBe(0);
 		}
 	});
 	it('picks a thing with the details typed after it, and starts again empty', () => {
 		const answered = play([typed('alien, 1979 , , Scott'), found('alien', 'Alien')]);
-		const [box, effects] = step(answered, { t: 'picked', item: 'Alien' });
-		expect(effects).toContainEqual({ t: 'pick', item: 'Alien', cells: ['1979', 'Scott'] });
+		const [box, effects] = step(answered, { _tag: 'picked', item: 'Alien' });
+		expect(effects).toContainEqual({ _tag: 'pick', item: 'Alien', cells: ['1979', 'Scott'] });
 		expect(cellsOf('alien')).toEqual([]);
 		expect(box.text).toBe('');
-		expect(shown(play([{ t: 'stepped', by: 1 }], box))).toBeNull();
-		expect(step(box, typed('alien'))[1]).toContainEqual({ t: 'search', query: 'alien' });
+		expect(shown(play([{ _tag: 'stepped', by: 1 }], box))).toBeNull();
+		expect(step(box, typed('alien'))[1]).toContainEqual({ _tag: 'search', query: 'alien' });
 	});
 	it('closes the list on the first Escape, opens it again on ArrowDown, and empties the input on the second Escape', () => {
-		const closed = play([typed('al'), found('al', 'Alien'), { t: 'dismissed' }]);
+		const closed = play([typed('al'), found('al', 'Alien'), { _tag: 'dismissed' }]);
 		expect([closed.text, shown(closed)]).toEqual(['al', null]);
-		expect(shown(play([{ t: 'stepped', by: 1 }], closed))?.items).toEqual(['Alien']);
-		expect(play([{ t: 'dismissed' }], closed).text).toBe('');
+		expect(shown(play([{ _tag: 'stepped', by: 1 }], closed))?.items).toEqual(['Alien']);
+		expect(play([{ _tag: 'dismissed' }], closed).text).toBe('');
 	});
 	it('always has an answer or one search on its way for the text in the input, and never two, whatever the order of events', () => {
 		type World = { box: Box<string>; waiting: string | null; doubled: boolean };
@@ -647,8 +647,8 @@ describe('the combobox', () => {
 			const [box, effects] = step(world.box, event);
 			return effects.reduce<World>(
 				(next, effect) => {
-					if (effect.t === 'search') return { ...next, waiting: effect.query, doubled: next.doubled || next.waiting !== null };
-					return effect.t === 'unsearch' ? { ...next, waiting: null } : next;
+					if (effect._tag === 'search') return { ...next, waiting: effect.query, doubled: next.doubled || next.waiting !== null };
+					return effect._tag === 'unsearch' ? { ...next, waiting: null } : next;
 				},
 				{ ...world, box }
 			);
@@ -658,10 +658,10 @@ describe('the combobox', () => {
 			'type ab': (world) => send(world, typed('ab')),
 			'type a, 1': (world) => send(world, typed('a, 1')),
 			'empty the input': (world) => send(world, typed('')),
-			Escape: (world) => send(world, { t: 'dismissed' }),
-			ArrowDown: (world) => send(world, { t: 'stepped', by: 1 }),
-			'leave and return': (world) => send(send(world, { t: 'blurred' }), { t: 'focused' }),
-			pick: (world) => send(world, { t: 'picked', item: 'A' }),
+			Escape: (world) => send(world, { _tag: 'dismissed' }),
+			ArrowDown: (world) => send(world, { _tag: 'stepped', by: 1 }),
+			'leave and return': (world) => send(send(world, { _tag: 'blurred' }), { _tag: 'focused' }),
+			pick: (world) => send(world, { _tag: 'picked', item: 'A' }),
 			answer: (world) => (world.waiting === null ? world : { ...send(world, found(world.waiting, 'A')), waiting: null })
 		};
 		const broken: string[] = [];

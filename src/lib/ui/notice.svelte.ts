@@ -13,7 +13,7 @@ export class Notice {
 
 	constructor(outside: () => Outside) {
 		this.#live = new Live(notice, (effect, send) => {
-			switch (effect.t) {
+			switch (effect._tag) {
 				case 'say':
 					outside().say(effect.message);
 					return;
@@ -21,12 +21,12 @@ export class Notice {
 					void outside()
 						.copy(effect.text)
 						.then(
-							() => send({ t: 'told', message: effect.done }),
-							() => send({ t: 'refused' })
+							() => send({ _tag: 'told', message: effect.done }),
+							() => send({ _tag: 'refused' })
 						);
 					return;
 				case 'stay':
-					setTimeout(() => send({ t: 'stayed', turn: effect.turn }), effect.ms);
+					setTimeout(() => send({ _tag: 'stayed', turn: effect.turn }), effect.ms);
 					return;
 				default:
 					effect satisfies never;
@@ -38,9 +38,9 @@ export class Notice {
 		return this.#live.state.text;
 	}
 	tell(message: string): void {
-		this.#live.send({ t: 'told', message });
+		this.#live.send({ _tag: 'told', message });
 	}
 	copy(text: string, done: string): void {
-		this.#live.send({ t: 'copying', text, done });
+		this.#live.send({ _tag: 'copying', text, done });
 	}
 }

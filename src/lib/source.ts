@@ -19,7 +19,7 @@ export async function opening(fragment: string): Promise<Opening> {
 		const scene = name === null ? undefined : (await import('./fixtures/scenes.ts')).scenes[name];
 		if (scene) {
 			const session = { commands: scene.commands, labels: scene.labels ?? {} };
-			return scene.view ? { t: 'scene', view: scene.view, ...session } : { t: 'session', ...session };
+			return scene.view ? { _tag: 'scene', view: scene.view, ...session } : { _tag: 'session', ...session };
 		}
 	}
 	return openingOf(fragment);

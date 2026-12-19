@@ -63,28 +63,28 @@
 	const live = $derived(page.rows.filter((row) => !row.leaving && row.zone !== 'out'));
 	const ORDER: Record<Zone, number> = { yours: 0, sure: 1, doubt: 2, out: 3 };
 	type Item =
-		| { kind: 'group'; key: string; zone: Zone; count: number }
-		| { kind: 'row'; key: string; row: ShownRow }
-		| { kind: 'more'; key: string; count: number; first: string };
+		| { _tag: 'group'; key: string; zone: Zone; count: number }
+		| { _tag: 'row'; key: string; row: ShownRow }
+		| { _tag: 'more'; key: string; count: number; first: string };
 	const MAYBE = { shown: 8 };
 	let allMaybe = $state(false);
 	const items = $derived.by(() => {
 		const list: Item[] = [];
 		let zone: Zone | null = null;
 		let inGroup = 0;
-		let more: Extract<Item, { kind: 'more' }> | undefined;
+		let more: Extract<Item, { _tag: 'more' }> | undefined;
 		const sorted = [...rows].sort((a, b) => ORDER[a.zone] - ORDER[b.zone]);
 		sorted.forEach((row, index) => {
 			if (row.zone !== zone) {
 				zone = row.zone;
 				inGroup = 0;
 				const count = rows.filter((entry) => entry.zone === zone && !entry.leaving).length;
-				list.push({ kind: 'group', key: `group-${zone}`, zone, count });
+				list.push({ _tag: 'group', key: `group-${zone}`, zone, count });
 			}
 			const keep = row.zone !== 'doubt' || allMaybe || row.leaving || inGroup < MAYBE.shown || row.id === asked || page.fresh.has(row.id);
-			if (keep) list.push({ kind: 'row', key: row.id, row });
+			if (keep) list.push({ _tag: 'row', key: row.id, row });
 			else {
-				more ??= { kind: 'more', key: 'more-doubt', count: 0, first: row.id };
+				more ??= { _tag: 'more', key: 'more-doubt', count: 0, first: row.id };
 				more.count += 1;
 			}
 			if (!row.leaving) inGroup += 1;
@@ -366,21 +366,21 @@
 			{#each items as item (item.key)}
 				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 				<tr
-					data-id={item.kind === 'row' ? item.row.id : undefined}
-					class={item.kind === 'row' ? item.row.zone : item.kind === 'more' ? 'group more' : 'group'}
-					class:leaving={item.kind === 'row' && item.row.leaving}
-					class:open={item.kind === 'row' && opened === item.row.id}
-					class:off={item.kind === 'row' && page.preview !== null && !page.preview.ids.has(item.row.id)}
-					inert={item.kind === 'row' && item.row.leaving}
+					data-id={item._tag === 'row' ? item.row.id : undefined}
+					class={item._tag === 'row' ? item.row.zone : item._tag === 'more' ? 'group more' : 'group'}
+					class:leaving={item._tag === 'row' && item.row.leaving}
+					class:open={item._tag === 'row' && opened === item.row.id}
+					class:off={item._tag === 'row' && page.preview !== null && !page.preview.ids.has(item.row.id)}
+					inert={item._tag === 'row' && item.row.leaving}
 					animate:flip={{ delay: TIMING.rowsMove, duration: moving ? moveMs : 0, easing: easeInOut }}
-					onclick={() => item.kind === 'row' && (opened = opened === item.row.id ? null : item.row.id)}
+					onclick={() => item._tag === 'row' && (opened = opened === item.row.id ? null : item.row.id)}
 				>
-					{#if item.kind === 'group'}
+					{#if item._tag === 'group'}
 						<th colspan={columns.length + 1}>
 							<span class="caption">{groupLabel(item.zone, view.status.partial)}<span class="tally"><Count value={item.count} /></span></span>
 							{#if item.zone === 'doubt'}<span class="hint">Mark the ones on your list</span>{/if}
 						</th>
-					{:else if item.kind === 'more'}
+					{:else if item._tag === 'more'}
 						<td colspan={columns.length + 1}>
 							<button type="button" class="showmore tap" onclick={(event) => showMore(event, item.first)}
 								>Show {item.count.toLocaleString('en')} more<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"

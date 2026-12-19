@@ -35,7 +35,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		if (page.aim !== null) throw new Error('Previewed a stale answer');
 	};
 	try {
-		page.start({ t: 'session', commands: scenes.asking.commands, labels: {} });
+		page.start({ _tag: 'session', commands: scenes.asking.commands, labels: {} });
 		const view = sceneView(scenes.asking);
 		reply({ type: 'view', id: request(), view, done: true });
 		await until(() => !!visible('.ask .answers button'), 'First question ready');
@@ -47,7 +47,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		expectWaiting();
 		document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: '1', bubbles: true }));
 		if (page.asked !== 1 || request() !== held) throw new Error('Accepted a second answer');
-		page.start({ t: 'session', commands: page.commands, labels: page.labels });
+		page.start({ _tag: 'session', commands: page.commands, labels: page.labels });
 		if (!requests.some((m) => m.type === 'cancel' && m.id === held)) throw new Error('No cancellation');
 		reply({ type: 'view', id: held, view, done: true });
 		await new Promise(requestAnimationFrame);
@@ -85,7 +85,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		reply({ type: 'view', id: request(), view: { ...picked, status: { ...picked.status, partial: 'list' } }, done: true });
 		await until(() => !!visible('.guess.done') && !!visible('.warning'), 'Partial confirmation');
 		page.restart();
-		page.start({ t: 'session', commands: scenes.picked.commands, labels: {} });
+		page.start({ _tag: 'session', commands: scenes.picked.commands, labels: {} });
 		const original = request();
 		reply({ type: 'view', id: original, view: { ...picked, status: { ...picked.status, partial: 'list' } }, done: true });
 		await until(() => request() !== original, 'Automatic repair');
@@ -96,7 +96,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		if (verifyExports) {
 			await verifyExports(false);
 			page.restart();
-			page.start({ t: 'session', commands: scenes.picked.commands, labels: {} });
+			page.start({ _tag: 'session', commands: scenes.picked.commands, labels: {} });
 			const pending = request();
 			const partial = { ...picked, status: { ...picked.status, partial: 'list' as const, gaps: ['categories'] as const } };
 			reply({ type: 'view', id: pending, view: partial, done: true });
@@ -107,7 +107,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 			await verifyExports(true);
 		}
 		page.restart();
-		page.start({ t: 'session', commands: scenes.asking.commands, labels: {} });
+		page.start({ _tag: 'session', commands: scenes.asking.commands, labels: {} });
 		const shown = request();
 		reply({ type: 'view', id: shown, view: { ...view, status: { ...view.status, partial: 'list' } }, done: true });
 		await until(() => request() !== shown, 'Repair while answering');
@@ -120,7 +120,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		await until(() => page.recovered && !visible('.warning'), 'New evidence after answer');
 		if (page.view.change || visible('.change')) throw new Error('Compared an answer to a hidden result');
 		page.restart();
-		page.start({ t: 'session', commands: scenes.guessed.commands, labels: {} });
+		page.start({ _tag: 'session', commands: scenes.guessed.commands, labels: {} });
 		const proposal = request();
 		reply({ type: 'view', id: proposal, view: closing, done: true });
 		await until(() => request() !== proposal, 'Repair during confirmation');
@@ -135,7 +135,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		reply({ type: 'view', id: request(), view: { ...next, status: { ...next.status, partial: 'list' } }, done: true });
 		await until(() => !!visible('.asked') && !!visible('.warning') && !visible('.exports'), 'Replacement requires a new answer');
 		page.restart();
-		page.start({ t: 'session', commands: scenes.asking.commands, labels: {} });
+		page.start({ _tag: 'session', commands: scenes.asking.commands, labels: {} });
 		const empty = request();
 		const nothing = sceneView(scenes.nothing);
 		const inconclusive = { ...nothing, named: view.named, status: { ...nothing.status, partial: 'list' as const } };
@@ -147,7 +147,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 		if (!waiting || page.view.question !== view.question) throw new Error(`Retry: waiting=${waiting}, final phase=${page.view.status.phase}`);
 		await until(() => !!visible('.asked') && !!visible('.warning') && !page.recovered, 'Useful partial result after no match');
 		page.restart();
-		page.start({ t: 'session', commands: scenes.asking.commands, labels: {} });
+		page.start({ _tag: 'session', commands: scenes.asking.commands, labels: {} });
 		const refused = request();
 		reply({ type: 'view', id: refused, view: inconclusive, done: true });
 		await until(() => request() !== refused, 'Retry before exhaustion');

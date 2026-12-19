@@ -32,7 +32,7 @@ export function beginRecovery(page: Page, outcome: 'partial' | 'recovered') {
 		};
 	};
 	try {
-		page.start({ t: 'session', commands: [{ t: 'name', id: 'Q3123' }, { t: 'name', id: 'Q3143' }], labels: {} });
+		page.start({ _tag: 'session', commands: [{ t: 'name', id: 'Q3123' }, { t: 'name', id: 'Q3143' }], labels: {} });
 	} finally {
 		engine.spawn = spawn;
 	}

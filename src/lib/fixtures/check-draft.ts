@@ -34,7 +34,7 @@ export async function download() {
 
 export async function checkExports(page: Page) {
 	const picked = sceneView(scenes.picked);
-	page.start({ t: 'scene', commands: scenes.picked.commands, labels: {}, view: { ...picked, status: { ...picked.status, partial: 'list', gaps: ['categories'] } } });
+	page.start({ _tag: 'scene', commands: scenes.picked.commands, labels: {}, view: { ...picked, status: { ...picked.status, partial: 'list', gaps: ['categories'] } } });
 	await until(() => visible('.warning') && visible('.exports button'), 'Partial picked table');
 	await verifyFilmExports(true);
 }
@@ -78,7 +78,7 @@ export async function checkDraft(page: Page) {
 	const key = (key: string) => document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
 	try {
 		for (const timing of ['before', 'after']) {
-			page.start({ t: 'session', commands: scenes.asking.commands, labels: {} });
+			page.start({ _tag: 'session', commands: scenes.asking.commands, labels: {} });
 			const first = session().id;
 			reply({ type: 'view', id: first, view: sceneView(scenes.reading), done: false });
 			await until(() => visible('.work') && !visible('table'), 'Reading two films');

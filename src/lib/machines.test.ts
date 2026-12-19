@@ -70,70 +70,70 @@ describe('the machines', () => {
 describe('the session', () => {
 	const play = (events: SessionEvent[], from = session.initial) => events.reduce((state, event) => session.step(state, event)[0], from);
 	const named: SessionEvent[] = [
-		{ t: 'named', thing: thing('Q1', 'Io (moon)'), cells: ['1610'] },
-		{ t: 'did', command: { t: 'answer', thing: 'Q2', value: 'no' }, label: 'Europa' }
+		{ _tag: 'named', thing: thing('Q1', 'Io (moon)'), cells: ['1610'] },
+		{ _tag: 'did', command: { t: 'answer', thing: 'Q2', value: 'no' }, label: 'Europa' }
 	];
 
 	it('reports every change with the commands and only the labels they still use', () => {
 		const state = play(named);
 		expect(state.commands).toEqual([{ t: 'name', id: 'Q1', cells: ['1610'] }, { t: 'answer', thing: 'Q2', value: 'no' }]);
-		const [after, effects] = session.step(state, { t: 'revised', at: 1, value: null });
-		expect(effects).toEqual([{ t: 'changed', commands: after.commands, labels: { Q1: 'Io' } }]);
+		const [after, effects] = session.step(state, { _tag: 'revised', at: 1, value: null });
+		expect(effects).toEqual([{ _tag: 'changed', commands: after.commands, labels: { Q1: 'Io' } }]);
 		expect(after.labels).toEqual({ Q1: 'Io', Q2: 'Europa' });
 	});
 	it('names a thing without its disambiguation, and keeps a name that is nothing else', () => {
 		expect(play(named).labels.Q1).toBe('Io');
-		expect(play([{ t: 'named', thing: thing('Q3', '(500) Days'), cells: [] }]).labels.Q3).toBe('(500) Days');
-		expect(play([{ t: 'named', thing: thing('Q4', '(parenthesis)'), cells: [] }]).labels.Q4).toBe('(parenthesis)');
+		expect(play([{ _tag: 'named', thing: thing('Q3', '(500) Days'), cells: [] }]).labels.Q3).toBe('(500) Days');
+		expect(play([{ _tag: 'named', thing: thing('Q4', '(parenthesis)'), cells: [] }]).labels.Q4).toBe('(parenthesis)');
 	});
 	it('brings back what Start over cleared, until the next change', () => {
 		const before = play(named);
-		const cleared = play([{ t: 'restarted' }], before);
+		const cleared = play([{ _tag: 'restarted' }], before);
 		expect([cleared.commands, cleared.labels]).toEqual([[], {}]);
-		const back = play([{ t: 'restored' }], cleared);
+		const back = play([{ _tag: 'restored' }], cleared);
 		expect([back.commands, back.labels, back.restarted]).toEqual([before.commands, before.labels, null]);
-		const moved = play([{ t: 'named', thing: thing('Q5', 'Ganymede'), cells: [] }], cleared);
-		expect(session.step(moved, { t: 'restored' })).toEqual([moved, []]);
+		const moved = play([{ _tag: 'named', thing: thing('Q5', 'Ganymede'), cells: [] }], cleared);
+		expect(session.step(moved, { _tag: 'restored' })).toEqual([moved, []]);
 	});
 	it('learns a label without changing one it has, and without calling that a change', () => {
-		const [state, effects] = session.step(play(named), { t: 'learned', labels: { Q1: 'Io the moon', Q9: 'Callisto' }, things: [thing('Q1', 'Io, again')] });
+		const [state, effects] = session.step(play(named), { _tag: 'learned', labels: { Q1: 'Io the moon', Q9: 'Callisto' }, things: [thing('Q1', 'Io, again')] });
 		expect(effects).toEqual([]);
 		expect(state.labels).toEqual({ Q1: 'Io', Q2: 'Europa', Q9: 'Callisto' });
 		expect(state.things.get('Q1')?.label).toBe('Io, again');
 	});
 	it('changes nothing for a blank detail, or for an answer that is not there to revise', () => {
 		const state = play(named);
-		expect(session.step(state, { t: 'detailed', id: 'Q1', text: '  ' })).toEqual([state, []]);
-		expect(session.step(state, { t: 'revised', at: 0, value: 'yes' })).toEqual([state, []]);
-		expect(session.step(state, { t: 'revised', at: 7, value: null })).toEqual([state, []]);
-		expect(play([{ t: 'detailed', id: 'Q1', text: ' Galileo ' }], state).commands[0]).toEqual({ t: 'name', id: 'Q1', cells: ['1610', 'Galileo'] });
+		expect(session.step(state, { _tag: 'detailed', id: 'Q1', text: '  ' })).toEqual([state, []]);
+		expect(session.step(state, { _tag: 'revised', at: 0, value: 'yes' })).toEqual([state, []]);
+		expect(session.step(state, { _tag: 'revised', at: 7, value: null })).toEqual([state, []]);
+		expect(play([{ _tag: 'detailed', id: 'Q1', text: ' Galileo ' }], state).commands[0]).toEqual({ t: 'name', id: 'Q1', cells: ['1610', 'Galileo'] });
 	});
 });
 
 describe('the showing', () => {
 	const machine = showing<string>();
 	const play = (events: ShowingEvent<string>[], from = machine.initial) => events.reduce((state, event) => machine.step(state, event)[0], from);
-	const asked: ShowingEvent<string> = { t: 'asked', ask: 'q' };
+	const asked: ShowingEvent<string> = { _tag: 'asked', ask: 'q' };
 	const first = viewOf([row('Q1', 'sure'), row('Q2', 'doubt'), row('Q3', 'doubt')]);
-	const shown = play([asked, { t: 'viewed', view: first, done: true }]);
+	const shown = play([asked, { _tag: 'viewed', view: first, done: true }]);
 
 	it('publishes running before ask and drains inline replies in order after ask returns', () => {
 		const trace: string[] = [];
 		const live = new Live(machine, (effect, send) => {
-			trace.push(`${effect.t}:${live.state.work.t}:${live.state.beat}`);
-			if (effect.t === 'ask') {
-				send({ t: 'viewed', done: false, view: first });
-				send({ t: 'viewed', done: true, view: emptyView });
+			trace.push(`${effect._tag}:${live.state.work._tag}:${live.state.beat}`);
+			if (effect._tag === 'ask') {
+				send({ _tag: 'viewed', done: false, view: first });
+				send({ _tag: 'viewed', done: true, view: emptyView });
 				expect(live.state.view).toBe(emptyView);
-				trace.push(`return:${live.state.work.t}:${live.state.beat}`);
-			} else if (effect.t === 'showed') {
+				trace.push(`return:${live.state.work._tag}:${live.state.beat}`);
+			} else if (effect._tag === 'showed') {
 				expect(effect.before).toBe(first);
 				expect(live.state.view).toBe(emptyView);
 			}
 		});
 		live.send(asked);
 		const final = live.state;
-		live.send({ t: 'viewed', done: true, view: first });
+		live.send({ _tag: 'viewed', done: true, view: first });
 		expect(live.state).toBe(final);
 		expect(trace).toEqual(['ask:running:0', 'return:running:0', 'showed:idle:1']);
 	});
@@ -141,31 +141,31 @@ describe('the showing', () => {
 		const trace: string[] = [];
 		const peer = new Live(machine, () => trace.push('peer'));
 		const live = new Live(machine, (effect, send) => {
-			trace.push(`${effect.t}:${live.state.work.t}:${live.state.beat}`);
-			if (effect.t === 'cancel') {
+			trace.push(`${effect._tag}:${live.state.work._tag}:${live.state.beat}`);
+			if (effect._tag === 'cancel') {
 				send(asked);
 				peer.send(asked);
-				trace.push(`back:${live.state.work.t}`);
+				trace.push(`back:${live.state.work._tag}`);
 			}
 		});
 		live.send(asked);
-		live.send({ t: 'cleared' });
+		live.send({ _tag: 'cleared' });
 		expect(trace).toEqual(['ask:running:0', 'cancel:idle:1', 'peer', 'back:idle', 'showed:idle:1', 'ask:running:1']);
 	});
 	it('keeps the cleared state and drops the queued freeze and remaining effects when cancel throws', () => {
 		const trace: string[] = [];
 		const live = new Live(machine, (effect, send) => {
-			trace.push(effect.t);
-			if (effect.t === 'cancel') {
-				send({ t: 'froze', view: first });
+			trace.push(effect._tag);
+			if (effect._tag === 'cancel') {
+				send({ _tag: 'froze', view: first });
 				throw new Error('refused');
 			}
 		});
 		live.send(asked);
-		expect(() => live.send({ t: 'cleared' })).toThrow('refused');
-		expect(live.state.work.t).toBe('idle');
+		expect(() => live.send({ _tag: 'cleared' })).toThrow('refused');
+		expect(live.state.work._tag).toBe('idle');
 		live.send(asked);
-		expect([live.state.beat, live.state.work.t, trace]).toEqual([1, 'running', ['ask', 'cancel', 'ask']]);
+		expect([live.state.beat, live.state.work._tag, trace]).toEqual([1, 'running', ['ask', 'cancel', 'ask']]);
 	});
 	it('publishes distinct equivalent states even without a mounted reader', async () => {
 		vi.useFakeTimers();
@@ -183,74 +183,74 @@ describe('the showing', () => {
 	});
 	it('shows a whole View, and says what it showed and what was there before', () => {
 		const next = viewOf([row('Q1', 'sure'), row('Q2', 'sure')]);
-		const [state, effects] = machine.step(play([asked], shown), { t: 'viewed', view: next, done: true });
-		expect(effects).toEqual([{ t: 'showed', view: next, before: first }]);
-		expect([state.view, state.beat, state.work]).toEqual([next, 2, { t: 'idle' }]);
+		const [state, effects] = machine.step(play([asked], shown), { _tag: 'viewed', view: next, done: true });
+		expect(effects).toEqual([{ _tag: 'showed', view: next, before: first }]);
+		expect([state.view, state.beat, state.work]).toEqual([next, 2, { _tag: 'idle' }]);
 		expect(state.rows.map((entry) => `${entry.id}${entry.leaving ? ' leaving' : ''}`)).toEqual(['Q1', 'Q2', 'Q3 leaving']);
-		expect(play([{ t: 'swept' }], state).rows.map((entry) => entry.id)).toEqual(['Q1', 'Q2']);
+		expect(play([{ _tag: 'swept' }], state).rows.map((entry) => entry.id)).toEqual(['Q1', 'Q2']);
 	});
 	it('marks the rows a View made sure, unless there was no table before or they are too many to tell apart', () => {
 		const sure = (count: number) => viewOf(Array.from({ length: 8 }, (_, at) => row(`Q${at + 1}`, at < count ? 'sure' : 'doubt')));
 		expect(shown.fresh.size).toBe(0);
-		const from = play([asked, { t: 'viewed', view: sure(1), done: true }]);
-		const after = (count: number) => [...play([asked, { t: 'viewed', view: sure(count), done: true }], from).fresh];
+		const from = play([asked, { _tag: 'viewed', view: sure(1), done: true }]);
+		const after = (count: number) => [...play([asked, { _tag: 'viewed', view: sure(count), done: true }], from).fresh];
 		expect(after(7)).toEqual(['Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7']);
 		expect(after(8)).toEqual([]);
 	});
 	it('keeps the table on the page while the engine reads, and only says what it is doing', () => {
 		const reading = viewOf([], { status: { phase: 'reading', note: 'Reading.' } });
-		const kept = play([asked, { t: 'viewed', view: reading, done: false }], shown);
-		expect([kept.view, kept.work, kept.beat]).toEqual([first, { t: 'running', progress: reading.status }, 1]);
-		const bare = play([asked, { t: 'viewed', view: reading, done: false }]);
-		expect([bare.view, bare.work, bare.beat]).toEqual([reading, { t: 'running', progress: null }, 0]);
+		const kept = play([asked, { _tag: 'viewed', view: reading, done: false }], shown);
+		expect([kept.view, kept.work, kept.beat]).toEqual([first, { _tag: 'running', progress: reading.status }, 1]);
+		const bare = play([asked, { _tag: 'viewed', view: reading, done: false }]);
+		expect([bare.view, bare.work, bare.beat]).toEqual([reading, { _tag: 'running', progress: null }, 0]);
 	});
 	it('says a run failed over the table it has, and asks nothing', () => {
-		const state = play([asked, { t: 'failed', message: 'No service answered.' }], { ...shown, view: { ...first, question: { kind: 'closing', list: 'films', text: '' } } });
-		expect([state.view.status, state.view.question, state.view.table, state.work]).toEqual([{ phase: 'error', note: 'No service answered.' }, null, first.table, { t: 'idle' }]);
+		const state = play([asked, { _tag: 'failed', message: 'No service answered.' }], { ...shown, view: { ...first, question: { kind: 'closing', list: 'films', text: '' } } });
+		expect([state.view.status, state.view.question, state.view.table, state.work]).toEqual([{ phase: 'error', note: 'No service answered.' }, null, first.table, { _tag: 'idle' }]);
 	});
 	it('ignores what a run sends after the run was dropped', () => {
-		const [cleared, effects] = machine.step(play([asked], shown), { t: 'cleared' });
+		const [cleared, effects] = machine.step(play([asked], shown), { _tag: 'cleared' });
 		expect(cleared.view).toBe(emptyView);
-		expect(effects).toEqual([{ t: 'cancel' }, { t: 'showed', view: emptyView, before: first }]);
-		expect(machine.step(shown, { t: 'cleared' })[1]).toEqual([{ t: 'showed', view: emptyView, before: first }]);
-		expect(machine.step(cleared, { t: 'viewed', view: first, done: true })).toEqual([cleared, []]);
-		expect(machine.step(cleared, { t: 'failed', message: 'late' })).toEqual([cleared, []]);
-		const frozen = play([{ t: 'froze', view: first }]);
-		expect(machine.step(frozen, { t: 'viewed', view: emptyView, done: true })).toEqual([frozen, []]);
+		expect(effects).toEqual([{ _tag: 'cancel' }, { _tag: 'showed', view: emptyView, before: first }]);
+		expect(machine.step(shown, { _tag: 'cleared' })[1]).toEqual([{ _tag: 'showed', view: emptyView, before: first }]);
+		expect(machine.step(cleared, { _tag: 'viewed', view: first, done: true })).toEqual([cleared, []]);
+		expect(machine.step(cleared, { _tag: 'failed', message: 'late' })).toEqual([cleared, []]);
+		const frozen = play([{ _tag: 'froze', view: first }]);
+		expect(machine.step(frozen, { _tag: 'viewed', view: emptyView, done: true })).toEqual([frozen, []]);
 	});
 });
 
 describe('the peek', () => {
 	const machine = peek<string, number, string>();
 	it('asks afresh for each list pointed at, and shows only the answer for the list still pointed at', () => {
-		const [first, effects] = machine.step(machine.initial, { t: 'pointed', list: 'a', size: 3, ask: 'ask a' });
-		expect(effects).toEqual([{ t: 'cancel' }, { t: 'ask', list: 'a', ask: 'ask a' }]);
-		const [second] = machine.step(first, { t: 'pointed', list: 'b', size: 5, ask: 'ask b' });
-		expect(machine.step(second, { t: 'previewed', list: 'a', ids: new Set([1]) })).toEqual([second, []]);
-		expect(machine.step(second, { t: 'previewed', list: 'b', ids: new Set([2]) })[0]).toEqual({ t: 'shown', list: 'b', size: 5, ids: new Set([2]) });
+		const [first, effects] = machine.step(machine.initial, { _tag: 'pointed', list: 'a', size: 3, ask: 'ask a' });
+		expect(effects).toEqual([{ _tag: 'cancel' }, { _tag: 'ask', list: 'a', ask: 'ask a' }]);
+		const [second] = machine.step(first, { _tag: 'pointed', list: 'b', size: 5, ask: 'ask b' });
+		expect(machine.step(second, { _tag: 'previewed', list: 'a', ids: new Set([1]) })).toEqual([second, []]);
+		expect(machine.step(second, { _tag: 'previewed', list: 'b', ids: new Set([2]) })[0]).toEqual({ _tag: 'shown', list: 'b', size: 5, ids: new Set([2]) });
 	});
 	it('cancels when the pointer leaves, once', () => {
-		const [asking] = machine.step(machine.initial, { t: 'pointed', list: 'a', size: 3, ask: 'ask a' });
-		const [away, effects] = machine.step(asking, { t: 'left' });
-		expect([away, effects]).toEqual([{ t: 'away' }, [{ t: 'cancel' }]]);
-		expect(machine.step(away, { t: 'left' })).toEqual([away, []]);
-		expect(machine.step(away, { t: 'previewed', list: 'a', ids: new Set([1]) })).toEqual([away, []]);
+		const [asking] = machine.step(machine.initial, { _tag: 'pointed', list: 'a', size: 3, ask: 'ask a' });
+		const [away, effects] = machine.step(asking, { _tag: 'left' });
+		expect([away, effects]).toEqual([{ _tag: 'away' }, [{ _tag: 'cancel' }]]);
+		expect(machine.step(away, { _tag: 'left' })).toEqual([away, []]);
+		expect(machine.step(away, { _tag: 'previewed', list: 'a', ids: new Set([1]) })).toEqual([away, []]);
 	});
 });
 
 describe('the notice', () => {
 	it('says a message aloud and keeps it until its own time is up, not an earlier message’s', () => {
-		const [first, effects] = notice.step(notice.initial, { t: 'told', message: 'Copied.' });
-		expect(effects).toEqual([{ t: 'say', message: 'Copied.' }, { t: 'stay', ms: 2400, turn: 1 }]);
-		const [second] = notice.step(first, { t: 'told', message: 'Downloaded.' });
-		expect(notice.step(second, { t: 'stayed', turn: 1 })[0].text).toBe('Downloaded.');
-		expect(notice.step(second, { t: 'stayed', turn: 2 })[0].text).toBe('');
+		const [first, effects] = notice.step(notice.initial, { _tag: 'told', message: 'Copied.' });
+		expect(effects).toEqual([{ _tag: 'say', message: 'Copied.' }, { _tag: 'stay', ms: 2400, turn: 1 }]);
+		const [second] = notice.step(first, { _tag: 'told', message: 'Downloaded.' });
+		expect(notice.step(second, { _tag: 'stayed', turn: 1 })[0].text).toBe('Downloaded.');
+		expect(notice.step(second, { _tag: 'stayed', turn: 2 })[0].text).toBe('');
 	});
 	it('says nothing until the copy is done, and says so when it is refused', () => {
-		expect(notice.step(notice.initial, { t: 'copying', text: 'a\tb', done: 'Copied.' })).toEqual([notice.initial, [{ t: 'copy', text: 'a\tb', done: 'Copied.' }]]);
-		const [refused, effects] = notice.step(notice.initial, { t: 'refused' });
+		expect(notice.step(notice.initial, { _tag: 'copying', text: 'a\tb', done: 'Copied.' })).toEqual([notice.initial, [{ _tag: 'copy', text: 'a\tb', done: 'Copied.' }]]);
+		const [refused, effects] = notice.step(notice.initial, { _tag: 'refused' });
 		expect(refused.text).toContain('copy it by hand');
-		expect(effects[0]).toEqual({ t: 'say', message: refused.text });
+		expect(effects[0]).toEqual({ _tag: 'say', message: refused.text });
 	});
 });
 
@@ -386,17 +386,17 @@ describe('the page', () => {
 	});
 	it('opens a session by asking the engine without writing the address, and a scene without the engine', () => {
 		const opened = world();
-		opened.page.start({ t: 'session', commands: [{ t: 'name', id: 'Q1' }], labels: { Q1: 'Io' } });
+		opened.page.start({ _tag: 'session', commands: [{ t: 'name', id: 'Q1' }], labels: { Q1: 'Io' } });
 		expect([opened.runs.length, opened.written, opened.page.named[0]?.label]).toEqual([1, [], 'Io']);
 		const blank = world();
-		blank.page.start({ t: 'session', commands: [], labels: {} });
+		blank.page.start({ _tag: 'session', commands: [], labels: {} });
 		expect([blank.connected(), blank.page.view, blank.page.beat]).toEqual([0, emptyView, 0]);
 		const scene = world();
-		scene.page.start({ t: 'scene', commands: [{ t: 'name', id: 'Q1' }], labels: {}, view: asking });
+		scene.page.start({ _tag: 'scene', commands: [{ t: 'name', id: 'Q1' }], labels: {}, view: asking });
 		scene.page.peek('galilean');
 		expect([scene.connected(), scene.page.view, scene.page.pending, scene.page.beat]).toEqual([0, asking, false, 1]);
 		const unread = world();
-		unread.page.start({ t: 'unread' });
+		unread.page.start({ _tag: 'unread' });
 		expect(unread.page.unread).toBe(true);
 		unread.page.restart();
 		expect(unread.page.unread).toBe(false);
@@ -411,72 +411,72 @@ describe('the question card', () => {
 	let effects: readonly CardEffect[];
 	const send = (event: CardEvent) => ([state, effects] = card.step(state, event));
 	const ticket = (timer: 'swap' | 'late'): number => {
-		const wait = effects.find((effect) => effect.t === 'wait' && effect.timer === timer);
-		if (wait?.t !== 'wait') throw new Error(`no ${timer} timer`);
+		const wait = effects.find((effect) => effect._tag === 'wait' && effect.timer === timer);
+		if (wait?._tag !== 'wait') throw new Error(`no ${timer} timer`);
 		return wait.ticket;
 	};
 	const answer = (now: number) => {
-		send({ t: 'pressed', index: 0, current: state.card.t === 'empty' ? null : state.card.question, pending: false });
-		send({ t: 'answered', value: 'yes', now });
+		send({ _tag: 'pressed', index: 0, current: state.card._tag === 'empty' ? null : state.card.question, pending: false });
+		send({ _tag: 'answered', value: 'yes', now });
 	};
 	const openOn = (question: Question) => {
 		state = card.initial;
-		send({ t: 'changed', question, now: 0, smooth: true });
+		send({ _tag: 'changed', question, now: 0, smooth: true });
 	};
 
 	it('waits for the next question from the answer, not from when the engine replies, and not at all from the keys', () => {
 		openOn(q1);
 		answer(1000);
-		send({ t: 'changed', question: q2, now: 1030, smooth: true });
-		expect(effects).toEqual([{ t: 'wait', timer: 'swap', ms: 90, ticket: ticket('swap') }]);
-		expect(state.card).toMatchObject({ t: 'answered', question: q1 });
-		send({ t: 'due', timer: 'swap', ticket: ticket('swap'), pending: false });
-		expect(state.card).toEqual({ t: 'open', question: q2, pressed: null });
+		send({ _tag: 'changed', question: q2, now: 1030, smooth: true });
+		expect(effects).toEqual([{ _tag: 'wait', timer: 'swap', ms: 90, ticket: ticket('swap') }]);
+		expect(state.card).toMatchObject({ _tag: 'answered', question: q1 });
+		send({ _tag: 'due', timer: 'swap', ticket: ticket('swap'), pending: false });
+		expect(state.card).toEqual({ _tag: 'open', question: q2, pressed: null });
 
 		answer(2000);
-		send({ t: 'changed', question: q3, now: 2030, smooth: false });
-		expect(state.card).toEqual({ t: 'open', question: q3, pressed: null });
-		expect(effects).toEqual([{ t: 'revealed', question: q3 }]);
+		send({ _tag: 'changed', question: q3, now: 2030, smooth: false });
+		expect(state.card).toEqual({ _tag: 'open', question: q3, pressed: null });
+		expect(effects).toEqual([{ _tag: 'revealed', question: q3 }]);
 	});
 	it('shows the working line only for the answer whose timer it is', () => {
 		openOn(q1);
 		answer(1000);
 		const first = ticket('late');
-		send({ t: 'changed', question: q2, now: 1200, smooth: true });
+		send({ _tag: 'changed', question: q2, now: 1200, smooth: true });
 		answer(1300);
 		const second = ticket('late');
-		send({ t: 'due', timer: 'late', ticket: first, pending: true });
-		expect(state.card).toMatchObject({ t: 'answered', question: q2, working: false });
-		send({ t: 'due', timer: 'late', ticket: second, pending: true });
-		expect(state.card).toMatchObject({ t: 'answered', question: q2, working: true });
+		send({ _tag: 'due', timer: 'late', ticket: first, pending: true });
+		expect(state.card).toMatchObject({ _tag: 'answered', question: q2, working: false });
+		send({ _tag: 'due', timer: 'late', ticket: second, pending: true });
+		expect(state.card).toMatchObject({ _tag: 'answered', question: q2, working: true });
 	});
 	it('does not let a swap timer from an earlier answer bring a newer question early', () => {
 		openOn(q1);
 		answer(1000);
-		send({ t: 'changed', question: q2, now: 1030, smooth: true });
+		send({ _tag: 'changed', question: q2, now: 1030, smooth: true });
 		const early = ticket('swap');
-		send({ t: 'pressed', index: 1, current: q2, pending: false });
+		send({ _tag: 'pressed', index: 1, current: q2, pending: false });
 		answer(1050);
-		send({ t: 'changed', question: q3, now: 1060, smooth: true });
-		expect(effects).toEqual([{ t: 'wait', timer: 'swap', ms: 110, ticket: ticket('swap') }]);
-		send({ t: 'due', timer: 'swap', ticket: early, pending: false });
-		expect(state.card).toMatchObject({ t: 'answered', question: q2 });
+		send({ _tag: 'changed', question: q3, now: 1060, smooth: true });
+		expect(effects).toEqual([{ _tag: 'wait', timer: 'swap', ms: 110, ticket: ticket('swap') }]);
+		send({ _tag: 'due', timer: 'swap', ticket: early, pending: false });
+		expect(state.card).toMatchObject({ _tag: 'answered', question: q2 });
 	});
 	it('takes a press while the next question waits as a wish to see it, not as an answer to the old one', () => {
 		openOn(q1);
 		answer(1000);
-		send({ t: 'changed', question: q2, now: 1030, smooth: true });
-		send({ t: 'pressed', index: 2, current: q2, pending: false });
-		expect(state.card).toEqual({ t: 'open', question: q2, pressed: null });
-		expect(effects).toEqual([{ t: 'revealed', question: q2 }]);
-		send({ t: 'pressed', index: 2, current: q2, pending: true });
+		send({ _tag: 'changed', question: q2, now: 1030, smooth: true });
+		send({ _tag: 'pressed', index: 2, current: q2, pending: false });
+		expect(state.card).toEqual({ _tag: 'open', question: q2, pressed: null });
+		expect(effects).toEqual([{ _tag: 'revealed', question: q2 }]);
+		send({ _tag: 'pressed', index: 2, current: q2, pending: true });
 		expect(effects).toEqual([]);
 	});
 });
 
 describe('the reading log', () => {
 	const read = (stage: WorkEvent['stage'], now: number, things = 0): WorkEvent => ({
-		t: 'status',
+		_tag: 'status',
 		stage,
 		things,
 		now,
@@ -493,12 +493,12 @@ describe('the reading log', () => {
 		}
 		return { state, effects };
 	};
-	const keys = (state: ReturnType<typeof play>['state']) => (state.t === 'reading' ? state.log.map((entry) => entry.key) : []);
+	const keys = (state: ReturnType<typeof play>['state']) => (state._tag === 'reading' ? state.log.map((entry) => entry.key) : []);
 
 	it('logs every stage it passed, also those the engine skipped over', () => {
 		const { state } = play(read('start', 1000), read('loading', 1500, 40), read('testing', 2500, 40));
-		expect(state).toMatchObject({ t: 'reading', stage: 'testing' });
-		if (state.t !== 'reading') return;
+		expect(state).toMatchObject({ _tag: 'reading', stage: 'testing' });
+		if (state._tag !== 'reading') return;
 		expect(state.log).toEqual([
 			{ key: 'start', text: 'Looked for information about Ada and Alan', ms: 500 },
 			{ key: 'things', text: 'Found 2 clues to compare', ms: 500 },
@@ -513,9 +513,9 @@ describe('the reading log', () => {
 	it('says how long reading took when it ends, and clears that when the next reading starts', () => {
 		const { state, effects } = play(read('start', 1000), read('loading', 1200, 1234), read(null, 3500), read('start', 5000));
 		expect(effects).toEqual([
-			{ t: 'summary', text: '' },
-			{ t: 'summary', text: 'Considered 1,234 possible matches in 2.5 s' },
-			{ t: 'summary', text: '' }
+			{ _tag: 'summary', text: '' },
+			{ _tag: 'summary', text: 'Considered 1,234 possible matches in 2.5 s' },
+			{ _tag: 'summary', text: '' }
 		]);
 		expect(keys(state)).toEqual([]);
 	});
@@ -525,6 +525,6 @@ describe('the reading log', () => {
 		expect(keys(state)).not.toContain('loading');
 	});
 	it('says nothing when it ends before any stage was done', () => {
-		expect(play(read('start', 0), read(null, 900)).effects).toEqual([{ t: 'summary', text: '' }]);
+		expect(play(read('start', 0), read(null, 900)).effects).toEqual([{ _tag: 'summary', text: '' }]);
 	});
 });

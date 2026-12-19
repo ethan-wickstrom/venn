@@ -6,9 +6,9 @@ export interface Session {
 }
 
 export type Opening =
-	| ({ t: 'session' } & Session)
-	| ({ t: 'scene'; view: View } & Session)
-	| { t: 'unread' };
+	| ({ _tag: 'session' } & Session)
+	| ({ _tag: 'scene'; view: View } & Session)
+	| { _tag: 'unread' };
 
 const ANSWER_CODE: Record<Answer, string> = { yes: 'y', no: 'n', unsure: 'u' };
 const ANSWER: Record<string, Answer> = { y: 'yes', n: 'no', u: 'unsure' };
@@ -116,7 +116,7 @@ export function decodeSession(fragment: string): Session | Error {
 
 export function openingOf(fragment: string): Opening {
 	const session = decodeSession(fragment);
-	return session instanceof Error ? { t: 'unread' } : { t: 'session', ...session };
+	return session instanceof Error ? { _tag: 'unread' } : { _tag: 'session', ...session };
 }
 
 export function fragmentParam(fragment: string, name: string): string | null {

@@ -22,21 +22,21 @@ export interface Named {
 }
 
 export type Event =
-	| { t: 'opened'; commands: Command[]; labels: Labels }
-	| { t: 'unreadable' }
-	| ({ t: 'named' } & Named)
-	| { t: 'began'; things: readonly Named[] }
-	| { t: 'did'; command: Command; label?: string }
-	| { t: 'confirmed'; id: ItemId; label: string }
-	| { t: 'detailed'; id: ItemId; text: string }
-	| { t: 'undropped'; id: ItemId }
-	| { t: 'revised'; at: number; value: Answer | null }
-	| { t: 'restarted' }
-	| { t: 'restored' }
-	| { t: 'learned'; labels: Labels; things: readonly Thing[] };
+	| { _tag: 'opened'; commands: Command[]; labels: Labels }
+	| { _tag: 'unreadable' }
+	| ({ _tag: 'named' } & Named)
+	| { _tag: 'began'; things: readonly Named[] }
+	| { _tag: 'did'; command: Command; label?: string }
+	| { _tag: 'confirmed'; id: ItemId; label: string }
+	| { _tag: 'detailed'; id: ItemId; text: string }
+	| { _tag: 'undropped'; id: ItemId }
+	| { _tag: 'revised'; at: number; value: Answer | null }
+	| { _tag: 'restarted' }
+	| { _tag: 'restored' }
+	| { _tag: 'learned'; labels: Labels; things: readonly Thing[] };
 
 /** `labels` holds only the labels the commands still use. */
-export type Effect = { t: 'changed'; commands: Command[]; labels: Labels };
+export type Effect = { _tag: 'changed'; commands: Command[]; labels: Labels };
 
 const labelled = (labels: Labels, key: string, label: string): Labels => (labels[key] === label ? labels : { ...labels, [key]: label });
 
@@ -52,13 +52,13 @@ function used(commands: readonly Command[], labels: Labels): Labels {
 }
 
 function change(state: State, commands: Command[], labels: Labels = state.labels): [State, Effect[]] {
-	return [{ ...state, commands, labels, restarted: null }, [{ t: 'changed', commands, labels: used(commands, labels) }]];
+	return [{ ...state, commands, labels, restarted: null }, [{ _tag: 'changed', commands, labels: used(commands, labels) }]];
 }
 
 const same = (state: State): [State, Effect[]] => [state, []];
 
 function step(state: State, event: Event): [State, Effect[]] {
-	switch (event.t) {
+	switch (event._tag) {
 		case 'opened':
 			return same({ ...state, commands: event.commands, labels: event.labels });
 		case 'unreadable':

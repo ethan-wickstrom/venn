@@ -47,12 +47,12 @@
 	let generation = 0;
 
 	const live = new Live(combobox<Suggestion>(), (effect, send) => {
-		switch (effect.t) {
+		switch (effect._tag) {
 			case 'search': {
 				const request = ++generation;
 				timer = setTimeout(() => search(effect.query,
-					(items) => { if (request === generation) send({ t: 'found', query: effect.query, items }); },
-					() => { if (request === generation) send({ t: 'failed', query: effect.query }); }), WAIT);
+					(items) => { if (request === generation) send({ _tag: 'found', query: effect.query, items }); },
+					() => { if (request === generation) send({ _tag: 'failed', query: effect.query }); }), WAIT);
 				return;
 			}
 			case 'unsearch':
@@ -95,9 +95,9 @@
 	export async function type(typed: string, wanted: Suggestion): Promise<boolean> {
 		const mine = ++demo;
 		input?.focus();
-		send({ t: 'typed', text: '' });
+		send({ _tag: 'typed', text: '' });
 		for (const character of typed) {
-			send({ t: 'typed', text: box.text + character });
+			send({ _tag: 'typed', text: box.text + character });
 			await sleep(DEMO.key);
 			if (mine !== demo) return false;
 		}
@@ -109,33 +109,33 @@
 		const items = list?.items ?? [];
 		let at = items.findIndex((item) => item.id === wanted.id);
 		if (at < 0) {
-			send({ t: 'found', query, items: [wanted, ...items] });
+			send({ _tag: 'found', query, items: [wanted, ...items] });
 			at = 0;
 		}
-		send({ t: 'pointed', at });
+		send({ _tag: 'pointed', at });
 		await sleep(DEMO.look);
 		if (mine !== demo) return false;
 		const item = list?.items.find((item) => item.id === wanted.id);
 		if (!item) return false;
-		send({ t: 'picked', item });
+		send({ _tag: 'picked', item });
 		return true;
 	}
 
 	function onkeydown(event: KeyboardEvent) {
 		demo += 1;
 		const arrow = arrowStep(event, !!list);
-		if (event.key === 'Escape') send({ t: 'dismissed' });
+		if (event.key === 'Escape') send({ _tag: 'dismissed' });
 		else if (arrow) {
 			if (arrow.cancel) event.preventDefault();
-			send({ t: 'stepped', by: arrow.by });
+			send({ _tag: 'stepped', by: arrow.by });
 		}
 	}
 
 	function submit(event: SubmitEvent) {
 		event.preventDefault();
 		if (!query) return;
-		if (marked) send({ t: 'picked', item: marked });
-		else send({ t: 'retry' });
+		if (marked) send({ _tag: 'picked', item: marked });
+		else send({ _tag: 'retry' });
 	}
 </script>
 
@@ -158,10 +158,10 @@
 			enterkeyhint="done"
 			{placeholder}
 			value={box.text}
-			oninput={(event) => { demo++; send({ t: 'typed', text: event.currentTarget.value }); }}
+			oninput={(event) => { demo++; send({ _tag: 'typed', text: event.currentTarget.value }); }}
 			{onkeydown}
-			onblur={() => send({ t: 'blurred' })}
-			onfocus={() => send({ t: 'focused' })}
+			onblur={() => send({ _tag: 'blurred' })}
+			onfocus={() => send({ _tag: 'focused' })}
 		/>
 	</form>
 	{#if query && !box.closed}
@@ -182,8 +182,8 @@
 							role="option"
 							aria-selected={at === box.markedAt}
 							onmousedown={(event) => event.preventDefault()}
-							onpointermove={() => send({ t: 'pointed', at })}
-							onclick={() => send({ t: 'picked', item })}
+							onpointermove={() => send({ _tag: 'pointed', at })}
+							onclick={() => send({ _tag: 'picked', item })}
 						>
 							<Initial label={item.label} />
 							<span class="words">

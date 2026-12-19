@@ -36,13 +36,13 @@
 	const names = $derived(series(examples));
 
 	const reader = new Live(work, (effect) => (summary = effect.text));
-	const reading = $derived(reader.state.t === 'reading' ? reader.state : null);
+	const reading = $derived(reader.state._tag === 'reading' ? reader.state : null);
 
 	$effect(() => {
 		const stage = status.phase === 'reading' ? (status.read?.stage ?? 'start') : null;
 		const things = Math.max(0, (status.read?.things ?? 0) - examples.length);
 		const facts = status.read?.facts ?? 0;
-		untrack(() => reader.send({ t: 'status', stage, things, now: performance.now(), names, facts }));
+		untrack(() => reader.send({ _tag: 'status', stage, things, now: performance.now(), names, facts }));
 	});
 
 	const began = $derived(reading?.began);
