@@ -111,7 +111,7 @@
 	const flatReveal = untrack(() => docks.current);
 	const number = $derived(page.asked + 1);
 	const accepted = $derived(acceptedIn(page.view));
-	const change = $derived(page.view.change);
+	const change = $derived(page.view.status.partial ? null : page.view.change);
 
 	const [send, receive] = crossfade({
 		duration: PAST.travel,

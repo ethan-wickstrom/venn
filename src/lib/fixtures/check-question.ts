@@ -70,8 +70,25 @@ export async function checkQuestion(page: Page) {
 		expectWaiting();
 		const last = page.commands.at(-1);
 		if (last?.t !== 'answer' || last.thing !== subject.id || last.value !== 'no') throw new Error('Wrong answer recorded');
-		reply({ type: 'view', id: request(), view: sceneView(scenes.guessed), done: true });
+		const closing = sceneView(scenes.guessed);
+		closing.status = { ...closing.status, partial: 'list' };
+		const closingId = request();
+		reply({ type: 'view', id: closingId, view: closing, done: true });
 		await until(() => !!visible('.answers.closing') && !visible('.asked img'), 'Closing question ready');
+		reply({ type: 'view', id: closingId, view: next, done: true });
+		page.answer(next.question, 'yes');
+		if (page.pending || page.view.question?.kind !== 'closing') throw new Error('Reopened an obsolete question');
+		if (!visible('.warning') || document.querySelector('.guess .sure, .change, .ring[aria-label*="in 10"]')
+			|| /in 10|\bSure\b/.test(document.querySelector('table')!.innerText)) throw new Error('Unqualified partial result');
+		document.querySelector<HTMLButtonElement>('.answers.closing button')!.click();
+		const picked = sceneView(scenes.picked);
+		reply({ type: 'view', id: request(), view: { ...picked, status: { ...picked.status, partial: 'list' } }, done: true });
+		await until(() => !!visible('.guess.done') && !!visible('.warning'), 'Partial confirmation');
+		document.querySelector<HTMLButtonElement>('.warning button')!.click();
+		const retry = requests.at(-1);
+		if (retry?.type !== 'session' || !retry.retry) throw new Error('Did not request fresh data');
+		reply({ type: 'view', id: retry.id, view: picked, done: true });
+		await until(() => !!visible('.guess.done') && !visible('.warning'), 'Complete result after retry');
 	} finally {
 		Worker.prototype.postMessage = post;
 	}

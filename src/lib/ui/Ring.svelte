@@ -13,6 +13,7 @@
 		still,
 		tint,
 		interactive = false,
+		showOdds,
 		dim = false,
 		picked = false,
 		onchoose,
@@ -23,6 +24,7 @@
 		still: boolean;
 		tint: number;
 		interactive?: boolean;
+		showOdds: boolean;
 		dim?: boolean;
 		picked?: boolean;
 		onchoose?: (key: string) => void;
@@ -66,7 +68,7 @@
 		role="button"
 		tabindex="0"
 		aria-pressed={picked}
-		aria-label="{circle.full}, {inTen(circle.chance)}"
+		aria-label={showOdds ? `${circle.full}, ${inTen(circle.chance)}` : circle.full}
 		onclick={() => onchoose?.(circle.key)}
 		{onkeydown}
 		onpointerenter={() => onpoint?.(circle.key)}

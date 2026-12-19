@@ -34,6 +34,7 @@
 
 	const phase = $derived(page.view.status.phase);
 	const reading = $derived(phase === 'reading');
+	const showOdds = $derived(!reading && !page.view.status.partial);
 	const done = $derived(accepted(page.view));
 
 	const ranked = $derived.by(() => {
@@ -113,7 +114,8 @@
 		if (page.named.length === 1 && lists.length === 0) return 'Name a second thing on the same list.';
 		if (looked && focus) {
 			const size = looked.size.toLocaleString('en');
-			return `${sentenceCase(titleOf(focus))}: ${size} ${looked.size === 1 ? 'thing' : 'things'}, ${inTen(looked.chance)}.`;
+			const odds = showOdds ? `, ${inTen(looked.chance)}` : '';
+			return `${sentenceCase(titleOf(focus))}: ${size} ${looked.size === 1 ? 'thing' : 'things'}${odds}.`;
 		}
 		if (asked && page.aim) {
 			const on = new Set(asked.on);
@@ -129,13 +131,14 @@
 			return `${asked.label} is only on ${series(holding.map((list) => list.title))}, so your answer tells them apart.`;
 		}
 		if (page.view.question?.kind === 'closing' && page.guess) {
+			if (page.view.status.partial) return 'Check the rows below for anything missing.';
 			const said = yours.length > page.named.length ? 'named or said yes to' : 'named';
 			return yours.length === 2 ? `Both things you ${said} are on it.` : `All ${yours.length} things you ${said} are on it.`;
 		}
 		return lists.length > 1 ? 'Choose a circle to look at its list.' : '';
 	});
 
-	const label = $derived(`The lists I’m weighing: ${lists.map((list) => `${list.title}, ${inTen(list.chance)}`).join('; ')}.`);
+	const label = $derived(`The lists I’m weighing: ${lists.map((list) => showOdds ? `${list.title}, ${inTen(list.chance)}` : list.title).join('; ')}.`);
 </script>
 
 {#if lists.length > 0 || yours.length > 0}
@@ -151,6 +154,7 @@
 			{selected}
 			{still}
 			{interactive}
+			{showOdds}
 			{label}
 			thinking={reading}
 			rows={confirmed}
@@ -173,7 +177,7 @@
 					{#each [...top, ...more] as list (list.key)}
 						<li>
 							<span class="name">{sentenceCase(phrase(list.title))}</span>
-							<span class="odds">{inTen(list.chance)}</span>
+							{#if showOdds}<span class="odds">{inTen(list.chance)}</span>{/if}
 							<button
 								type="button"
 								class="mine small tap"

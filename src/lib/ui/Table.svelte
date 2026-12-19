@@ -176,7 +176,9 @@
 					>
 					{#if columns.length === 1 && row.description}<span class="about gray">{row.description}</span>{/if}
 					{#if row.zone === 'yours'}<span class="sr-only">On your list.</span>{/if}
-					{#if row.zone === 'doubt'}
+					{#if page.view.status.partial && (row.zone === 'sure' || row.zone === 'doubt')}
+						<span class="sr-only">{row.zone === 'sure' ? 'Likely' : 'Maybe'}.</span>
+					{:else if row.zone === 'doubt'}
 						<span class="sr-only">Maybe, {inTen(row.chance)}.</span>
 						<span class="chance" aria-hidden="true">{inTen(row.chance)}</span>
 					{:else if row.zone === 'sure'}
@@ -358,7 +360,7 @@
 				>
 					{#if item.kind === 'group'}
 						<th colspan={columns.length + 1}>
-							<span class="caption">{groupLabel(item.zone)}<span class="tally"><Count value={item.count} /></span></span>
+							<span class="caption">{page.view.status.partial && item.zone === 'sure' ? 'Likely' : groupLabel(item.zone)}<span class="tally"><Count value={item.count} /></span></span>
 							{#if item.zone === 'doubt'}<span class="hint">Mark the ones on your list</span>{/if}
 						</th>
 					{:else if item.kind === 'more'}
