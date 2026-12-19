@@ -47,6 +47,9 @@
 
 	const id = $props.id();
 	let body: HTMLTableSectionElement | undefined = $state();
+	let count: HTMLParagraphElement;
+	let narrow: HTMLButtonElement | undefined = $state();
+	let plus: HTMLButtonElement | undefined = $state();
 	let adding = $state(false);
 	let find = $state('');
 	let opened = $state<string | null>(null);
@@ -136,9 +139,21 @@
 		body?.querySelector<HTMLAnchorElement>(`tr[data-id="${first}"] th a`)?.focus();
 	}
 
+	// A later worker reply can remove both openers after the last column is added.
+	$effect.pre(() => {
+		if (!offered.length && (narrow?.matches(':focus') || plus?.matches(':focus'))) count.focus();
+	});
+
+	async function closeColumns() {
+		adding = false;
+		await tick();
+		const opener = [narrow, plus].find((button) => button?.getClientRects().length);
+		(opener ?? count).focus();
+	}
+
 	function addColumn(column: Column | undefined) {
 		if (!column?.property) return;
-		adding = false;
+		void closeColumns();
 		find = '';
 		page.column(column.property);
 	}
@@ -264,7 +279,7 @@
 
 	<div class="card">
 	<div class="top">
-		<p class="count caption" id="{id}-count">
+		<p bind:this={count} tabindex="-1" class="count caption" id="{id}-count">
 			{#if page.pending && lastCommand?.t !== 'column'}
 				Updating rows and counts…
 			{:else if page.preview}
@@ -281,7 +296,7 @@
 		</p>
 		<span class="gray notice" class:on={notice.text !== ''} aria-hidden="true">{notice.text}</span>
 		{#if offered.length > 0}
-			<button type="button" class="press gray narrow" aria-expanded={adding} onclick={() => (adding = !adding)}>Add a column</button>
+			<button bind:this={narrow} type="button" class="press gray narrow" aria-expanded={adding} onclick={() => (adding = !adding)}>Add a column</button>
 		{/if}
 	</div>
 
@@ -303,8 +318,10 @@
 				enterkeyhint="done"
 				bind:value={find}
 				onkeydown={(event) => {
-					if (event.key === 'Enter' && !composing(event)) addColumn(found[0]);
-					else if (event.key === 'Escape') adding = false;
+					if (event.key === 'Enter' && !composing(event) && found[0]) {
+						event.preventDefault();
+						addColumn(found[0]);
+					} else if (event.key === 'Escape') void closeColumns();
 				}}
 				{@attach (node) => node.focus()}
 			/>
@@ -343,7 +360,7 @@
 				<th scope="col" class="end">
 					<span class="sr-only">What you can do with the row</span>
 					{#if offered.length > 0}
-						<button type="button" class="plus" aria-expanded={adding} aria-label="Add a column" onclick={() => (adding = !adding)}>
+						<button bind:this={plus} type="button" class="plus" aria-expanded={adding} aria-label="Add a column" onclick={() => (adding = !adding)}>
 							<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M6 1.5v9m-4.5-4.5h9" /></svg>
 						</button>
 					{/if}
