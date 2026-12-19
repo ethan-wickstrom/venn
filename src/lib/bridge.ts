@@ -2,7 +2,7 @@ import type { Command, FromWorker, ItemId, Suggestion, ToWorker, View } from './
 import type { Post } from './serve.ts';
 
 export interface Bridge {
-	session(commands: Command[], view: (view: View, done: boolean) => void, error: (message: string) => void): void;
+	session(commands: Command[], view: (view: View, done: boolean) => void, error: (message: string) => void, retry?: boolean): void;
 	preview(commands: Command[], view: (view: View) => void): void;
 	/** The answer to the last request of this kind is no longer wanted. */
 	cancel(kind: 'session' | 'preview'): void;
@@ -100,8 +100,8 @@ export function createBridge(transport: Transport): Bridge {
 	};
 
 	return {
-		session(commands, view, error) {
-			send({ kind: 'session', message: { type: 'session', id: next++, commands }, view, error });
+		session(commands, view, error, retry) {
+			send({ kind: 'session', message: { type: 'session', id: next++, commands, retry }, view, error });
 		},
 		preview(commands, view) {
 			send({

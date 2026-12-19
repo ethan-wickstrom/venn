@@ -43,11 +43,18 @@ export function consequence(outcome: Outcome, current: List | undefined): string
 	return `My guess becomes the ${size} ${phrase(outcome.guessTitle)}.${end}`;
 }
 
+export const uncertainty = {
+	list: 'Some Wikidata lookups failed. The list may be incomplete.',
+	membership: 'I couldn’t verify which lists some of your answers belong to.'
+};
+
 export function announcement(view: View): string {
 	const parts: string[] = [];
-	if (view.change) parts.push(view.change.text);
+	if (view.status.partial) parts.push(uncertainty[view.status.partial]);
+	else if (view.change) parts.push(view.change.text);
 	const guess = guessOf(view);
-	if (guess) {
+	if (guess && view.status.partial) parts.push(`I found ${guess.size} ${phrase(guess.title)}.`);
+	else if (guess) {
 		parts.push(
 			accepted(view)
 				? `Your list is the ${guess.size} ${phrase(guess.title)}.`

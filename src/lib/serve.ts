@@ -2,7 +2,7 @@ import type { Command, FromWorker, ItemId, Suggestion, ToWorker, View } from './
 
 export interface Session {
 	/** `stop` is aborted when the answer is no longer wanted. */
-	run(commands: Command[], stop: AbortSignal): AsyncIterable<View> | Promise<View> | View;
+	run(commands: Command[], stop: AbortSignal, retry?: boolean): AsyncIterable<View> | Promise<View> | View;
 	search(text: string, named: ItemId[]): Promise<Suggestion[]> | Suggestion[];
 }
 
@@ -13,8 +13,8 @@ const isStream = (value: unknown): value is AsyncIterable<View> =>
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-async function run(session: Session, id: number, commands: Command[], stop: AbortSignal, post: Post): Promise<void> {
-	const result = session.run(commands, stop);
+async function run(session: Session, { id, commands, retry }: Extract<ToWorker, { type: 'session' }>, stop: AbortSignal, post: Post): Promise<void> {
+	const result = session.run(commands, stop, retry);
 	if (!isStream(result)) {
 		const view = await result;
 		if (!stop.aborted) post({ type: 'view', id, view, done: true });
@@ -46,7 +46,7 @@ export function serve(session: Session): (message: ToWorker, post: Post) => Prom
 				case 'session': {
 					const control = new AbortController();
 					running.set(id, control);
-					await run(session, id, message.commands, control.signal, post).finally(() => running.delete(id));
+					await run(session, message, control.signal, post).finally(() => running.delete(id));
 					return;
 				}
 				case 'cancel':

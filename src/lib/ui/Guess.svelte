@@ -37,11 +37,12 @@
 
 	const still = $derived(prefersReducedMotion.current);
 	const guess = $derived(page.guess);
+	const partial = $derived(page.view.status.partial);
 	const accepted = $derived(acceptedIn(page.view));
 	const asking = $derived(page.view.question !== null);
 	const n = $derived(guess ? tenths(guess.chance) : 0);
 	const lead = $derived(
-		accepted ? 'Your list is' : n >= 9 ? 'I’m nearly sure your list is' : n >= 5 ? 'I think your list is' : 'Maybe your list is'
+		partial ? 'I found' : accepted ? 'Your list is' : n >= 9 ? 'I’m nearly sure your list is' : n >= 5 ? 'I think your list is' : 'Maybe your list is'
 	);
 
 	let landed = $state(true);
@@ -99,20 +100,22 @@
 			style:--grow-at="{TUNE.guess.growAt}ms"
 		>
 			<span aria-hidden="true"
-				><Morph parts={[{ text: lead, tone: 'lead' }]} {still} /> <span class="together">the <Count value={guess.size} /></span>
+				><Morph parts={[{ text: lead, tone: 'lead' }]} {still} /> <span class="together">{partial ? '' : 'the '}<Count value={guess.size} /></span>
 				<Morph parts={[{ text: phrase(guess.title) }]} end="." {still} /></span
 			>
-			<span class="sr-only">{lead} the {guess.size.toLocaleString('en')} {phrase(guess.title)}.</span>
+			<span class="sr-only">{lead} {partial ? '' : 'the '}{guess.size.toLocaleString('en')} {phrase(guess.title)}.</span>
 		</p>
-		<p class="sure">
-			<Squares marks={shownMarks} />
-			{#if accepted}
-				{#if landed}<span class="got" in:fade={{ delay: still ? 0 : GOT.after, duration: still ? 0 : 320 }}>{gotIt(page.asked)}</span
-					>{/if}
-			{:else}
-				<span class="sr-only">{n >= 1 && n <= 9 ? `About ${n} in 10` : inTen(guess.chance)}</span>
-			{/if}
-		</p>
+		{#if !partial}
+			<p class="sure">
+				<Squares marks={shownMarks} />
+				{#if accepted}
+					{#if landed}<span class="got" in:fade={{ delay: still ? 0 : GOT.after, duration: still ? 0 : 320 }}>{gotIt(page.asked)}</span
+						>{/if}
+				{:else}
+					<span class="sr-only">{n >= 1 && n <= 9 ? `About ${n} in 10` : inTen(guess.chance)}</span>
+				{/if}
+			</p>
+		{/if}
 	</div>
 {/if}
 

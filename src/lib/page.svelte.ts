@@ -40,13 +40,14 @@ export class Page {
 		}
 	});
 
-	readonly #showing = new Live(showing<Command[]>(), (effect, send) => {
+	readonly #showing = new Live(showing<{ commands: Command[]; retry: boolean }>(), (effect, send) => {
 		switch (effect.t) {
 			case 'ask':
 				this.#engine().session(
-					effect.ask,
+					effect.ask.commands,
 					(view, done) => send({ t: 'viewed', view, done }),
-					(message) => send({ t: 'failed', message })
+					(message) => send({ t: 'failed', message }),
+					effect.ask.retry
 				);
 				return;
 			case 'cancel':
@@ -207,7 +208,7 @@ export class Page {
 		this.#session.send({ t: 'restored' });
 	}
 	retry(): void {
-		this.#run(this.commands);
+		this.#run(this.commands, true);
 	}
 	/** The address that opens this list as it is now. */
 	link(): string {
@@ -241,10 +242,10 @@ export class Page {
 	#engine(): Bridge {
 		return (this.#bridge ??= this.#connect());
 	}
-	#run(commands: Command[]): void {
+	#run(commands: Command[], retry = false): void {
 		this.#peek.send({ t: 'left' });
 		const ids = namedIn(commands);
 		const replace = ids.length !== this.view.named.length || ids.some((id, i) => this.view.named[i]?.id !== id);
-		this.#showing.send(commands.length === 0 ? { t: 'cleared' } : { t: 'asked', ask: commands, replace });
+		this.#showing.send(commands.length === 0 ? { t: 'cleared' } : { t: 'asked', ask: { commands, retry }, replace: replace || (retry && !!this.view.status.partial) });
 	}
 }

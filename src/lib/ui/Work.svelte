@@ -138,7 +138,9 @@
 	}
 
 	.slow {
-		color: var(--gray);
+		margin-block-start: 0.5rem;
+		font-size: 1rem;
+		font-weight: 500;
 	}
 
 	@media (prefers-reduced-motion: no-preference) {

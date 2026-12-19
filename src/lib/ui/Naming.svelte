@@ -23,7 +23,7 @@
 	import { cellsOf } from './combobox.ts';
 	import type { Suggestion } from '#lib/contract.ts';
 	import type { Page } from '#lib/page.svelte.ts';
-	import { display, series } from '#lib/words.ts';
+	import { display, series, uncertainty } from '#lib/words.ts';
 	import Combobox from './Combobox.svelte';
 	import Picture from './Picture.svelte';
 
@@ -188,13 +188,30 @@
 		</p>
 	{/if}
 
-	{#if page.status.slow && phase !== 'reading' && (phase === 'error' || /missing/.test(page.status.slow))}
-		<p class="gray">{page.status.slow}</p>
+	{#if page.view.status.partial}
+		<p class="warning">
+			{uncertainty[page.view.status.partial]}
+			<button type="button" class="press" disabled={page.pending} onclick={() => page.retry()}>Retry lookups</button>
+		</p>
+	{:else if phase === 'error' && page.status.slow}
+		<p>{page.status.slow}</p>
 	{/if}
 
 </div>
 
 <style>
+	.warning {
+		border-inline-start: 3px solid currentColor;
+		padding-inline-start: 0.875rem;
+		font-size: 1rem;
+		line-height: 1.5;
+	}
+
+	.warning button {
+		text-decoration: underline;
+		text-underline-offset: 0.18em;
+	}
+
 	.naming {
 		display: grid;
 		gap: 0.875rem;

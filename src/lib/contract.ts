@@ -139,7 +139,7 @@ export interface View {
 }
 
 export type ToWorker =
-	| { type: 'session'; id: number; commands: Command[] }
+	| { type: 'session'; id: number; commands: Command[]; retry?: boolean }
 	| { type: 'cancel'; id: number } // the answer to request `id` is no longer wanted
 	| { type: 'search'; id: number; text: string; named: ItemId[] };
 
