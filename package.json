@@ -10,8 +10,8 @@
 	"scripts": {
 		"dev": "vite dev",
 		"build": "vite build",
-		"postbuild": "node --input-type=module -e \"import { copyFileSync } from 'node:fs'; copyFileSync('node_modules/@paper-design/shaders/NOTICE', 'build/NOTICE.txt')\"",
-		"check:pages": "node scripts/check-pages.ts",
+		"postbuild": "bun --no-env-file -e \"await Bun.write('build/NOTICE.txt', Bun.file('node_modules/@paper-design/shaders/NOTICE'))\"",
+		"check:pages": "bun --no-env-file scripts/check-pages.ts",
 		"verify": "bun run check && bun run test && python3 scripts/test-pages-gate.py && bun run build && bun run check:pages",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync",
