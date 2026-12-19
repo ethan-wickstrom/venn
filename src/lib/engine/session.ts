@@ -175,7 +175,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		const folded = fold(commands);
 		const { named } = folded;
 		const base: Omit<View, 'status'> = { named: [], shared: [], lists: [], other: 0, guess: null, question: null, table: { columns: [], rows: [], offered: [], more: 0 }, change: null, query: null };
-		const thingOf = (id: ItemId): Thing => ({ id, label: looks.get(id) ? looks.get(id)!.label || 'Unnamed thing' : id, description: looks.get(id)?.description ?? '', ...(looks.get(id)?.image ? { image: looks.get(id)!.image } : {}) });
+		const thingOf = (id: ItemId): Thing => ({ id, label: looks.get(id) ? looks.get(id)!.label || 'Unnamed thing' : id, description: looks.get(id)?.description ?? '' });
 		if (named.length === 0) { yield { ...base, status: { phase: 'empty', note: 'Name two things on your list.' } }; return; }
 		if (named.length === 1) await lookUp(named);
 		if (named.length === 1) { yield { ...base, named: named.map(thingOf), status: { phase: 'naming', note: `Name one more thing on the same list as ${thingOf(named[0]).label}.` } }; return; }

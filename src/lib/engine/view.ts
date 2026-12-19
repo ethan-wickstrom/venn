@@ -24,7 +24,7 @@ export interface Title { title: string; phrase: string; natural?: boolean }
  */
 export type TitleOf = (list: { cls: string | null; facts: { property: string; value: string }[]; size: number }, labels: Map<string, string>) => Title | (Error & { title?: undefined });
 
-/** The label, description and picture of each thing and property that has been looked up. */
+/** The label and description of each thing and property that has been looked up. */
 export type Looks = Reads<string, Look>;
 export type Offered = Common & { p: PropertyId };
 
@@ -234,7 +234,7 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 	const { looks } = loaded;
 	const name = namer(looks);
 	const nameOf = (k: number): Title => titled(space.lists[k], looks, wording.titleOf);
-	const thingOf = (id: ItemId): Thing => ({ id, label: name(id), description: looks.get(id)?.description ?? '', ...(looks.get(id)?.image ? { image: looks.get(id)!.image } : {}) });
+	const thingOf = (id: ItemId): Thing => ({ id, label: name(id), description: looks.get(id)?.description ?? '' });
 	const { belief, classes } = state;
 	const listOf = (k: number) => space.lists[k];
 

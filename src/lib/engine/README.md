@@ -106,7 +106,7 @@ The next question is the one expected to do the most to tell apart lists that wo
 - `view.ts` builds the View, the table, the columns and the query from what was read. It reads nothing itself: `needs` says what a View still waits for, as data, and the session reads it.
 - `words.ts` words facts and lists when the page gives no `titleOf`.
 - `wikidata.ts` holds every query the engine sends. `net.ts` sends them. A read returns an Error when it brought nothing, or what it got together with its gaps: the parts no service answered for. A timeout leaves a gap unless another query supplied the missing data.
-- `facts.ts` and `bits.ts` are small pure helpers. `md5.ts` builds picture addresses.
+- `facts.ts` and `bits.ts` are small pure helpers. The recorded label query still returns P18 URLs. Ignore those until we can credit each file; remove the projection on the next live recording refresh.
 - `weights.ts` and `static.ts` are tables written by a benchmark, `bench/`, that is not in this project. They cannot be regenerated here.
 
 `session.test.ts` runs the engine on Wikidata's recorded answers in `session.recorded.json`. A request is found by its exact text, so after a change to a query those tests reach, `npm run record` asks the live services again and rewrites the recording.

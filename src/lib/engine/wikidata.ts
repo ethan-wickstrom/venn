@@ -6,7 +6,6 @@ import { API, bound } from './net.ts';
 import type { Bound, createClient } from './net.ts';
 import { dict, list, number, object, optional, text, written } from './parse.ts';
 import type { Parser } from './parse.ts';
-import { thumbnail } from './md5.ts';
 import { STATIC_WEIGHTS } from './weights.ts';
 import { HIERARCHY, RECORD_PROPS } from './static.ts';
 
@@ -20,8 +19,8 @@ export type Path = { shape: 'out' | 'in' | 'out2' | 'year'; key: string[] };
 export type Candidate = Path & { bits: number };
 interface Shape { find: (es: string, vs: string) => string; hop: (k: string[], x: string, v: string) => string; steps: number; back: number }
 
-export interface Name { label: string; description: string }
-export interface Look extends Name { image?: string }
+// Neither a P18 file URL nor a search thumbnail establishes reuse terms or authorship.
+export interface Look { label: string; description: string }
 export interface FoundLook extends Look { named: boolean; title: string | null; fame: number }
 export interface Hit extends Look { id: string }
 
@@ -65,7 +64,6 @@ const PAGE_SEARCH = object({ query: pagesOf(object({
 	index: number, title: text, description: optional(text, ''),
 	// A disambiguation page has the page property `disambiguation`, whose value is empty.
 	pageprops: optional(object({ wikibase_item: optional(text, null), disambiguation: optional(text, null) }), { wikibase_item: null, disambiguation: null }),
-	thumbnail: optional(object({ source: optional(text, null) }), { source: null }),
 })) });
 const DISPLAYED = optional(object({ value: optional(text, null) }), { value: null });
 const PROPERTY_NAMES = object({ entities: dict(object({ labels: object({ en: DISPLAYED, mul: DISPLAYED }) })) });
@@ -112,7 +110,7 @@ export function createReader(client: Client) {
 	/** The look of every id whose read was answered: the query gives a row for each id it is asked. An id is left out only when its read failed. */
 	async function looks(ids: string[]): Promise<Map<string, FoundLook>> {
 		const out = new Map<string, FoundLook>();
-		// Column names need neither page images nor the sitelink counts used to rank examples.
+		// Column names don't need the sitelink counts used to rank examples.
 		if (ids.every((id) => id.startsWith('P'))) {
 			for (const group of chunk([...new Set(ids)].sort(), 50)) {
 				const params = new URLSearchParams({ action: 'wbgetentities', ids: group.join('|'), props: 'labels', languages: 'en|mul', format: 'json', formatversion: '2', origin: '*', maxlag: '5' });
@@ -130,9 +128,8 @@ export function createReader(client: Client) {
 			if (found instanceof Error) return;
 			for (const r of found) {
 				const id = idOf(r.x);
-				const image = r.picture ? thumbnail(r.picture, 120) : undefined;
 				const label = r.english ?? r.every ?? r.article ?? null;
-				out.set(id, { label: label ?? '', description: r.about ?? '', named: !!label, title: r.article ?? null, fame: Number(r.editions ?? 0), ...(image ? { image } : {}) });
+				out.set(id, { label: label ?? '', description: r.about ?? '', named: !!label, title: r.article ?? null, fame: Number(r.editions ?? 0) });
 			}
 		}));
 		return out;
@@ -359,7 +356,7 @@ export function createReader(client: Client) {
 	async function searchNames(text: string, limit = 8, withWikipedia = true): Promise<Hit[] | Error> {
 		const get = client.search;
 		const [wiki, data] = await Promise.all([
-			!withWikipedia ? new Error('not asked') : get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'prefixsearch', gpssearch: text, gpslimit: String(limit), redirects: '1', prop: 'pageprops|description|pageimages', ppprop: 'wikibase_item|disambiguation', piprop: 'thumbnail', pithumbsize: '60' }), PAGE_SEARCH),
+			!withWikipedia ? new Error('not asked') : get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'prefixsearch', gpssearch: text, gpslimit: String(limit), redirects: '1', prop: 'pageprops|description', ppprop: 'wikibase_item|disambiguation' }), PAGE_SEARCH),
 			api({ action: 'wbsearchentities', search: text, language: 'en', uselang: 'en', type: 'item', limit: String(limit) }, ENTITY_SEARCH),
 		]);
 		if (wiki instanceof Error && data instanceof Error) return wiki;
@@ -371,14 +368,14 @@ export function createReader(client: Client) {
 		const bare = (title: string) => title.replace(/\s*\([^)]*\)$/, '').trim().toLowerCase();
 		const wanted = text.trim().toLowerCase();
 		if (withWikipedia && pages.some((page) => page.pageprops.disambiguation !== null && page.title.toLowerCase() === wanted)) {
-			const found = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'search', gsrsearch: text, gsrlimit: String(limit), redirects: '1', prop: 'pageprops|description|pageimages', ppprop: 'wikibase_item|disambiguation', piprop: 'thumbnail', pithumbsize: '60' }), PAGE_SEARCH);
+			const found = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'search', gsrsearch: text, gsrlimit: String(limit), redirects: '1', prop: 'pageprops|description', ppprop: 'wikibase_item|disambiguation' }), PAGE_SEARCH);
 			const meanings = found instanceof Error ? [] : [...found.query.pages].sort((a, b) => a.index - b.index).filter((page) => bare(page.title) === wanted);
 			pages.unshift(...meanings);
 		}
 		for (const page of pages) {
 			const id = page.pageprops.wikibase_item;
 			if (!id || page.pageprops.disambiguation !== null || /^disambiguation/i.test(page.description) || out.some((x) => x.id === id)) continue;
-			out.push({ id, label: page.title, description: page.description, ...(page.thumbnail.source ? { image: page.thumbnail.source } : {}) });
+			out.push({ id, label: page.title, description: page.description });
 		}
 		for (const s of data instanceof Error ? [] : data.search) {
 			if (out.some((x) => x.id === s.id) || /disambiguation page/i.test(s.description ?? '')) continue;

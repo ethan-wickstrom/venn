@@ -164,6 +164,18 @@ describe('the engine’s requests', () => {
 		expect(await client.search(url, () => true)).toBe(true);
 		expect(asked).toHaveLength(4);
 	});
+	it('keeps the label without exposing uncredited thumbnails or decoding malformed file URLs', async () => {
+		const page = { index: 1, title: 'Io', pageprops: { wikibase_item: 'Q3123' }, thumbnail: { source: 'https://example.org/io.jpg' } };
+		const binding = { x: { value: 'http://www.wikidata.org/entity/Q3123' }, english: { value: 'Io' }, picture: { value: 'https://example.org/%zz' } };
+		const { platform } = scripted((url, _, query) => ({ status: 200, json: query
+			? { results: { bindings: [binding] } }
+			: url.includes('wikipedia.org') ? { query: { pages: [page] } } : { search: [] } }));
+		const reader = createReader(createClient(platform, { endpoints: ENDPOINTS }));
+		expect(await reader.searchNames('Io')).toEqual([{ id: 'Q3123', label: 'Io', description: '' }]);
+		const look = (await reader.looks(['Q3123'])).get('Q3123');
+		expect(look?.label).toBe('Io');
+		expect(look).not.toHaveProperty('image');
+	});
 	it('honors maxlag in an HTTP success and retries only once', async () => {
 		const { platform, waited, asked } = scripted(() => ({ status: 200, json: { error: { code: 'maxlag' } } }));
 		const client = createClient(platform, { endpoints: ENDPOINTS });
