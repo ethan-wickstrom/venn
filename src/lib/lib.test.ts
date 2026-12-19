@@ -141,6 +141,29 @@ describe('the engine’s requests', () => {
 		expect(waited).toEqual([2000]);
 		expect(asked).toEqual([ENDPOINTS[0], ENDPOINTS[0]]);
 	});
+	it.each([
+		{ status: 429, delay: 5000 },
+		{ status: 503, retryAfter: 'invalid', delay: 5000 },
+		{ status: 200, json: { error: { code: 'maxlag' } }, delay: 5000 },
+		{ status: 200, json: { error: { code: 'ratelimited' } }, retryAfter: '17', delay: 17000 }
+	])('resumes search and reads after a shared host pause: %o', async (reply) => {
+		const { platform, asked } = scripted((_, n) => n ? { status: 200, json: {} } : reply);
+		const resume = Promise.withResolvers<void>();
+		const waits: number[] = [];
+		const client = createClient({ ...platform, wait: (ms) => { waits.push(ms); return resume.promise; } }, { endpoints: ENDPOINTS });
+		const url = 'https://www.wikidata.org/w/api.php';
+		expect(await client.api({ search: 'Io' }, () => true)).toBeInstanceOf(Error);
+		expect(await client.get(url, () => true)).toBeInstanceOf(Error);
+		expect(await client.search(url, () => true)).toBeInstanceOf(Error);
+		expect(await client.search('https://en.wikipedia.org/w/api.php', () => true)).toBe(true);
+		expect(asked).toHaveLength(2);
+		expect(waits).toEqual([reply.delay]);
+		resume.resolve();
+		await new Promise<void>((done) => setImmediate(done));
+		expect(await client.get(url, () => true)).toBe(true);
+		expect(await client.search(url, () => true)).toBe(true);
+		expect(asked).toHaveLength(4);
+	});
 	it('honors maxlag in an HTTP success and retries only once', async () => {
 		const { platform, waited, asked } = scripted(() => ({ status: 200, json: { error: { code: 'maxlag' } } }));
 		const client = createClient(platform, { endpoints: ENDPOINTS });

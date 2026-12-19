@@ -53,6 +53,11 @@ export interface ClientOptions {
 	onSlow?: (text: string, recovered?: boolean) => void;
 }
 
+function throttled(error: unknown) {
+	return error !== null && typeof error === 'object' && 'code' in error &&
+		(error.code === 'maxlag' || error.code === 'ratelimited');
+}
+
 export function createClient({ fetch, wait }: Platform, { endpoints, headers = {}, parallel = 4, onSlow = () => {} }: ClientOptions) {
 	const memo = new Map<string, Promise<unknown>>();
 	// A rate limit applies to the host, including queued work, not just the query that hit it.
@@ -61,7 +66,7 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 		const host = new URL(url).host;
 		const value = response.headers?.get('retry-after');
 		const ms = value && !/^\d+$/.test(value) ? Date.parse(value) - Date.now() : Number(value) * 1000;
-		const delay = Math.max(minimum, ms || 0);
+		const delay = Math.max(minimum, ms > 0 ? ms : 5000);
 		const gate = Promise.all([cooling.get(host), wait(delay)]).then(() => {
 			if (cooling.get(host) === gate) cooling.delete(host);
 		});
@@ -133,7 +138,10 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 				if (response.status === 429 || response.status === 503) pause(url, response);
 				if (!response.ok) return new Error(`${new URL(url).host} answered ${response.status}`);
 				const body: unknown = await response.json();
-				if (body && typeof body === 'object' && 'error' in body) return new Error('Search service reported an error');
+				if (body && typeof body === 'object' && 'error' in body) {
+					if (throttled(body.error)) pause(url, response);
+					return new Error('Search service reported an error');
+				}
 				return parse(body);
 			},
 			catch: (cause) => new Error('Search failed', { cause })
@@ -154,8 +162,7 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 					if (r.ok) {
 						const body: unknown = await r.json();
 						if (!body || typeof body !== 'object' || !('error' in body)) return parse(body);
-						const error = body.error;
-						if (!error || typeof error !== 'object' || !('code' in error) || !['maxlag', 'ratelimited'].includes(String(error.code))) return lastError;
+						if (!throttled(body.error)) return lastError;
 					} else if (r.status !== 429 && r.status !== 503) return new Error(`${new URL(url).host} answered ${r.status}`);
 					const { gate, delay } = pause(url, r, 5000);
 					if (attempt || delay > 8000) break;
