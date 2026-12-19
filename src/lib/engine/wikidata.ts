@@ -8,17 +8,13 @@ import { dict, list, number, object, optional, text, written } from './parse.ts'
 import type { Parser } from './parse.ts';
 import { thumbnail } from './md5.ts';
 import { STATIC_WEIGHTS } from './weights.ts';
+import { HIERARCHY, INTERNAL_CLASSES, RECORD_PROPS } from './static.ts';
 
-const TRANSITIVE_CLASS = 'Q18647515'; // Wikidata's class "transitive Wikidata property"
-const RECORD_PROPERTY_CLASSES = ['Q51118821', 'Q18608359'];
-const INTERNAL_CLASS = 'Q17442446'; // "Wikimedia internal item": disambiguation pages, categories, templates, lists
 const DIRECT = 'http://www.wikidata.org/prop/direct/';
 const WIKIPEDIA_API = 'https://en.wikipedia.org/w/api.php';
 
 type Client = ReturnType<typeof createClient>;
 const answered = <T>(r: T | Error): r is T => !(r instanceof Error);
-/** tables that change slowly and can ship with the page instead of being asked for */
-export interface Given { hierarchy?: string[]; recordProps?: string[]; internalClasses?: string[] }
 
 export type Path = { shape: 'out' | 'in' | 'out2' | 'year'; key: string[] };
 export type Candidate = Path & { bits: number };
@@ -74,7 +70,7 @@ export function isSetCategory(title: string): boolean {
 	return UNCOUNTED_PLURALS.has(last) || (/s$/.test(last) && !/(ss|us|is)$/.test(last));
 }
 
-export function createReader(client: Client, given: Given = {}) {
+export function createReader(client: Client) {
 	const { sparql, api, get } = client;
 	const once = new Map<string, unknown>();
 	const memo = <T>(key: string, make: () => T): T => { if (!once.has(key)) once.set(key, make()); return once.get(key) as T; };
@@ -82,34 +78,10 @@ export function createReader(client: Client, given: Given = {}) {
 	const select = async <K extends string>(body: string, need: readonly K[], limitMs?: number, optional?: boolean): Promise<Bound<K>[] | Error> => { const r = await sparql(body, limitMs, optional); return r instanceof Error ? r : bound(r, need); };
 	const rows = async <K extends string>(body: string, need: readonly K[], limitMs?: number, optional?: boolean): Promise<Bound<K>[]> => { const r = await select(body, need, limitMs, optional); return r instanceof Error ? [] : r; };
 
-	const hierarchy = (): Promise<string[] | Error> => memo('hierarchy', async () => {
-		if (given.hierarchy) return given.hierarchy;
-		const declared = await select(`SELECT ?p WHERE { ?p wdt:P31 wd:${TRANSITIVE_CLASS} }`, ['p']);
-		if (declared instanceof Error) return declared;
-		const inverse = await select(`SELECT ?p ?q WHERE { ?p wdt:P31 wd:${TRANSITIVE_CLASS} . ?p wdt:P1696 ?q . ?q wdt:P31 wd:${TRANSITIVE_CLASS} }`, ['p', 'q']);
-		if (inverse instanceof Error) return inverse;
-		const props = declared.map((r) => idOf(r.p));
-		const ratio = new Map(await Promise.all(props.map(async (t): Promise<[string, number]> => {
-			const r = await select(`SELECT (COUNT(DISTINCT ?s) AS ?sources) (COUNT(DISTINCT ?o) AS ?targets) WHERE { ?s wdt:${t} ?o }`, ['sources', 'targets'], 20000);
-			return [t, r instanceof Error ? 0 : Number(r[0]?.sources ?? 0) / Math.max(1, Number(r[0]?.targets ?? 0))];
-		})));
-		let kept = props.filter((t) => ratio.get(t)! > 1);
-		for (const { p, q } of inverse.map((r) => ({ p: idOf(r.p), q: idOf(r.q) }))) if (kept.includes(p) && kept.includes(q)) kept = kept.filter((t) => t !== (ratio.get(p)! < ratio.get(q)! ? p : q));
-		return kept.sort((a, b) => ratio.get(b)! - ratio.get(a)!);
-	});
-
-	const recordProps = (): Promise<Set<string>> => memo('record', async () => {
-		if (given.recordProps) return new Set(given.recordProps);
-		const [wikimedia, citing, citingClasses] = await Promise.all([
-			rows(`SELECT DISTINCT ?p WHERE { ?p wdt:P31/wdt:P279* wd:${RECORD_PROPERTY_CLASSES[0]} }`, ['p']),
-			rows(`SELECT ?p ?c WHERE { ?p wdt:P31/wdt:P279* wd:${RECORD_PROPERTY_CLASSES[1]} . ?p wdt:P31 ?c }`, ['p', 'c']),
-			rows(`SELECT ?c WHERE { ?c wdt:P279* wd:${RECORD_PROPERTY_CLASSES[1]} }`, ['c'])]);
-		const only = new Set(citingClasses.map((r) => idOf(r.c))), classes = new Map<string, string[]>();
-		for (const r of citing) (classes.get(idOf(r.p)) ?? classes.set(idOf(r.p), []).get(idOf(r.p))!).push(idOf(r.c));
-		return new Set([...wikimedia.map((r) => idOf(r.p)), ...[...classes].filter(([, list]) => list.every((c) => only.has(c))).map(([p]) => p)]);
-	});
-
-	const internal = (): Promise<Set<string>> => memo('internal', async () => new Set(given.internalClasses ?? (await rows(`SELECT ?c WHERE { ?c wdt:P279* wd:${INTERNAL_CLASS} }`, ['c'])).map((r) => idOf(r.c))));
+	// Tables that change slowly ship with the page, in static.ts, instead of being asked for.
+	const hierarchy = (): Promise<string[]> => memo('hierarchy', async () => HIERARCHY);
+	const recordProps = (): Promise<Set<string>> => memo('record', async () => new Set(RECORD_PROPS));
+	const internal = (): Promise<Set<string>> => memo('internal', async () => new Set(INTERNAL_CLASSES));
 
 	async function things(ids: string[]): Promise<Map<string, Known> | Error> {
 		const record = await recordProps();
@@ -159,7 +131,7 @@ export function createReader(client: Client, given: Given = {}) {
 
 	async function ancestorsAll(values: string[], limitMs = 8000): Promise<Ancestors> {
 		const props = await hierarchy();
-		if (props instanceof Error || !values.length) return new Map();
+		if (!values.length) return new Map();
 		const out: Ancestors = new Map(props.map((t) => [t, new Map()]));
 		const parts = await Promise.all(chunk([...values].sort(), 300).map((group) => select(`SELECT ?v ?t ?a WHERE { VALUES ?v { ${wd(group)} } ${props.map((t) => `{ ?v wdt:${t}+ ?a . BIND("${t}" AS ?t) }`).join(' UNION ')} } LIMIT 100000`, ['v', 't', 'a'], limitMs, true)));
 		const found = parts.filter(answered);
@@ -238,7 +210,6 @@ export function createReader(client: Client, given: Given = {}) {
 
 	async function ancestorsOf(values: Iterable<string>): Promise<Ancestors> {
 		const props = await hierarchy();
-		if (props instanceof Error) return new Map();
 		const out: Ancestors = new Map(props.map((t) => [t, new Map()]));
 		await Promise.all(chunk([...values], 300).map(async (group) => {
 			const which = await select(`SELECT DISTINCT ?t WHERE { VALUES ?v { ${wd(group)} } VALUES ?t { ${props.map((t) => 'wdt:' + t).join(' ')} } ?v ?t ?o }`, ['t'], 10000, true);

@@ -24,13 +24,12 @@ The platform is required: `fetch` sends every request, and `wait` is the pause b
 
 Every answer from the network is parsed where it arrives, in `net.ts`, with the small parsers in `parse.ts`. A request names the shape it needs, and a SPARQL query names the variables every row must bind. An answer of another shape is an `Error` that says where it was wrong, e.g. `query.pages[2].title is not text`, and the rest of the engine reads only parsed values.
 
-Every option has a default that suits the page. These are the ones a page may want to set.
+The page may set two options.
 
 - `titleOf` is the page's function for list titles. Without it the engine uses its own simpler wording.
 - `theData` says which names take "the", from the page's titles data. Without it the engine goes by the name's last word.
-- `endpoints` lists the query services in the order to ask them. The default asks query.wikidata.org first, then query-next.wikidata.org, then qlever.dev. The order should flip on 1 February 2027.
-- `headers` defaults to an `Api-User-Agent` header with the site's name. Set it to name the site's address once it has one.
-- `parallel` is how many queries may be in flight at once. The default is 3.
+
+The rest is fixed in `session.ts`. `ENDPOINTS` lists the query services in the order the engine asks them: query.wikidata.org first, then query-next.wikidata.org, then qlever.dev. The order should flip on 1 February 2027. Every request carries an `Api-User-Agent` header with the site's name, `SITE_AGENT`, which should name the site's address once it has one. At most three queries are in flight at once.
 
 ## What each command does
 

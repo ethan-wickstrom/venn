@@ -45,22 +45,21 @@ export function jaccard(a: ListDef, b: ListDef) {
 /**
  * @param extra  for things outside the loaded ones: list key -> member
  */
-export function believe(space: Space, evidence: Evidence, extra: Map<string, Map<string, boolean>>, tuning: Partial<typeof TUNING> = {}): Belief {
-	const t = { ...TUNING, ...tuning };
+export function believe(space: Space, evidence: Evidence, extra: Map<string, Map<string, boolean>>): Belief {
 	const lists = space.lists;
 	const n = space.named.length;
-	const eps = (id: string) => (t.epsilon === 0 ? 0 : Math.min(0.45, t.epsilon + t.obscureEpsilon * (1 - known(space.fame.get(id) ?? 0)) / 0.85));
+	const eps = (id: string) => (TUNING.epsilon === 0 ? 0 : Math.min(0.45, TUNING.epsilon + TUNING.obscureEpsilon * (1 - known(space.fame.get(id) ?? 0)) / 0.85));
 	const lg = (x: number) => (x <= 0 ? -Infinity : log2(x));
 
 	const w = new Float64Array(lists.length).fill(-Infinity);
 	const ruleLists = [...evidence.rules].filter(([, v]) => v !== 'unsure').map(([key, v]) => ({ list: lists.find((l) => l.key === key), v })).filter((r) => r.list) as RuleList[];
 	const picked = evidence.picked ? lists.find((l) => l.key === evidence.picked) ?? null : null;
-	const otherW = otherWeight(t, n, evidence, ruleLists, picked);
+	const otherW = otherWeight(n, evidence, ruleLists, picked);
 	let best = otherW;
 	const said = [];
 	for (const [id, a] of evidence.answers) {
 		if (a.value === 'unsure') continue;
-		const e = a.how === 'answer' ? eps(id) : Math.max(eps(id), t.recordEpsilon), yes = a.value === 'yes';
+		const e = a.how === 'answer' ? eps(id) : Math.max(eps(id), TUNING.recordEpsilon), yes = a.value === 'yes';
 		said.push({ id, at: space.at.get(id) ?? -1, holds: yes ? lg(1 - e) : lg(e), lacks: yes ? lg(e) : lg(1 - e) });
 	}
 	for (const k of byStart(space)) {
@@ -71,8 +70,8 @@ export function believe(space: Space, evidence: Evidence, extra: Map<string, Map
 			const inside = a.at >= 0 ? (L.set[a.at >>> 5] >>> (a.at & 31)) & 1 : extra.get(a.id)?.get(L.key) ? 1 : 0;
 			s += inside ? a.holds : a.lacks;
 		}
-		for (const r of ruleLists) { const e = t.epsilon === 0 ? 0 : t.epsilon; const fits = jaccard(L, r.list) >= t.same; s += (r.v === 'yes') === fits ? lg(1 - e) : lg(e); }
-		if (picked) s += jaccard(L, picked) >= t.same ? 0 : -40;
+		for (const r of ruleLists) { const e = TUNING.epsilon === 0 ? 0 : TUNING.epsilon; const fits = jaccard(L, r.list) >= TUNING.same; s += (r.v === 'yes') === fits ? lg(1 - e) : lg(e); }
+		if (picked) s += jaccard(L, picked) >= TUNING.same ? 0 : -40;
 		w[k] = s;
 		if (s > best) best = s;
 	}
@@ -91,10 +90,10 @@ export function believe(space: Space, evidence: Evidence, extra: Map<string, Map
 	return { p, other, chance, order, empty: order.length === 0, eps };
 }
 
-function otherWeight(t: typeof TUNING, n: number, evidence: Evidence, ruleLists: RuleList[], picked: ListDef | null) {
-	let w = -t.otherBits - n * (t.otherSeedBits ?? log2(t.otherSize));
+function otherWeight(n: number, evidence: Evidence, ruleLists: RuleList[], picked: ListDef | null) {
+	let w = -TUNING.otherBits - n * (TUNING.otherSeedBits ?? log2(TUNING.otherSize));
 	for (const [, a] of evidence.answers) if (a.value !== 'unsure') w -= 1;
-	for (const r of ruleLists) w += r.v === 'yes' ? log2(t.epsilon || 1e-9) : log2(1 - t.epsilon);
+	for (const r of ruleLists) w += r.v === 'yes' ? log2(TUNING.epsilon || 1e-9) : log2(1 - TUNING.epsilon);
 	if (picked) w -= 40;
 	return w;
 }
@@ -116,12 +115,12 @@ export function rowChances(space: Space, p: Float64Array, order: number[]) {
  * Lists that give the same table to a person (Jaccard at least `same`) form one class. The page shows one list per
  * class, with the class's chance, and questions only try to tell classes apart.
  */
-export function classesOf(space: Space, belief: { p: Float64Array; order: number[] }, same = TUNING.same, floor = 1e-5, most = 150): ListClass[] {
+export function classesOf(space: Space, belief: { p: Float64Array; order: number[] }, floor = 1e-5, most = 150): ListClass[] {
 	const classes: ListClass[] = [];
 	for (const k of belief.order) {
 		if (belief.p[k] < floor || classes.length >= most) break;
 		const L = space.lists[k];
-		const home = classes.find((c) => jaccard(space.lists[c.lead], L) >= same);
+		const home = classes.find((c) => jaccard(space.lists[c.lead], L) >= TUNING.same);
 		if (home) { home.members.push(k); home.mass += belief.p[k]; } else classes.push({ lead: k, members: [k], mass: belief.p[k] });
 	}
 	return classes.sort((a, b) => b.mass - a.mass);

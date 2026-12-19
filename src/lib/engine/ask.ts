@@ -18,8 +18,7 @@ export const ASKING = {
  * @param closed  things the person already answered, named or removed
  * @param ruled  lists the person already answered a rule question about
  */
-export function choose(space: Space, belief: Belief, classes: ListClass[], closed: Set<string>, ruled: Set<string>, tuning: Partial<typeof ASKING> = {}): Choice | null {
-	const t = { ...ASKING, ...tuning };
+export function choose(space: Space, belief: Belief, classes: ListClass[], closed: Set<string>, ruled: Set<string>): Choice | null {
 	if (!classes.length) return null;
 	classes = classes.slice(0, 40);
 	const masses = classes.map((c) => c.mass);
@@ -45,7 +44,7 @@ export function choose(space: Space, belief: Belief, classes: ListClass[], close
 		if (c > 0.002 && c < 0.998 && !closed.has(space.index[i]) && (space.fame.get(space.index[i]) ?? 0) > 0) open.push(i);
 	}
 	open.sort((a, b) => known(fameOf(b)) * Math.min(belief.chance[b], 1 - belief.chance[b]) - known(fameOf(a)) * Math.min(belief.chance[a], 1 - belief.chance[a]) || fameOf(b) - fameOf(a));
-	for (const i of open.slice(0, t.pool)) pool.add(i);
+	for (const i of open.slice(0, ASKING.pool)) pool.add(i);
 	const leads = classes.slice(0, 5).map((c) => space.lists[c.lead]);
 	for (const a of leads) for (const b of leads) {
 		if (a === b) continue;
@@ -54,10 +53,10 @@ export function choose(space: Space, belief: Belief, classes: ListClass[], close
 		if (best >= 0) pool.add(best);
 	}
 
-	return byRows(space, belief, classes, closed, ruled, t, pool);
+	return byRows(space, belief, classes, closed, ruled, pool);
 }
 
-function byRows(space: Space, belief: Belief, classes: ListClass[], closed: Set<string>, ruled: Set<string>, t: typeof ASKING, pool: Set<number>): Choice | null {
+function byRows(space: Space, belief: Belief, classes: ListClass[], closed: Set<string>, ruled: Set<string>, pool: Set<number>): Choice | null {
 	const n = space.index.length, other = belief.other, scale = other < 0.99 ? 1 / (1 - other) : 1;
 	const chance = scale === 1 ? belief.chance : belief.chance.map((c) => c * scale);
 	const live = [];
@@ -67,7 +66,7 @@ function byRows(space: Space, belief: Belief, classes: ListClass[], closed: Set<
 	const wrong = (c: number) => (c < 0.5 ? c : 1 - c);
 	let now = 0;
 	for (const i of field) now += wrong(chance[i]);
-	if (now < t.minRows) return null;
+	if (now < ASKING.minRows) return null;
 	const listMass = 1;
 	const inside = new Float64Array(n);
 	const after = (favored: number[], e: number, asked: number) => {
@@ -96,8 +95,8 @@ function byRows(space: Space, belief: Belief, classes: ListClass[], closed: Set<
 		const lead = space.lists[c.lead];
 		if (ruled.has(lead.key) || c.mass < 0.02 || (j === 0 && c.mass >= 0.9)) continue;
 		const gain = now - after(c.members.filter((k) => belief.p[k] >= 1e-6), 0.05, -1);
-		const score = t.ruleKnown * t.ruleWeight * gain;
+		const score = ASKING.ruleKnown * ASKING.ruleWeight * gain;
 		if (!choice || score > choice.score) choice = { kind: 'rule', key: lead.key, score };
 	}
-	return choice && choice.score >= t.minRows ? choice : null;
+	return choice && choice.score >= ASKING.minRows ? choice : null;
 }

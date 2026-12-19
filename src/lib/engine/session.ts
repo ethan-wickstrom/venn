@@ -6,28 +6,23 @@ import { decide } from './decide.ts';
 import { fold } from './fold.ts';
 import { present } from './view.ts';
 import { lowerFirst } from './words.ts';
-import { HIERARCHY, INTERNAL_CLASSES, RECORD_PROPS } from './static.ts';
 import type { Command, ItemId, Suggestion, Thing, View } from '../contract.ts';
 import type { Cache } from './cache.ts';
-import type { DecideOptions, FullDecision } from './decide.ts';
-import type { ClientOptions, Platform } from './net.ts';
-import type { Progress, Space, SpaceOptions } from './space.ts';
+import type { FullDecision } from './decide.ts';
+import type { Platform } from './net.ts';
+import type { Progress, Space } from './space.ts';
 import type { Loaded, Need, Offered, TitleOf, Wording } from './view.ts';
-import type { Filled, Given, Hit, Look, Path, TypedCell } from './wikidata.ts';
+import type { Filled, Hit, Look, Path, TypedCell } from './wikidata.ts';
 import type { TheData } from './words.ts';
 
 const allRead = <T>(parts: (T | Error)[]): parts is T[] => !parts.some((part) => part instanceof Error);
 
 interface SpaceEntry { progress: Progress; listeners: Set<() => void>; promise: Promise<Space | Error> | null; value?: Space | Error }
 
-export interface SessionOptions extends Partial<Pick<ClientOptions, 'endpoints' | 'headers' | 'parallel'>> {
-	space?: Partial<SpaceOptions>;
-	tuning?: DecideOptions['tuning'];
-	asking?: DecideOptions['asking'];
+export interface SessionOptions {
 	titleOf?: TitleOf;
 	/** Which names take "the", from the page's titles data. */
 	theData?: TheData;
-	given?: Given;
 }
 
 export interface EngineSession {
@@ -40,14 +35,10 @@ export const ENDPOINTS = ['https://query.wikidata.org/sparql', 'https://query-ne
 export const SITE_AGENT = 'list-guessing-site/0.1 (course project; https://github.com/)';
 
 export function createSession(platform: Platform, options: SessionOptions = {}): EngineSession {
-	const {
-		endpoints = ENDPOINTS, headers = { 'Api-User-Agent': SITE_AGENT }, parallel = 3,
-		space: spaceOptions = {}, tuning = {}, asking = {}, titleOf = null, theData = null,
-		given = { hierarchy: HIERARCHY, recordProps: RECORD_PROPS, internalClasses: INTERNAL_CLASSES },
-	} = options;
+	const { titleOf = null, theData = null } = options;
 	const hearing = new Set<(text: string, recovered: boolean) => void>();
-	const client = createClient(platform, { endpoints, headers, parallel, onSlow: (text, recovered = false) => { for (const hear of hearing) hear(text, recovered); } });
-	const read = createReader(client, given);
+	const client = createClient(platform, { endpoints: ENDPOINTS, headers: { 'Api-User-Agent': SITE_AGENT }, parallel: 3, onSlow: (text, recovered = false) => { for (const hear of hearing) hear(text, recovered); } });
+	const read = createReader(client);
 	const spaces = new Map<string, SpaceEntry>();
 	const extras = new Map<string, ReturnType<typeof membershipOf>>();
 	const looks = cache<string, Look>();
@@ -65,7 +56,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		const key = [...named].sort().join(' ');
 		if (!spaces.has(key)) {
 			const entry: SpaceEntry = { progress: { stage: 'start' }, listeners: new Set(), promise: null };
-			entry.promise = buildSpace(read, named, spaceOptions, (stage, partial) => { entry.progress = { ...entry.progress, stage, ...partial } as Progress; for (const l of entry.listeners) l(); });
+			entry.promise = buildSpace(read, named, (stage, partial) => { entry.progress = { ...entry.progress, stage, ...partial } as Progress; for (const l of entry.listeners) l(); });
 			// A space that could not be read is not kept, so the next run reads it again.
 			entry.promise.then((value) => { entry.value = value; if (value instanceof Error) spaces.delete(key); });
 			spaces.set(key, entry);
@@ -182,10 +173,10 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 			for (const id of outside) { const m = await extras.get(key + ' ' + id)!; if (m instanceof Error) extras.delete(key + ' ' + id); else extra.set(id, m); }
 		}
 		if (stop?.aborted) return;
-		const state = decide(space, folded, extra, { tuning, asking }) as FullDecision;
+		const state = decide(space, folded, extra) as FullDecision;
 		remember(commands, state);
 		const before = commands.slice(0, -1);
-		const previous = ['answer', 'rule', 'missing', 'drop', 'pick'].includes(commands.at(-1)?.t!) ? recall(before) ?? decide(space, fold(before), extra, { tuning, asking }, { light: true }) : null;
+		const previous = ['answer', 'rule', 'missing', 'drop', 'pick'].includes(commands.at(-1)?.t!) ? recall(before) ?? decide(space, fold(before), extra, { light: true }) : null;
 		const built = space;
 		await settle(() => present.unread(present.idsWanted(built, folded, state, previous, loaded, wording), looks), stop);
 		if (stop?.aborted) return;
