@@ -149,19 +149,13 @@ describe('the engine’s requests', () => {
 		expect(asked).toEqual(ENDPOINTS);
 		expect(said.at(-1)).toBe('Wikidata’s query service didn’t answer, so I asked QLever’s copy of Wikidata.');
 	});
-	it('takes a query that ran out of time as an answer, and does not send it anywhere else', async () => {
-		const { platform, asked } = scripted(() => Object.assign(new Error('late'), { name: 'TimeoutError' }));
-		const client = createClient(platform, { endpoints: ENDPOINTS });
-		expect(await client.sparql('SELECT ?n {}', 100, true)).toBeInstanceOf(TooSlow);
-		expect(await client.sparql('SELECT ?n {}', 100, true)).toBeInstanceOf(TooSlow);
-		expect(asked).toEqual([ENDPOINTS[0]]);
-	});
-	it('sends a query that ran out of time again when it is asked again, unless the query was optional', async () => {
+	it.each([true, false])('stops on timeout but allows a later retry (optional: %s)', async (optional) => {
 		const late = Object.assign(new Error('late'), { name: 'TimeoutError' });
 		const { platform, asked } = scripted((_, nth) => (nth === 0 ? late : { status: 200, json: rows }));
 		const client = createClient(platform, { endpoints: ENDPOINTS });
-		expect(await client.sparql('SELECT ?n {}', 100)).toBeInstanceOf(TooSlow);
-		expect(await client.sparql('SELECT ?n {}', 100)).toEqual([{ n: '39' }]);
+		expect(await client.sparql('SELECT ?n {}', 100, optional)).toBeInstanceOf(TooSlow);
+		expect(asked).toEqual([ENDPOINTS[0]]);
+		expect(await client.sparql('SELECT ?n {}', 100, optional)).toEqual([{ n: '39' }]);
 		expect(asked).toEqual([ENDPOINTS[0], ENDPOINTS[0]]);
 	});
 	it('gives a thing with no value no cells, and leaves out the things whose cells it could not read', async () => {
@@ -193,10 +187,11 @@ describe('the engine’s requests', () => {
 		const read = createReader(createClient(platform, { endpoints: ENDPOINTS }));
 		expect(await read.sharedCategories(['Q3123', 'Q3143'], 100, new Map([['Q3123', 'Io'], ['Q3143', 'Europa']]))).toEqual({ got: [], gaps: [{ what: 'categories', of: ['Category:Galilean moons'] }] });
 	});
-	it('does without a query it can do without once that ran out of time, and says so when it was refused', async () => {
+	it('reports the missing rules whether the service timed out or refused the query', async () => {
 		const late = Object.assign(new Error('late'), { name: 'TimeoutError' });
 		const rulesWhen = async (reply: Reply) => createReader(createClient(scripted(() => reply).platform, { endpoints: ENDPOINTS })).keptLists([{ p: 'P57', v: 'Q56005' }]);
-		expect([await rulesWhen(late), await rulesWhen({ status: 500 })]).toEqual([{ got: [], gaps: [] }, { got: [], gaps: [{ what: 'rules', of: ['P57=Q56005'] }] }]);
+		for (const reply of [late, { status: 500 }])
+			expect(await rulesWhen(reply)).toEqual({ got: [], gaps: [{ what: 'rules', of: ['P57=Q56005'] }] });
 	});
 	it('counts the properties things have, without the ones that describe Wikidata’s record of them', async () => {
 		// Topic has template (P1424) is about the record. Mass (P2067) is about the thing.

@@ -2,7 +2,7 @@ import { chunk, groupsOf, idOf, keyOf, order, where, wd, yearOf } from './facts.
 import type { Fact, ItemFact, Known } from './facts.ts';
 import { empty, setBit } from './bits.ts';
 import type { Bits } from './bits.ts';
-import { bound, TooSlow } from './net.ts';
+import { bound } from './net.ts';
 import type { Bound, createClient } from './net.ts';
 import { dict, list, number, object, optional, text, written } from './parse.ts';
 import type { Parser } from './parse.ts';
@@ -88,11 +88,6 @@ export function createReader(client: Client) {
 	const memo = <T>(key: string, make: () => T): T => { if (!once.has(key)) once.set(key, make()); return once.get(key) as T; };
 	/** Rows that bind every variable in need, or an Error. */
 	const select = async <K extends string>(body: string, need: readonly K[], limitMs?: number, optional?: boolean): Promise<Bound<K>[] | Error> => { const r = await sparql(body, limitMs, optional); return r instanceof Error ? r : bound(r, need); };
-	/**
-	 * Whether a query went unanswered in a way that asking again might mend. A query the engine can do without is not
-	 * asked again in this session once it ran out of time, so that is not.
-	 */
-	const missed = (answer: unknown, optional = false): answer is Error => answer instanceof Error && !(optional && answer instanceof TooSlow);
 
 	// Tables that change slowly ship with the page, in static.ts, instead of being asked for.
 	const hierarchy = (): Promise<string[]> => memo('hierarchy', async () => HIERARCHY);
@@ -151,7 +146,7 @@ export function createReader(client: Client) {
 		await Promise.all(chunk(quick, 60).map(async (group) => {
 			const branches = group.map((f, i) => `{ { SELECT (COUNT(*) AS ?n) WHERE { { SELECT ?x WHERE { ?x wdt:${f.p} wd:${f.v} . } LIMIT ${cap + 1} } } } BIND(${i} AS ?f) }`).join(' UNION ');
 			const r = await select(`SELECT ?f ?n WHERE { ${branches} }`, ['f', 'n'], 3500, true);
-			if (r instanceof Error) { if (missed(r, true)) gaps.push({ what: 'counts', of: group.map(keyOf) }); return; }
+			if (r instanceof Error) { gaps.push({ what: 'counts', of: group.map(keyOf) }); return; }
 			for (const row of r) { const n = Number(row.n); out.set(group[Number(row.f)], n > cap ? Infinity : n); }
 		}));
 		return { got: out, gaps };
@@ -217,7 +212,7 @@ export function createReader(client: Client) {
 			const present = which instanceof Error ? props : which.map((r) => idOf(r.t));
 			await Promise.all(present.map(async (t) => {
 				const found = await select(`SELECT ?v ?a WHERE { VALUES ?v { ${wd(group)} } ?v wdt:${t}+ ?a }`, ['v', 'a'], 15000, true);
-				if (found instanceof Error) { if (missed(found, true)) gaps.push({ what: 'ancestors', of: [t, ...group] }); return; }
+				if (found instanceof Error) { gaps.push({ what: 'ancestors', of: [t, ...group] }); return; }
 				for (const r of found) {
 					const v = idOf(r.v), m = out.get(t)!;
 					(m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(r.a));
@@ -291,7 +286,7 @@ export function createReader(client: Client) {
 		const out = new Map<string, KeptList>(), gaps: Gap[] = [];
 		await Promise.all(chunk(pairs, 30).map(async (group) => {
 			const found = await select(`SELECT ?item ?st ?kind ?q ?w ?l ?page WHERE { VALUES (?pq ?v) { ${group.map(({ p, v }) => `(pq:${p} wd:${v})`).join(' ')} } ?st ?pq ?v . { ?item p:P4224 ?st . ?st ps:P4224 ?kind } UNION { ?item p:P360 ?st . ?st ps:P360 ?kind } ?st ?qq ?w . ?q wikibase:qualifier ?qq . OPTIONAL { ?item rdfs:label ?l . FILTER(LANG(?l) = "en") } OPTIONAL { ?page schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> } } LIMIT 50000`, ['item', 'st', 'kind', 'q', 'w'], 8000, true);
-			if (found instanceof Error) { if (missed(found, true)) gaps.push({ what: 'rules', of: group.map(({ p, v }) => p + '=' + v) }); return; }
+			if (found instanceof Error) { gaps.push({ what: 'rules', of: group.map(({ p, v }) => p + '=' + v) }); return; }
 			for (const r of found) {
 				const rule = out.get(r.st) ?? out.set(r.st, { item: idOf(r.item), label: r.l ?? '', url: r.page ?? null, kind: idOf(r.kind), conditions: [] }).get(r.st)!;
 				const p = idOf(r.q), v = idOf(r.w);

@@ -95,7 +95,7 @@ The next question is the one expected to do the most to tell apart lists that wo
 - `decide.ts` works out the guess, the phase and each answer's outcome.
 - `view.ts` builds the View, the table, the columns and the query from what was read. It reads nothing itself: `needs` says what a View still waits for, as data, and the session reads it.
 - `words.ts` words facts and lists when the page gives no `titleOf`.
-- `wikidata.ts` holds every query the engine sends. `net.ts` sends them. A read returns an Error when it brought nothing, or what it got together with its gaps: the parts no service answered for. A part that was answered when asked another way is no gap, and neither is a query the engine can do without that ran out of time.
+- `wikidata.ts` holds every query the engine sends. `net.ts` sends them. A read returns an Error when it brought nothing, or what it got together with its gaps: the parts no service answered for. A timeout leaves a gap unless another query supplied the missing data.
 - `facts.ts` and `bits.ts` are small pure helpers. `md5.ts` builds picture addresses.
 - `weights.ts` and `static.ts` are tables written by a benchmark, `bench/`, that is not in this project. They cannot be regenerated here.
 

@@ -112,6 +112,7 @@ export type Phase =
 
 export interface Status {
 	phase: Phase;
+	partial?: 'list' | 'membership';
 	note: string; // what the site is doing, with real counts, e.g. "Reading 214 facts about Alien."
 	slow?: string; // set when a query service is slow or failed, e.g. "query.wikidata.org did not answer, trying QLever"
 	/** While reading, the step and the counts so far, so the page can log the work as it happens. */

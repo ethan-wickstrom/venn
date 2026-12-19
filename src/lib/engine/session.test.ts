@@ -381,7 +381,8 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 
 	it('reads a list again when the one query refused was one it can do without', async () => {
 		// The lists that Wikipedia keeps: a query that is allowed to run out of time.
-		const { refusedIn } = await twoRunsRefusing('ps:P4224');
+		const { refusedIn, shown } = await twoRunsRefusing('ps:P4224');
+		expect(shown.status.partial).toBe('list');
 		expect(refusedIn[0]).toBeGreaterThan(0);
 		expect(refusedIn[1]).toBeGreaterThan(0);
 	});
@@ -391,6 +392,7 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		const { healthy, shown, refusedIn } = await twoRunsRefusing('SELECT ?f ?x ?n WHERE');
 		expect(refusedIn[0]).toBeGreaterThan(0);
 		expect(refusedIn[1]).toBe(0);
+		expect(shown.status.partial).toBeUndefined();
 		expect(quiet(shown)).toEqual(quiet(healthy));
 	});
 

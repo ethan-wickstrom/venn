@@ -55,7 +55,6 @@ export interface ClientOptions {
 
 export function createClient({ fetch, wait }: Platform, { endpoints, headers = {}, parallel = 4, onSlow = () => {} }: ClientOptions) {
 	const memo = new Map<string, Promise<unknown>>();
-	const gaveUp = new Set<string>();
 	let active = 0;
 	const waiting: (() => void)[] = [];
 	const slot = async <T>(job: () => Promise<T>): Promise<T> => {
@@ -64,12 +63,7 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 		try { return await job(); } finally { active--; waiting.shift()?.(); }
 	};
 
-	/**
-	 * Rows of a SELECT, or an Error. With optional, a query that ran out of time once fails at once when asked again,
-	 * so a later step does not wait for it a second time.
-	 */
 	function sparql(body: string, limitMs = 30000, optional = false): Promise<Row[] | Error> {
-		if (optional && gaveUp.has(body)) return Promise.resolve(new TooSlow('ran out of time earlier'));
 		const key = 'sparql ' + body;
 		if (memo.has(key)) return memo.get(key) as Promise<Row[] | Error>;
 		const answer = slot(async (): Promise<Row[] | Error> => {
@@ -96,8 +90,7 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 						return json.results.bindings.map((row): Row => Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v.value])));
 					} catch (e) {
 						if (late(e as Thrown)) {
-							if (optional) gaveUp.add(body);
-							if (!optional) onSlow(`${serviceName(endpoint)} took too long on one lookup, so part of the list may be missing.`);
+							if (!optional) onSlow(`One lookup took too long. I’m continuing with the answers I have.`);
 							return new TooSlow();
 						}
 						lastError = e instanceof Error ? e : new Error(String(e));
@@ -106,7 +99,7 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 				}
 				if (lastError) {
 					const last = endpoint === endpoints[endpoints.length - 1];
-					onSlow(last ? `${serviceName(endpoint)} didn’t answer either, so part of the list may be missing.` : `${serviceName(endpoint)} isn’t answering, so I’m trying another copy of Wikidata.`);
+					onSlow(last ? 'One lookup failed. I’m continuing with the answers I have.' : `${serviceName(endpoint)} isn’t answering, so I’m trying another copy of Wikidata.`);
 				}
 			}
 			return lastError ?? new Error('every query service answered "too many requests"');
