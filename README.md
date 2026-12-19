@@ -4,13 +4,15 @@ Name two things and answer questions about what belongs with them. A worker comp
 
 ## Run it
 
-Use the Node version in `.node-version` and its bundled npm. The release check uses an existing Chrome installation. Set `CHROME_BIN` if Chrome is outside the macOS default location or Linux `PATH`.
+Use the Bun version pinned by `packageManager` in `package.json` and the Node version in `.node-version`. Bun installs dependencies and runs scripts. The tools keep their Node runtime. The release check uses an existing Chrome installation. Set `CHROME_BIN` if Chrome is outside the macOS default location or Linux `PATH`.
 
 ```sh
-npm ci             # clean checkout only: replaces node_modules
-npm run dev        # the page with hot reload
-npm run verify     # type check, offline tests, static build, and Chrome under /project/
+bun install --frozen-lockfile
+bun run dev        # the page with hot reload
+bun run verify     # type check, offline tests, static build, and Chrome under /project/
 ```
+
+Use `bun run test` for Vitest. `bun test` selects Bun's own runner. Run `bun run build` to include the Paper Shaders notice through `postbuild`.
 
 Serve `build/` over HTTP at a directory URL ending in `/`. The page uses relative assets. The session follows `#` in the URL, so anyone with a copied link can see your examples and answers. Live searches and queries go directly to external services.
 
@@ -32,12 +34,12 @@ See the [release checklist](RELEASE.md) for clean builds, source credits, live c
 
 ## Fixtures
 
-Run `VITE_FIXTURES=1 npm run dev` to use `src/lib/fixtures/recorded.json` instead of the live engine. Open a scene with `#fixture=asking`, `#fixture=guessed`, or `#fixture=error`. Never publish this build.
+Run `VITE_FIXTURES=1 bun run dev` to use `src/lib/fixtures/recorded.json` instead of the live engine. Open a scene with `#fixture=asking`, `#fixture=guessed`, or `#fixture=error`. Never publish this build.
 
-`npm run fixtures` needs `../sketches/data.json` from outside this checkout. Separately, `npm run record` requests missing live answers for `src/lib/engine/session.recorded.json`. Both rewrite data. Review the diff separately from engine changes. Neither runs in CI.
+`bun run fixtures` needs `../sketches/data.json` from outside this checkout. Separately, `bun run record` requests missing live answers for `src/lib/engine/session.recorded.json`. Both rewrite data. Review the diff separately from engine changes. Neither runs in CI.
 
 ## Effect reference
 
 `repos/effect` is a [squashed subtree](https://effect.website/blog/the-one-weird-git-trick-that-makes-coding-agents-more-effect-ive) for offline source and test lookup. It adds about 87 MiB per checkout at 4.2.1. Squashing keeps upstream history out of the stack, but each update still stores changed files. Preserve the squash commit and its `git-subtree-*` trailers.
 
-Import the installed package only. For an upgrade, update the exact dependency and both lockfiles. Refresh the read-only squash from the matching upstream `effect@<version>` tag in the same stack. Compare the complete reference tree with that tag, including file modes and links. Matching package versions alone cannot establish this. Run `npm run verify` before advancing `main`.
+Import the installed package only. For an upgrade, update the exact dependency and `bun.lock`. Refresh the read-only squash from the matching upstream `effect@<version>` tag in the same stack. Compare the complete reference tree with that tag, including file modes and links. Matching package versions alone cannot establish this. Run `bun run verify` before advancing `main`.

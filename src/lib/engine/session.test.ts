@@ -1,4 +1,4 @@
-// The engine on Wikidata's recorded answers. `npm run record` asks the live services again and rewrites the
+// The engine on Wikidata's recorded answers. `bun run record` asks the live services again and rewrites the
 // recording; do that after a change to any query these tests reach, because a request is found by its exact text.
 // It asks only for what the recording lacks. Delete the recording first to have every answer asked for again.
 

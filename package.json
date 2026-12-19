@@ -2,6 +2,8 @@
 	"name": "site",
 	"version": "0.0.1",
 	"private": true,
+	"packageManager": "bun@1.4.5",
+	"trustedDependencies": [],
 	"type": "module",
 	"imports": {
 		"#lib/*": "./src/lib/*"
@@ -11,13 +13,13 @@
 		"build": "vite build",
 		"postbuild": "node --input-type=module -e \"import { copyFileSync } from 'node:fs'; copyFileSync('node_modules/@paper-design/shaders/NOTICE', 'build/NOTICE.txt')\"",
 		"check:pages": "node scripts/check-pages.ts",
-		"verify": "npm run check && npm test && npm run build && npm run check:pages",
+		"verify": "bun run check && bun run test && bun run build && bun run check:pages",
 		"preview": "vite preview",
 		"prepare": "svelte-kit sync",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"test:unit": "vitest",
-		"test": "npm run test:unit -- --run",
+		"test": "vitest run",
 		"fixtures": "node scripts/fixtures.ts",
 		"record": "RECORD=1 vitest --run src/lib/engine/session.test.ts"
 	},

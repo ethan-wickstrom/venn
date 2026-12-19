@@ -20,7 +20,7 @@ const suggestions = await session.search('Ali', ['Q184843']);
 
 **Recovery contract.** The engine reports missing reads. The page keeps a partial `nothing` pending, including intermediate messages. Only the final failure starts one foreground retry of the same commands. Show its first usable result even if partial, or an error if still inconclusive. A background repair must not replace a question already on screen. Answer the displayed subject and confirm only the selected list key. Neither action repairs missing reads: carry the current list warning through confirmation and both exports until the engine returns a result without those gaps.
 
-To replay this boundary, open a fresh `npm run dev` page in Chromium with clipboard permissions. Run the following in the console, then reload the root URL and repeat with `'recovered'`. Each run writes the clipboard and downloads a CSV.
+To replay this boundary, open a fresh `bun run dev` page in Chromium with clipboard permissions. Run the following in the console, then reload the root URL and repeat with `'recovered'`. Each run writes the clipboard and downloads a CSV.
 
 ```js
 await (await import('/src/lib/fixtures/check-recovery.ts')).checkRecovery(listPage, 'partial')
@@ -109,6 +109,6 @@ The next question is the one expected to do the most to tell apart lists that wo
 - `facts.ts` and `bits.ts` are small pure helpers. The recorded label query still returns P18 URLs. Ignore those until we can credit each file; remove the projection on the next live recording refresh.
 - `weights.ts` and `static.ts` are tables written by a benchmark, `bench/`, that is not in this project. They cannot be regenerated here.
 
-`session.test.ts` runs the engine on Wikidata's recorded answers in `session.recorded.json`. A request is found by its exact text, so after a change to a query those tests reach, `npm run record` asks the live services again and rewrites the recording.
+`session.test.ts` runs the engine on Wikidata's recorded answers in `session.recorded.json`. A request is found by its exact text, so after a change to a query those tests reach, `bun run record` asks the live services again and rewrites the recording.
 
 A benchmark or a test measures the engine from outside: it gives the platform, so it can count and time every request, and it can time each `run` itself.

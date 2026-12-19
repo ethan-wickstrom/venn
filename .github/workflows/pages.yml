@@ -30,9 +30,13 @@ jobs:
         with:
           node-version-file: .node-version
           package-manager-cache: false
-      - run: node --version && npm --version && google-chrome --version
-      - run: npm ci
-      - run: npm run verify
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
+      - run: node --version && bun --revision && google-chrome --version
+      - run: bun install --frozen-lockfile
+      - run: bun run verify
       - name: Record the checked file hashes
         run: find build -type f -print0 | sort -z | xargs -0 sha256sum
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
