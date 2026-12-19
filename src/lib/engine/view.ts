@@ -92,16 +92,30 @@ function titled(list: Titled, looks: Looks, titleOf: TitleOf | null): Title {
  * natural(f) is the prior's cost of a fact when the space is built; before that, the property weights decide.
  */
 function sharedFacts(shared: Fact[], single: Map<Fact, number>, looks: Looks, natural: Natural = null, theData: TheData | null = null): View['shared'] {
-	const name = namer(looks);
 	const size = (f: Fact) => single.get(f) ?? Infinity;
+	return shownShared(shared, single, looks, natural, theData).map(({ fact, label }) => ({ label, count: Number.isFinite(size(fact)) ? size(fact) : -1, kind: fact.kind === 'item' && fact.p === INSTANCE_OF }));
+}
+
+/**
+ * Every id the shared facts of a View name: those of the facts it shows, and every kind the things share, since a kind
+ * found in nature changes a wording. Which facts are shown depends on their wording, so this can change as looks arrive.
+ */
+function sharedIds(shared: Fact[], single: Map<Fact, number>, looks: Looks, natural: Natural = null, theData: TheData | null = null): string[] {
+	const kinds = shared.filter((f): f is ItemFact => f.kind === 'item' && f.p === INSTANCE_OF).map((f) => f.v);
+	return [...shownShared(shared, single, looks, natural, theData).flatMap(({ fact }) => (fact.kind === 'item' ? [fact.p, fact.v] : [fact.p])), ...kinds];
+}
+
+/** The shared facts a View shows, each with its wording: one for each wording, SHOWN_FACTS at most. */
+function shownShared(shared: Fact[], single: Map<Fact, number>, looks: Looks, natural: Natural, theData: TheData | null): { fact: Fact; label: string }[] {
+	const name = namer(looks);
 	// Wikidata has one property for "discoverer or inventor". Things found in nature were discovered; for anything
 	// else both words stay, since the page cannot tell an invention from a discovery.
 	const found = shared.some((f) => f.kind === 'item' && f.p === INSTANCE_OF && FOUND_IN_NATURE.test(name(f.v) ?? ''));
 	const reword = (label: string) => (found ? label.replace(/^were discovered or invented by /, 'were discovered by ') : label);
 	const seen = new Set<string>();
 	return sharedOrder(shared, single, natural)
-		.map((f) => ({ label: reword(predicateText(f, name, theData)), count: Number.isFinite(size(f)) ? size(f) : -1, kind: f.kind === 'item' && f.p === INSTANCE_OF }))
-		.filter((fact) => !seen.has(fact.label) && seen.add(fact.label))
+		.map((fact) => ({ fact, label: reword(predicateText(fact, name, theData)) }))
+		.filter(({ label }) => !seen.has(label) && seen.add(label))
 		.slice(0, SHOWN_FACTS);
 }
 
@@ -324,7 +338,7 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 const subsetOf = (a: ListDef, b: ListDef) => { if (a === b || a.size > b.size) return false; for (let i = 0; i < a.set.length; i++) if ((a.set[i] & ~b.set[i]) !== 0) return false; return true; };
 const countBits = (bits: Bits) => { let n = 0; for (let w of bits) { while (w) { w &= w - 1; n++; } } return n; };
 
-function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded): string[] {
+function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded, wording: Wording): string[] {
 	const ids = new Set<string>(folded.named);
 	const { shown } = rowsOf(space, folded, state);
 	for (const r of shown) ids.add(r.id);
@@ -340,18 +354,21 @@ function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: 
 	}
 	if (previous && previous.guess >= 0) for (const f of space.lists[previous.guess].facts) { ids.add(f.p); if (f.kind === 'item') ids.add(f.v); }
 	if (state.question?.kind === 'thing') ids.add(state.question.id);
-	for (const f of space.shared.slice(0, 60)) { ids.add(f.p); if (f.kind === 'item') ids.add(f.v); }
+	for (const id of sharedIds(space.shared, space.single, loaded.looks, space.natural, wording.theData)) ids.add(id);
 	for (const p of folded.columns) ids.add(p);
 	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
 	for (const x of (guess && loaded.offered.get(guess.key)) ?? []) ids.add(x.p);
 	return [...ids];
 }
 
+/** The looks still to read for ids a View names. None when all are read. */
+const unread = (ids: string[], looks: Looks): Need[] => { const nameless = ids.filter((id) => id && !looks.get(id)); return nameless.length ? [{ t: 'looks', ids: nameless }] : []; };
+
 /**
  * The reads a whole View still waits for, in the order to start them: the paths of typed columns, the cells of every
  * shown row, the columns a person could add, and the looks of everything the View names. None when nothing is missing.
  */
-function needs(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded): Need[] {
+function needs(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded, wording: Wording): Need[] {
 	const out: Need[] = [];
 	const key = typedKey(folded);
 	const typedRows = folded.named.filter((id) => folded.cellsOf.get(id)?.length);
@@ -365,9 +382,7 @@ function needs(space: Space, folded: Folded, state: FullDecision, previous: Deci
 	}
 	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
 	if (guess && !loaded.offered.get(guess.key)) out.push({ t: 'offered', list: guess.key, sample: shown.filter((r) => r.zone !== 'out').map((r) => r.id).slice(0, 15), defining: guess.facts.map((f) => f.p) });
-	const nameless = idsWanted(space, folded, state, previous, loaded).filter((id) => !loaded.looks.get(id));
-	if (nameless.length) out.push({ t: 'looks', ids: nameless });
-	return out;
+	return [...out, ...unread(idsWanted(space, folded, state, previous, loaded, wording), loaded.looks)];
 }
 
 /** The properties most of a sample of the list's things have, without the ones that define the list. */
@@ -410,5 +425,5 @@ function likelyThings(space: Space, state: Decision): string[] {
 	return out.sort((a, b) => (space.fame.get(b) ?? 0) - (space.fame.get(a) ?? 0)).slice(0, 1500);
 }
 
-export const present = { likelyThings, view, sharedFacts, sharedOrder, idsWanted, needs, offeredFrom, OFFERED, commonFacts, suggestions, rowsOf, provisionalLists };
+export const present = { likelyThings, view, sharedFacts, sharedIds, idsWanted, unread, needs, offeredFrom, OFFERED, commonFacts, suggestions, rowsOf, provisionalLists };
 export { keyOf };

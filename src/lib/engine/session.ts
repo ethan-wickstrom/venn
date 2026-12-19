@@ -117,6 +117,23 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		}
 	}
 
+	/**
+	 * Reads what a View still waits for, round by round, since what arrives can show that more is needed: a name can
+	 * make two facts read the same, and then another fact is shown in the place of one. It ends when nothing is needed,
+	 * when a round would ask what the last one asked, so that what a service refused is not asked for twice, or after
+	 * three rounds. Says whether it read anything.
+	 */
+	async function settle(waitsFor: () => Need[], stop?: AbortSignal): Promise<boolean> {
+		let asked = '';
+		for (let round = 0; round < 3 && !stop?.aborted; round++) {
+			const needs = waitsFor();
+			if (!needs.length || JSON.stringify(needs) === asked) return round > 0;
+			asked = JSON.stringify(needs);
+			await Promise.all(needs.map(meet));
+		}
+		return true;
+	}
+
 	async function* views(commands: Command[], stop: AbortSignal | undefined, slowNote: () => string): AsyncGenerator<View> {
 		const slowField = () => { const text = slowNote(); return text ? { slow: text } : {}; };
 		const folded = fold(commands);
@@ -143,8 +160,8 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 				const facts = p.shared?.length ?? 0;
 				const note = !p.shared ? `Reading what ${both} have in common.` : p.stage === 'testing' ? `Reading what ${both} have in common. ${facts} facts, ${p.things} things to check.` : `Reading what ${both} have in common. ${facts} facts so far.`;
 				const early = p.provisional ? p.provisional() : [];
-				if (early.length) await lookUp(early.flatMap((l) => [...l.facts.flatMap((f) => (f.kind === 'item' ? [f.p, f.v] : [f.p])), ...(l.kind ? [l.kind.v] : [])]));
-				if (p.shared) await lookUp(present.sharedOrder(p.shared, p.single ?? new Map()).slice(0, 16).flatMap((f) => (f.kind === 'item' ? [f.p, f.v] : [f.p])));
+				const inLists = early.flatMap((l) => [...l.facts.flatMap((f) => (f.kind === 'item' ? [f.p, f.v] : [f.p])), ...(l.kind ? [l.kind.v] : [])]);
+				await settle(() => present.unread([...inLists, ...present.sharedIds(p.shared ?? [], p.single ?? new Map(), looks, null, theData)], looks), stop);
 				const lists = present.provisionalLists(early, looks, titleOf);
 				const lead = lists[0];
 				yield { ...base, named: named.map(thingOf), shared: p.shared ? present.sharedFacts(p.shared, p.single ?? new Map(), looks, null, theData) : [], lists, guess: lead?.key ?? null,
@@ -169,21 +186,14 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		remember(commands, state);
 		const before = commands.slice(0, -1);
 		const previous = ['answer', 'rule', 'missing', 'drop', 'pick'].includes(commands.at(-1)?.t!) ? recall(before) ?? decide(space, fold(before), extra, { tuning, asking }, { light: true }) : null;
-		const nameless = present.idsWanted(space, folded, state, previous, loaded).filter((id) => !looks.get(id));
-		if (nameless.length) { await lookUp(nameless); if (stop?.aborted) return; }
+		const built = space;
+		await settle(() => present.unread(present.idsWanted(built, folded, state, previous, loaded, wording), looks), stop);
+		if (stop?.aborted) return;
 		const first = present.view(space, folded, state, previous, commands.at(-1), loaded, wording, slowNote());
 		if (!prefetched.has(space)) { prefetched.add(space); lookUp(present.likelyThings(space, state)); }
 		yield first;
-		// A round reads what the View still waits for. What a round could not read is not asked for twice in one run.
-		let fetched = false, asked = '';
-		for (let round = 0; round < 3; round++) {
-			const wanted = present.needs(space, folded, state, previous, loaded);
-			if (!wanted.length || JSON.stringify(wanted) === asked) break;
-			asked = JSON.stringify(wanted);
-			fetched = true;
-			await Promise.all(wanted.map(meet));
-			if (stop?.aborted) return;
-		}
+		const fetched = await settle(() => present.needs(built, folded, state, previous, loaded, wording), stop);
+		if (stop?.aborted) return;
 		if (!fetched) return;
 		const last = present.view(space, folded, state, previous, commands.at(-1), loaded, wording, slowNote());
 		yield last;

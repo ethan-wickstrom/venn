@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ItemId } from '../contract.ts';
-import type { Known } from './facts.ts';
+import type { Fact, ItemFact, Known } from './facts.ts';
 import { present } from './view.ts';
 
 describe('suggestions while a name is typed', () => {
@@ -36,5 +36,25 @@ describe('suggestions while a name is typed', () => {
 	it('leaves the suggestions as they were found when nothing is named', () => {
 		const found = [hit('Q1', 'Io'), hit('Q2', 'iOS')];
 		expect(present.suggestions(found, new Map(), [], looks)).toEqual(found.map((suggestion) => ({ ...suggestion, shared: [] })));
+	});
+});
+
+describe('the facts a View says the things share', () => {
+	// Thirty facts, shown in this order. The first two read the same once their names are read, so a thirteenth fact
+	// comes into view only then.
+	const facts: ItemFact[] = Array.from({ length: 30 }, (_, at) => ({ kind: 'item', p: `P${90000 + at}`, t: '', v: `Q${90000 + at}` }));
+	const inOrder = (fact: Fact) => facts.indexOf(fact as ItemFact);
+	const nameOf = (id: string) => { const at = Math.max(1, Number(id.slice(1)) - 90000); return id.startsWith('P') ? `material ${at}` : `stone ${at}`; };
+	const raw = (fact: { label: string }) => /\b[QP]\d+\b/.test(fact.label);
+
+	it('asks for every name in the facts it shows, also for a fact that comes into view when two others read the same', () => {
+		const read = new Map<string, string>();
+		const looks = { get: (id: string) => (read.has(id) ? { label: read.get(id)!, description: '' } : undefined) };
+		const readWhatIsAsked = () => { for (const id of present.sharedIds(facts, new Map(), looks, inOrder)) read.set(id, nameOf(id)); };
+		readWhatIsAsked();
+		expect(present.sharedFacts(facts, new Map(), looks, inOrder).filter(raw)).toHaveLength(1);
+		readWhatIsAsked();
+		const shown = present.sharedFacts(facts, new Map(), looks, inOrder);
+		expect([shown.length, shown.filter(raw)]).toEqual([12, []]);
 	});
 });
