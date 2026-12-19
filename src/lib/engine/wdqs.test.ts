@@ -27,6 +27,38 @@ it('includes the last second of the final year in both membership paths and expo
 	}
 });
 
+it('shares a rejected GET, then fetches once more and keeps the success', async () => {
+	const failure = new Error('decode failed');
+	const fetch = vi.fn(async () => Response.json({}));
+	const client = createClient({ wait: async () => {}, fetch });
+	const read = () => client.get('https://example.org/', async () => {
+		if (fetch.mock.calls.length === 1) throw failure;
+		return 'ok';
+	});
+	const results = await Promise.allSettled([read(), read()]);
+	for (const result of results) {
+		expect(result.status === 'rejected' && result.reason).toBe(failure);
+	}
+	expect(fetch).toHaveBeenCalledTimes(1);
+	expect(await read()).toBe('ok');
+	expect(await read()).toBe('ok');
+	expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it('releases a shared query when pacing rejects before fetch', async () => {
+	const failure = new Error('pacing failed');
+	const beforeQuery = vi.fn(async () => {}).mockRejectedValueOnce(failure);
+	const fetch = vi.fn(async () => Response.json({ results: { bindings: [] } }));
+	const client = createClient({ wait: async () => {}, beforeQuery, fetch });
+	const read = () => client.sparql('same', []);
+	await Promise.all([expect(read()).rejects.toBe(failure), expect(read()).rejects.toBe(failure)]);
+	expect(beforeQuery).toHaveBeenCalledTimes(1);
+	expect(fetch).not.toHaveBeenCalled();
+	expect(await read()).toEqual([]);
+	expect(await read()).toEqual([]);
+	expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it('paces distinct starts including retries, rechecks cooldown and shares duplicate reads', async () => {
 	vi.useFakeTimers({ toFake: ['performance', 'setTimeout'] });
 	try {

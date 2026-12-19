@@ -56,6 +56,14 @@ function throttled(error: unknown) {
 
 export function createClient({ fetch, wait, beforeQuery }: Platform, { headers = {}, parallel = 3, onSlow = () => {} }: ClientOptions = {}) {
 	const memo = new Map<string, Promise<unknown>>();
+	function remember<T>(key: string, answer: Promise<T>) {
+		memo.set(key, answer);
+		answer.then(
+			(value) => { if (value instanceof Error) memo.delete(key); },
+			() => memo.delete(key)
+		);
+		return answer;
+	}
 	// A rate limit applies to the host, including queued work, not just the query that hit it.
 	const cooling = new Map<string, Promise<void>>();
 	function pause(url: string, response: Response, minimum = 1000) {
@@ -116,9 +124,7 @@ export function createClient({ fetch, wait, beforeQuery }: Platform, { headers =
 			}
 			return new Error('Wikidata query service paused');
 		});
-		memo.set(key, answer);
-		answer.then((value) => { if (value instanceof Error) memo.delete(key); });
-		return answer;
+		return remember(key, answer);
 	}
 
 	// Interactive requests must not queue behind inference or its retry delays.
@@ -165,9 +171,7 @@ export function createClient({ fetch, wait, beforeQuery }: Platform, { headers =
 			}
 			return lastError;
 		});
-		memo.set(key, answer);
-		answer.then((value) => { if (value instanceof Error) memo.delete(key); });
-		return answer;
+		return remember(key, answer);
 	}
 
 	return { sparql, api, get, search };
