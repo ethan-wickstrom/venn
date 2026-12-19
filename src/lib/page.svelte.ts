@@ -11,8 +11,7 @@ import { peek } from './page/peek.ts';
 import { session, type Named } from './page/session.ts';
 import { showing } from './page/showing.ts';
 import type { Answer, Command, ItemId, ListKey, PropertyId, Question, Status, Suggestion, Thing } from './contract.ts';
-import { accepted, guessOf, labelsIn, resultGroups } from './view.ts';
-import { fold } from './engine/fold.ts';
+import { guessOf, labelsIn } from './view.ts';
 
 export type { ShownRow } from './page/showing.ts';
 
@@ -145,7 +144,6 @@ export class Page {
 	past = $derived(pastOf(this.commands, this.labels));
 	asked = $derived(askedIn(this.commands));
 	guess = $derived(guessOf(this.view));
-	groups = $derived(accepted(this.view) ? resultGroups(this.view, fold(this.commands)) : undefined);
 	/** What the engine says it is doing, or else what its last View says. */
 	status = $derived.by((): Status => {
 		const { work, view } = this.#showing.state;

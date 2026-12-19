@@ -62,10 +62,13 @@ export function announcement(view: View): string {
 	if (warning) parts.push(warning);
 	else if (view.change) parts.push(view.change.text);
 	const guess = guessOf(view);
-	if (guess && accepted(view)) parts.push(`Your list: ${guess.title}. ${view.table.rows.filter(row => row.zone !== 'out').length} rows in the table.`);
-	else if (guess && warning) parts.push(`I found ${guess.size} ${phrase(guess.title)}.`);
+	if (guess && warning) parts.push(`I found ${guess.size} ${phrase(guess.title)}.`);
 	else if (guess) {
-		parts.push(`My guess is the ${guess.size} ${phrase(guess.title)}.`);
+		parts.push(
+			accepted(view)
+				? `Your list is the ${guess.size} ${phrase(guess.title)}.`
+				: `My guess is the ${guess.size} ${phrase(guess.title)}.`
+		);
 	} else if (view.status.phase === 'nothing' || view.status.phase === 'error') {
 		parts.push(view.status.note);
 	}

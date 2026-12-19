@@ -62,31 +62,23 @@
 	const live = $derived(page.rows.filter((row) => !row.leaving && row.zone !== 'out'));
 	const ORDER: Record<Zone, number> = { yours: 0, sure: 1, doubt: 2, out: 3 };
 	type Item =
-		| { kind: 'group'; key: string; label: string; zone: Zone; count: number }
+		| { kind: 'group'; key: string; zone: Zone; count: number }
 		| { kind: 'row'; key: string; row: ShownRow }
 		| { kind: 'more'; key: string; count: number; first: string };
 	const MAYBE = { shown: 8 };
 	let allMaybe = $state(false);
-	const group = (row: ShownRow) => page.groups?.get(row.id) ?? groupLabel(row.zone, view.status.partial);
 	const items = $derived.by(() => {
 		const list: Item[] = [];
-		let previous = '';
+		let zone: Zone | null = null;
 		let inGroup = 0;
 		let more: Extract<Item, { kind: 'more' }> | undefined;
-		const buckets = new Map<string, ShownRow[]>();
-		for (const row of [...rows].sort((a, b) => ORDER[a.zone] - ORDER[b.zone])) {
-			const label = group(row);
-			if (!buckets.has(label)) buckets.set(label, []);
-			buckets.get(label)!.push(row);
-		}
-		const sorted = [...buckets.values()].flat();
+		const sorted = [...rows].sort((a, b) => ORDER[a.zone] - ORDER[b.zone]);
 		sorted.forEach((row, index) => {
-			const label = group(row);
-			if (label !== previous) {
-				previous = label;
+			if (row.zone !== zone) {
+				zone = row.zone;
 				inGroup = 0;
-				const count = buckets.get(label)!.filter((entry) => !entry.leaving).length;
-				list.push({ kind: 'group', key: `group-${label}`, zone: row.zone, label, count });
+				const count = rows.filter((entry) => entry.zone === zone && !entry.leaving).length;
+				list.push({ kind: 'group', key: `group-${zone}`, zone, count });
 			}
 			const keep = row.zone !== 'doubt' || allMaybe || row.leaving || inGroup < MAYBE.shown || row.id === asked || page.fresh.has(row.id);
 			if (keep) list.push({ kind: 'row', key: row.id, row });
@@ -95,7 +87,7 @@
 				more.count += 1;
 			}
 			if (!row.leaving) inGroup += 1;
-			const last = index === sorted.length - 1 || group(sorted[index + 1]) !== label;
+			const last = index === sorted.length - 1 || sorted[index + 1].zone !== row.zone;
 			if (last && row.zone === 'doubt' && more) list.push(more);
 		});
 		return list;
@@ -190,7 +182,7 @@
 						>{display(row.label)}</a
 					>
 					{#if columns.length === 1 && row.description}<span class="about gray">{row.description}</span>{/if}
-					<span class="sr-only">{group(row)}.</span>
+					<span class="sr-only">{groupLabel(row.zone, view.status.partial)}.</span>
 					{#if mark(row)}<span class="only">{mark(row)}</span>{/if}
 				</span>
 			</div>
@@ -265,7 +257,6 @@
 <section
 	{@attach reveal({ index: 2 })}
 	class="sheet"
-	class:result={!!page.groups}
 	style:--fold="{ROW.fold}ms"
 	style:--fold-at="{TIMING.rowsMove}ms"
 	aria-labelledby="{id}-count"
@@ -274,7 +265,7 @@
 
 	<div class="card">
 	<div class="top">
-		<p class="count caption" class:sr-only={page.groups && !page.pending} id="{id}-count">
+		<p class="count caption" id="{id}-count">
 			{#if page.pending && lastCommand?.t !== 'column'}
 				Updating rows and counts…
 			{:else if page.preview}
@@ -375,7 +366,7 @@
 				>
 					{#if item.kind === 'group'}
 						<th colspan={columns.length + 1}>
-							<span class="caption">{item.label}<span class="tally"><Count value={item.count} /></span></span>
+							<span class="caption">{groupLabel(item.zone, view.status.partial)}<span class="tally"><Count value={item.count} /></span></span>
 							{#if item.zone === 'doubt'}<span class="hint">Mark the ones on your list</span>{/if}
 						</th>
 					{:else if item.kind === 'more'}
@@ -791,7 +782,6 @@
 		border-block-end: var(--hair) solid var(--line);
 		font-weight: var(--regular);
 	}
-	.result tr.group .caption { color: var(--ink-soft); font-size: 0.9375rem; }
 
 	tr.group:first-child th {
 		padding-block-start: 1rem;

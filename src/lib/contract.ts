@@ -35,8 +35,6 @@ export interface Suggestion extends Thing {
 	shared: string[]; // facts it shares with the things already named, in plain words, e.g. ["directed by Ridley Scott"]
 }
 
-export interface FactSource { property: string; value: string; valueLabel?: string; indirect?: string[] }
-
 /** A candidate list. */
 export interface List {
 	key: ListKey;
@@ -132,7 +130,7 @@ export interface View {
 	status: Status;
 	named: Thing[];
 	/** The facts every named thing has, in plain words, with how many things share each. `kind` marks a class, e.g. "are films". */
-	shared: { label: string; count: number; kind?: boolean; source?: FactSource }[];
+	shared: { label: string; count: number; kind?: boolean }[];
 	lists: List[]; // best first
 	other: number; // the chance that the list is none of these
 	guess: ListKey | null;
