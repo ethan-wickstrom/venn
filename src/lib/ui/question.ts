@@ -31,7 +31,7 @@ export type Effect =
 	| { t: 'wait'; timer: Timer; ms: number; ticket: number }
 	| { t: 'revealed'; question: Question | null }
 	| { t: 'choose'; index: number }
-	| { t: 'answer'; value: Answer };
+	| { t: 'answer'; question: Question; value: Answer };
 
 type Step = [State, Effect[]];
 
@@ -57,8 +57,9 @@ export const questionCard = (timing: Timing): Machine<State, Event, Effect> => (
 				];
 			}
 			case 'pressed':
+				if (event.pending) return [state, []];
 				if (shownOf(card) !== event.current) return reveal(state, event.current);
-				if (card.t === 'empty' || event.pending) return [state, []];
+				if (card.t !== 'open') return [state, []];
 				return [{ ...state, card: { ...card, pressed: event.index } }, [{ t: 'choose', index: event.index }]];
 			case 'answered': {
 				if (card.t === 'empty') return [state, []];
@@ -73,7 +74,7 @@ export const questionCard = (timing: Timing): Machine<State, Event, Effect> => (
 					},
 					[
 						{ t: 'wait', timer: 'late', ms: timing.working, ticket },
-						{ t: 'answer', value: event.value }
+						{ t: 'answer', question: card.question, value: event.value }
 					]
 				];
 			}

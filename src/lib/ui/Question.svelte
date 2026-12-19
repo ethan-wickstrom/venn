@@ -29,7 +29,6 @@
 	import { composing } from './keys.ts';
 	import { Notice, type Outside } from './notice.svelte.ts';
 	import Picture from './Picture.svelte';
-	import Prose from './Prose.svelte';
 	import { questionCard } from './question.ts';
 	import { TIMING as ANSWER } from './storyboard.ts';
 	import { unfold } from './unfold.ts';
@@ -94,15 +93,16 @@
 				choices[effect.index]?.press();
 				return;
 			case 'answer':
-				page.answer(effect.value);
+				page.answer(effect.question, effect.value);
 				return;
 			default:
 				effect satisfies never;
 		}
 	});
 	const face = $derived(live.state.card);
+	const current = $derived(page.view.question);
 	const shown = $derived(face.t === 'empty' ? null : face.question);
-	const hidden = $derived(face.t === 'answered');
+	const hidden = $derived(page.pending || face.t === 'answered' || shown !== current);
 	const working = $derived(face.t === 'answered' && face.working);
 	const pressed = $derived(face.t === 'empty' ? null : face.pressed);
 
@@ -110,7 +110,6 @@
 	const docks = new MediaQuery('(width < 60em) and (height >= 40em)');
 	const flatReveal = untrack(() => docks.current);
 	const number = $derived(page.asked + 1);
-	const current = $derived(page.view.question);
 	const accepted = $derived(acceptedIn(page.view));
 	const change = $derived(page.view.change);
 
@@ -147,18 +146,23 @@
 	});
 
 	$effect(() => {
+		if (page.pending) return;
 		const question = current;
 		void page.beat;
+		whyOpen = false;
 		untrack(() => live.send({ t: 'changed', question, now: performance.now(), smooth: moving && !fromKeyboard() }));
 		return () => clearTimeout(timers.swap);
 	});
 
 	function aimAt(index: number) {
+		if (hidden) index = -1;
 		hint = index;
 		page.aim = shown?.kind === 'thing' && (index === 0 || index === 1) ? (index === 0 ? 'yes' : 'no') : null;
 	}
 
 	function answer(value: Answer) {
+		aimAt(-1);
+		if (card?.contains(document.activeElement)) card.focus({ preventScroll: true });
 		live.send({ t: 'answered', value, now: performance.now() });
 	}
 
@@ -230,12 +234,12 @@
 	class="question"
 	bind:this={card}
 	tabindex="-1"
-	aria-labelledby={shown ? `${id}-q` : undefined}
-	aria-label={shown ? undefined : 'Your answers'}
+	aria-labelledby={shown && !hidden ? `${id}-q` : undefined}
+	aria-label={shown && !hidden ? undefined : 'Your answers'}
 	{@attach arrive({ index: 1, flat: flatReveal })}
 >
 	{#if shown}
-		<div class="ask" bind:clientHeight={docked} style:--out="{TEXT.out}ms" style:--in="{TEXT.in}ms" style:--shift="{TEXT.shift}px">
+		<div class="ask" class:waiting={hidden} bind:clientHeight={docked} style:--out="{TEXT.out}ms" style:--in="{TEXT.in}ms" style:--shift="{TEXT.shift}px">
 			<p class="caption count" aria-hidden="true">
 				<span class="here"></span>{shown.kind === 'closing' ? 'Last question' : `Question ${number}`}
 			</p>
@@ -243,7 +247,7 @@
 				{#if shown.kind === 'thing'}
 					<div class="words">
 						<h2 id="{id}-q">
-							Is {#if !page.past.some((entry) => entry.command.t === 'answer' && shown?.kind === 'thing' && entry.command.thing === shown.thing.id)}<span
+							Is {#if face.t === 'open'}<span
 									class="thing"
 									out:leave={{ key: shown.thing.id }}>{shown.thing.label}</span
 								>{/if} on your list?
@@ -258,16 +262,14 @@
 							{#if whyOpen}<p class="why" id="{id}-why" transition:unfold>{shown.why}</p>{/if}
 						{/if}
 					</div>
-					<Picture thing={shown.thing} large />
+					{#key shown.thing.id}<Picture thing={shown.thing} large />{/key}
 				{:else}
 					<div class="words"><h2 id="{id}-q">{shown.text}</h2></div>
 				{/if}
 			</div>
-			{#if working}
-				<p class="gray working"><Prose text={page.status.note || 'I’m working out what your answer changes.'} /></p>
-			{/if}
-			<div class="answers" class:closing={shown.kind === 'closing'} role="group" aria-labelledby="{id}-q">
-				{#each choices as choice, index (index)}
+			<p class="working" role="status">{working ? 'Checking what your answer changes…' : ''}</p>
+			<div class="answers" inert={hidden} class:closing={shown.kind === 'closing'} role="group" aria-labelledby="{id}-q">
+				{#each choices as choice, index (choice)}
 					<button
 						type="button"
 						class="tap"
@@ -648,8 +650,13 @@
 		}
 	}
 
+	.waiting > :not(.working) {
+		visibility: hidden;
+	}
+
 	.working {
-		font-size: 0.875rem;
+		position: absolute;
+		place-self: center;
 	}
 
 	.after {

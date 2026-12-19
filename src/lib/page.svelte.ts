@@ -10,7 +10,7 @@ import { Live } from './machine.svelte.ts';
 import { peek } from './page/peek.ts';
 import { session, type Named } from './page/session.ts';
 import { showing } from './page/showing.ts';
-import type { Answer, Command, ItemId, ListKey, PropertyId, Status, Suggestion, Thing } from './contract.ts';
+import type { Answer, Command, ItemId, ListKey, PropertyId, Question, Status, Suggestion, Thing } from './contract.ts';
 import { guessOf, labelsIn } from './view.ts';
 
 export type { ShownRow } from './page/showing.ts';
@@ -100,9 +100,7 @@ export class Page {
 	get fresh() {
 		return this.#showing.state.fresh;
 	}
-	get beat() {
-		return this.#showing.state.beat;
-	}
+	readonly beat = $derived(this.#showing.state.beat);
 	/** A command went out and its final View has not come back. */
 	get pending() {
 		return this.#showing.state.work.t === 'running';
@@ -165,9 +163,8 @@ export class Page {
 	unname(id: ItemId): void {
 		this.#do({ t: 'unname', id });
 	}
-	answer(value: Answer): void {
-		const question = this.view.question;
-		if (!question || this.pending) return;
+	answer(question: Question | null, value: Answer): void {
+		if (!question || question !== this.view.question || this.pending) return;
 		const command = answerTo(question, value);
 		if (command) this.#do(command, question.kind === 'thing' ? question.thing.label : this.#titleOf(question.list));
 	}

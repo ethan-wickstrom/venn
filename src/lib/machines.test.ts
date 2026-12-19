@@ -258,14 +258,15 @@ describe('the page', () => {
 	it('answers the open question, labels the answer for the line of past answers, and takes no answer while it waits', () => {
 		const { page, runs } = world();
 		page.name(io, []);
-		page.answer('yes');
+		page.answer(page.view.question, 'yes');
 		expect(runs).toHaveLength(1);
 		runs[0]!.view(asking, true);
-		page.answer('unsure');
+		page.answer({ kind: 'closing', list: 'previous', text: 'Old question' }, 'yes');
+		page.answer(page.view.question, 'unsure');
 		expect(runs).toHaveLength(1);
-		page.answer('no');
+		page.answer(page.view.question, 'no');
 		expect(page.past).toEqual([{ at: 1, command: { t: 'rule', list: 'moons', value: 'no' }, label: 'Moons of Jupiter' }]);
-		page.answer('yes');
+		page.answer(page.view.question, 'yes');
 		expect(runs).toHaveLength(2);
 	});
 	it('stays empty after Start over when the run it dropped answers late', () => {

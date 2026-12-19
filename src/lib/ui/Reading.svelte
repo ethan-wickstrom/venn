@@ -65,14 +65,14 @@
 				: []
 		)
 	);
-	const question = $derived(page.view.question?.kind === 'thing' ? page.view.question : null);
+	const question = $derived(!page.pending && page.view.question?.kind === 'thing' ? page.view.question : null);
 	const asked = $derived(
 		question
 			? { id: question.thing.id, label: question.thing.label, image: question.thing.image, on: question.on ?? (question.outcomes.yes.guess ? [question.outcomes.yes.guess] : []) }
 			: null
 	);
 	const confirmed = $derived(done ? (page.guess?.size ?? 0) : 0);
-	const interactive = $derived(!reading && !done && lists.length > 0);
+	const interactive = $derived(!page.pending && !reading && !done && lists.length > 0);
 
 	$effect(() => {
 		const keys = lists.map((list) => list.key);
@@ -109,7 +109,7 @@
 
 	const caption = $derived.by(() => {
 		if (done) return '';
-		if (reading) return '';
+		if (reading || page.pending) return '';
 		if (page.named.length === 1 && lists.length === 0) return 'Name a second thing on the same list.';
 		if (looked && focus) {
 			const size = looked.size.toLocaleString('en');

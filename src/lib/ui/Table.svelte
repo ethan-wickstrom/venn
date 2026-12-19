@@ -92,7 +92,7 @@
 		});
 		return list;
 	});
-	const asked = $derived(view.question?.kind === 'thing' ? view.question.thing.id : null);
+	const asked = $derived(!page.pending && view.question?.kind === 'thing' ? view.question.thing.id : null);
 	const pictured = $derived(live.filter((row) => row.image).length * 2 >= live.length && live.length > 0);
 	const offered = $derived(view.table.offered.filter((column) => column.property));
 	const found = $derived(
