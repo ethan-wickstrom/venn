@@ -131,6 +131,18 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		expect(after.table.rows.length).toBeLessThan(before.table.rows.length);
 	});
 
+	it('shows a session opened on an answer what the session that heard the answer shows', async () => {
+		const [heard, opened] = await played(async (platform) => {
+			const session = engine(platform);
+			const first = (await viewsOf(session.run([io, europa]))).at(-1)!;
+			if (first.question?.kind !== 'thing') throw new Error('the engine asked about no thing');
+			const answered: Command[] = [io, europa, { t: 'answer', thing: first.question.thing.id, value: 'no' }];
+			return [(await viewsOf(session.run(answered))).at(-1)!, (await viewsOf(engine(platform).run(answered))).at(-1)!];
+		});
+		expect(heard.table.offered.length).toBeGreaterThan(0);
+		expect(opened).toEqual(heard);
+	});
+
 	it('finishes two runs asked at once, each with its own answer', async () => {
 		const [alone, session, preview, other] = await played(async (platform) => {
 			const first = (await viewsOf(engine(platform).run([io, europa]))).at(-1)!;

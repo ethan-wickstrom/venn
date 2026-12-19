@@ -380,8 +380,18 @@ function needs(space: Space, folded: Folded, state: FullDecision, previous: Deci
 		if (missing.length) out.push({ t: 'cells', key: pathKey(column.path), path: column.path, ids: missing });
 	}
 	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
-	if (guess && !loaded.offered.get(guess.key)) out.push({ t: 'offered', list: guess.key, sample: shown.filter((r) => r.zone !== 'out').map((r) => r.id).slice(0, 15), defining: guess.facts.map((f) => f.p) });
+	if (guess && !loaded.offered.get(guess.key)) out.push({ t: 'offered', list: guess.key, sample: sampleOf(space, guess), defining: guess.facts.map((f) => f.p) });
 	return [...out, ...unread(idsWanted(space, folded, state, previous, loaded, wording), loaded.looks)];
+}
+
+/**
+ * The things a list's offered columns are read from: the named things, then the list's best-known members. They are
+ * chosen from the list alone, so a list is offered the same columns whatever was answered before it was first guessed.
+ */
+function sampleOf(space: Space, list: ListDef): string[] {
+	const fame = (id: string) => space.fame.get(id) ?? 0;
+	const members = space.index.filter((id, i) => getBit(list.set, i) && !space.named.includes(id)).sort((a, b) => fame(b) - fame(a) || (a < b ? -1 : 1));
+	return [...space.named, ...members].slice(0, 15);
 }
 
 /** The properties most of a sample of the list's things have, without the ones that define the list. */
