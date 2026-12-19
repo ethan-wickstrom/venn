@@ -1,6 +1,6 @@
 import type { View } from './contract.ts';
 import { kept } from './view.ts';
-import { coverage, groupLabel, sentenceCase } from './words.ts';
+import { groupLabel, sentenceCase } from './words.ts';
 
 const NEEDS_QUOTES = /[",\r\n]/;
 // Cells a spreadsheet would run as a formula (OWASP, CSV injection). A leading quote makes them plain text.
@@ -17,7 +17,13 @@ export function toCsv(header: string[], rows: string[][]): string {
 }
 
 export function tableText({ table, status }: View, links = false): { header: string[]; rows: string[][] } {
-	const notes = [coverage(status), table.more > 0 && `${table.more} more rows not shown.`].filter(Boolean).join(' ');
+	const { partial, limit } = status;
+	const notes = [
+		table.more > 0 && `Omitted: ${table.more} rows`,
+		partial && ({ list: 'Gaps possible', membership: 'Fit uncertain' })[partial],
+		limit?.kind === 'sample' && `Sample: ${limit.loaded}/${limit.total}`,
+		limit?.kind === 'unmatched' && `Unmatched: ${limit.articles}`
+	].filter(Boolean).join('; ');
 	const data = table.columns.slice(1);
 	const header = [
 		sentenceCase(table.columns[0]?.label ?? 'Name'),

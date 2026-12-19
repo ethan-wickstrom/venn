@@ -383,7 +383,7 @@ function still(commands: Command[]): View {
 		question = {
 			kind: 'rule',
 			list: top.key,
-			text: `Is your list all ${top.size.toLocaleString('en')} ${phrase(top.title)}?`,
+			text: `Is your list “${top.title}”?`,
 			outcomes: {
 				yes: memberOutcome(top, 0.96),
 				no: memberOutcome(ordered[1], 0.8),

@@ -36,7 +36,7 @@
 	const partial = $derived(page.view.status.partial || page.view.status.limit);
 	const accepted = $derived(acceptedIn(page.view));
 	const asking = $derived(page.view.question !== null);
-	const lead = $derived(partial ? 'I found' : accepted ? 'Your list is' : 'My guess is');
+	const lead = $derived(partial ? (asking ? 'My best guess:' : 'I found') : accepted ? 'Your list is' : 'My guess is');
 	const source = $derived(guess && listQualifier(guess, page.view.lists));
 	const title = $derived(guess ? phrase(guess.title) + (source ? ` (${source})` : '') : '');
 

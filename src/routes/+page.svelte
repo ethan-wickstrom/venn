@@ -178,7 +178,7 @@
 					<div class="draw">
 						{#key page.named.map((thing) => thing.id).join()}
 							<Reading {page} bind:open={others} />
-							<Work status={page.status} names={series(page.named.map((thing) => thing.label))} facts={page.view.shared.length} bind:summary />
+							<Work status={page.status} names={series(page.named.map((thing) => thing.label))} bind:summary />
 						{/key}
 					</div>
 				</div>

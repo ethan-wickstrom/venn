@@ -498,15 +498,21 @@ describe('the export', () => {
 	it('reports a limited sample separately from a failed read', () => {
 		const view = sceneView(scenes.small!);
 		const { rows } = tableText({ ...view, status: { ...view.status, limit: { kind: 'sample', loaded: 3, total: 90 } } });
-		expect(rows[0]?.at(-2)).toBe('I could check only 3 of 90 matches.');
+		expect(rows[0]?.at(-2)).toBe('Sample: 3/90');
+	});
+	it('keeps omitted rows, uncertain membership and unmatched articles distinct in one cell', () => {
+		const view = sceneView(scenes.small!);
+		const { rows } = tableText({ ...view, table: { ...view.table, more: 12 },
+			status: { ...view.status, partial: 'membership', limit: { kind: 'unmatched', articles: 2 } } });
+		expect(rows[0]?.at(-2)).toBe('Omitted: 12 rows; Fit uncertain; Unmatched: 2');
 	});
 	it.each([false, true])('keeps uncertainty with each exported row (sources: %s)', (links) => {
 		const view = sceneView(scenes.asking!);
 		const { header, rows } = tableText({ ...view, status: { ...view.status, partial: 'list' } }, links);
 		expect(header.at(-2)).toBe('List status');
-		expect(rows.every((r) => r.length === header.length && r.at(-2)?.includes('may be missing'))).toBe(true);
+		expect(rows.every((r) => r.length === header.length && r.at(-2) === 'Gaps possible')).toBe(true);
 		expect(rows[2]?.at(-3)).toBe('Likely matches');
-		for (const encode of [toCsv, toTsv]) expect(encode(header, rows).match(/may be missing/g)).toHaveLength(rows.length);
+		for (const encode of [toCsv, toTsv]) expect(encode(header, rows).match(/Gaps possible/g)).toHaveLength(rows.length);
 	});
 });
 

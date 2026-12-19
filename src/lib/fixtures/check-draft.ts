@@ -2,7 +2,6 @@
 // await (await import('/src/lib/fixtures/check-draft.ts')).checkDraft(listPage)
 import type { FromWorker, ToWorker } from '../contract.ts';
 import type { Page } from '../page.svelte.ts';
-import { uncertainty } from '../words.ts';
 import { scenes, sceneView } from './scenes.ts';
 
 async function until(condition: () => boolean, description: string) {
@@ -52,7 +51,7 @@ export async function checkExports(page: Page) {
 		for (const [index, row] of picked.table.rows.entries()) {
 			const values = row.cells.flatMap((cell) => linked ? [cell.text, cell.url ?? ''] : [cell.text]);
 			const group = row.zone === 'yours' ? 'On your list' : 'Likely matches';
-			const expected = [row.label, ...values, group, uncertainty.list, `https://www.wikidata.org/wiki/${row.id}`];
+			const expected = [row.label, ...values, group, 'Gaps possible', `https://www.wikidata.org/wiki/${row.id}`];
 			if (lines[index + 1]?.join('\t') !== expected.join('\t')) throw new Error(`Wrong clipboard row: ${row.label}`);
 		}
 		// No cells in this recording require CSV quoting.

@@ -6,6 +6,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { READ_STAGES, type Command, type View } from '../contract.ts';
 import { theData, titleOf } from '../data/titles.ts';
+import { tableText, toCsv, toTsv } from '../export.ts';
+import { accepted } from '../view.ts';
 import { createSession, ENDPOINTS, type Platform } from './index.ts';
 
 interface Answer {
@@ -139,9 +141,35 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 		expect([...labels(last, 'yours'), ...labels(last, 'sure')]).not.toContain(last.question?.kind === 'thing' && last.question.thing.label);
 	});
 
-	it('makes its first guess while it is still loading the things to check', async () => {
-		const views = await played((platform) => viewsOf(engine(platform).run([io, europa])));
-		expect(views.find((view) => view.guess)?.status.read?.stage).toBe('loading');
+	it('reports gathering before labels arrive and gives its first guess while members are still loading', async () => {
+		await played(async (platform) => {
+			const labels = Promise.withResolvers<void>();
+			const members = Promise.withResolvers<void>();
+			let held = false, reported = false;
+			const session = engine({ ...platform, fetch: async (input, init) => {
+				const query = init?.body instanceof URLSearchParams && init.body.get('query');
+				if (query && query.includes('SAMPLE(?en)') && query.includes('wd:P31')) {
+					held = true;
+					await labels.promise;
+					held = false;
+				}
+				if (query && query.includes('SELECT ?f ?x ?n')) await members.promise;
+				return platform.fetch(input, init);
+			} });
+			const views: View[] = [];
+			try {
+				for await (const view of session.run([io, europa])) {
+					views.push(view);
+					if (view.status.read?.stage === 'loading') {
+						if (held && view.status.read.facts > 0) reported = true;
+						labels.resolve();
+					}
+					if (view.guess) members.resolve();
+				}
+			} finally { labels.resolve(); members.resolve(); }
+			expect(reported).toBe(true);
+			expect(views.find((view) => view.guess)?.status.read?.stage).toBe('loading');
+		});
 	});
 
 	it('finds the column a typed year belongs to, with no service refusing the question', async () => {
@@ -245,6 +273,61 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 	}
 	const quiet = (view: View): View => ({ ...view, status: { ...view.status, slow: undefined } });
 	const last = async (run: AsyncIterable<View>) => (await viewsOf(run)).at(-1)!;
+
+	it.each([false, true])('keeps a category through a statement outage, confirmation and export (recovery: %s)', async (recover) => {
+		await played(async (platform) => {
+			const { services, session, idle } = switched(platform);
+			services.only = '?x ?p ?v . FILTER(STRSTARTS';
+			const commands: Command[] = [io, europa];
+			const first = await last(session.run(commands));
+			expect(services.refused.length).toBeGreaterThan(0);
+			expect(first.status.partial).toBe('list');
+			expect(first.guess).toMatch(/^cat:/);
+			commands.push({ t: 'answer', thing: 'Q194', value: 'no' }); // Rings of Saturn
+			const answered = await last(session.run(commands));
+			expect(answered.status.partial).toBe('list');
+			const category = 'cat:Category:Galilean moons';
+			expect(answered.lists.map((list) => list.key)).toContain(category);
+			commands.push({ t: 'pick', list: category });
+			const confirmed = await last(session.run(commands));
+			expect(accepted(confirmed)).toBe(true);
+			expect(confirmed.guess).toBe(category);
+			expect(confirmed.table.rows.map((row) => row.id).sort()).toEqual(['Q3123', 'Q3134', 'Q3143', 'Q3169']);
+			expect(confirmed.status.partial).toBe('list');
+			await idle();
+			const failures = services.refused.length;
+			if (recover) services.only = null;
+			const retried = await last(session.run(commands, undefined, true));
+			if (!recover) expect(services.refused.length).toBeGreaterThan(failures);
+			expect(retried.status.partial).toBe(recover ? undefined : 'list');
+			for (const view of [answered, confirmed, retried]) {
+				if (view.guess !== category) expect(accepted(view)).toBe(false);
+				const { header, rows } = tableText(view);
+				expect(rows.length).toBeGreaterThan(2);
+				const partial = view !== retried || !recover;
+				expect(header.includes('List status')).toBe(partial);
+				for (const encode of [toCsv, toTsv]) expect(encode(header, rows).match(/Gaps possible/g) ?? []).toHaveLength(partial ? rows.length : 0);
+			}
+		});
+	});
+
+	it('asks for confirmation again if the saved pick no longer resolves', async () => {
+		await played(async (platform) => {
+			const session = engine(platform);
+			const first = await last(session.run([io, europa]));
+			if (first.question?.kind !== 'thing') throw new Error('Expected a moon question');
+			const commands: Command[] = [io, europa, { t: 'answer', thing: first.question.thing.id, value: 'no' }];
+			const proposed = await last(session.run(commands));
+			expect(proposed.question?.kind).toBe('closing');
+			const restored = await last(session.run([...commands, { t: 'pick', list: 'cat:Category:Removed' }]));
+			expect(accepted(restored)).toBe(false);
+			expect(restored.question).toMatchObject({ kind: 'closing', list: proposed.guess, text: expect.stringContaining('couldn’t find') });
+			expect(restored.change).toBeNull();
+			const confirmed = await last(session.run([...commands, { t: 'pick', list: proposed.guess! }]));
+			expect(accepted(confirmed)).toBe(true);
+			expect(confirmed.guess).toBe(proposed.guess);
+		});
+	});
 
 	it.each([
 		['a column it was asked to add', [io, europa, { t: 'column', property: 'P61' }]],

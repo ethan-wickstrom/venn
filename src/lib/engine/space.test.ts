@@ -17,6 +17,12 @@ it('still considers categories and reports their failures when statements have n
 	const gaps = [{ what: 'categories' as const, of: ids }];
 	const refused = await buildSpace({ ...reader, looks, sharedCategories: async () => ({ got: [], gaps }) }, ids);
 	expect(refused).toMatchObject({ lists: [], gaps });
+	const unavailable = { ...reader, looks, things: async () => new Error('No statements') };
+	const partial = await buildSpace({ ...unavailable, sharedCategories: async () => ({ got: [category], gaps: [] }) }, ids);
+	if (partial instanceof Error) throw partial;
+	expect(partial.lists.map((list) => list.memberIds)).toEqual([new Set(members)]);
+	expect(partial.gaps).toEqual([{ what: 'facts', of: ids }]);
+	expect(await buildSpace({ ...unavailable, sharedCategories: async () => ({ got: [], gaps: [] }) }, ids)).toBeInstanceOf(Error);
 });
 
 it.each([3, 9])('keeps all ten category members when only %i have the examples’ shared class', (count) => {

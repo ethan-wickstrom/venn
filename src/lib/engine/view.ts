@@ -265,9 +265,11 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 		question = { kind: 'thing', thing: thingOf(id as ItemId), why, on, outcomes: { yes: outcome(state.outcomes!.yes), no: outcome(state.outcomes!.no), unsure: outcome(state.outcomes!.unsure) } };
 	} else if (state.question?.kind === 'rule') {
 		const at = space.lists.findIndex((x) => x.key === (state.question as RuleChoice).key), l = space.lists[at], t = nameOf(at);
-		question = { kind: 'rule', list: l.key, text: `Is your list ${t.phrase}?`, outcomes: { yes: outcome(state.outcomes!.yes), no: outcome(state.outcomes!.no), unsure: outcome(state.outcomes!.unsure) } };
-	} else if (state.phase === 'guessed' && !folded.evidence.picked && guess) {
-		question = { kind: 'closing', list: guess.key, text: 'Is this your whole list?' };
+		const text = l === guess ? `Is your list “${t.title}”?` : `Could it be “${t.title}” instead?`;
+		question = { kind: 'rule', list: l.key, text, outcomes: { yes: outcome(state.outcomes!.yes), no: outcome(state.outcomes!.no), unsure: outcome(state.outcomes!.unsure) } };
+	} else if (state.phase === 'guessed' && guess && folded.evidence.picked !== guess.key) {
+		const text = folded.evidence.picked ? 'I couldn’t find the list you chose. Is this one right?' : 'Is this your whole list?';
+		question = { kind: 'closing', list: guess.key, text };
 	}
 
 	const { shown, more, chanceOf } = rowsOf(space, folded, state);
@@ -285,7 +287,7 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 	const table: Table = { columns: [{ key: 'name', label: kindLabel.charAt(0).toUpperCase() + kindLabel.slice(1), from: 'name' }, ...columns.map((c) => headerOf(c, looks, kindLabel))], rows, offered, more };
 
 	let change: Change | null = null;
-	if (previous && last && ['answer', 'rule', 'missing', 'drop', 'pick'].includes(last.t)) {
+	if (previous && last && (last.t === 'pick' ? last.list === guess?.key : ['answer', 'rule', 'missing', 'drop'].includes(last.t))) {
 		const was = tableOf(space, { ...folded, evidence: previous.evidence ?? folded.evidence }, previous.belief);
 		const { joined, left } = difference(space, was, state.table ?? tableOf(space, folded, belief)) as Pick<Change, 'joined' | 'left'>;
 		const cause = last.t === 'missing' ? ` after you added ${name(last.id)}` : last.t === 'drop' ? ` after you removed ${name(last.id)}` : '';

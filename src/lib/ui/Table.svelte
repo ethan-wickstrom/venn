@@ -262,7 +262,12 @@
 			{#if page.pending && lastCommand?.t !== 'column'}
 				Updating rows and counts…
 			{:else if page.preview}
-				{rows.filter((row) => page.preview?.ids.has(row.id)).length} of these {live.length} rows are on that list
+				{live.filter((row) => page.preview?.ids.has(row.id)).length} of these {live.length} rows are on that list
+			{:else if view.status.phase === 'asking'}
+				{#if view.table.more > 0}Showing{/if}
+				<Count value={live.length} />
+				{#if view.table.more > 0}of {(live.length + view.table.more).toLocaleString('en')}{/if}
+				{live.length + view.table.more === 1 ? 'entry' : 'entries'} across possible lists
 			{:else}
 				<Count value={live.length} />
 				{live.length === 1 ? 'row' : 'rows'}

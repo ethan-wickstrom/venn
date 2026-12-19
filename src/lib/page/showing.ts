@@ -63,6 +63,8 @@ function freshIn(view: View, before: View): ReadonlySet<ItemId> {
 }
 
 function show<Ask>(state: State, view: View, work: Work): [State, Effect<Ask>[]] {
+	// A refreshed space recomputes the previous answer too. Its comparison is not with the visible table.
+	if (state.view.status.partial && view.change) view = { ...view, change: null };
 	const shown = { view, rows: mergeRows(state.rows, view.table.rows), fresh: freshIn(view, state.view), beat: state.beat + 1, work };
 	return [shown, [{ t: 'showed', view, before: state.view }]];
 }

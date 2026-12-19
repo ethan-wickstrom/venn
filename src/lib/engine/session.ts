@@ -201,7 +201,16 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 					const note = !p.shared ? `Reading what ${both} have in common.` : p.stage === 'testing' ? `Reading what ${both} have in common. ${facts} facts, ${p.things} things to check.` : `Reading what ${both} have in common. ${facts} facts so far.`;
 					const early = p.provisional ? p.provisional() : [];
 					const inLists = early.flatMap((l) => [...l.facts.flatMap((f) => (f.kind === 'item' ? [f.p, f.v] : [f.p])), ...(l.kind ? [l.kind.v] : [])]);
-					await settle(() => present.unread([...inLists, ...present.sharedIds(p.shared ?? [], p.single ?? new Map(), looks, null, theData)], looks), (need) => lookUp(need.ids), stop);
+					// Progress belongs to the read. Only the preview needs names for its facts.
+					if (p.shared) {
+						const labels = settle(() => present.unread([...inLists, ...present.sharedIds(p.shared, p.single ?? new Map(), looks, null, theData)], looks), (need) => lookUp(need.ids), stop);
+						yield { ...base, named: named.map(thingOf), status: { phase: 'reading', note,
+							read: { stage: p.stage, facts, things: p.things ?? 0, lists: 0 }, ...slowField() } };
+						if (stop?.aborted || space !== null || entry.progress !== p) continue;
+						await Promise.race([labels, new Promise<void>((go) => { wake = go; })]);
+						wake = null;
+						if (stop?.aborted || space !== null || entry.progress !== p) continue;
+					}
 					const lists = present.provisionalLists(early, looks, titleOf);
 					const lead = lists[0];
 					yield { ...base, named: named.map(thingOf), shared: p.shared ? present.sharedFacts(p.shared, p.single ?? new Map(), looks, null, theData) : [], lists, guess: lead?.key ?? null,

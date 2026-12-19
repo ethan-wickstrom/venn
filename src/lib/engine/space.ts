@@ -26,7 +26,7 @@ export interface Space {
 	named: string[]; known: Map<string, Known>; shared: Fact[]; single: Map<Fact, number>;
 	index: string[]; at: Map<string, number>; fame: Map<string, number>; has: Map<Fact, Bits>;
 	usable: Fact[]; lists: ListDef[]; kinds: Fact[]; cost: (f: Fact) => number; natural?: (f: Fact) => number; notes: Partial<SpaceNotes>;
-	/** What this read of the space lacks because no service answered for it. Empty when the space is whole. */
+	/** Unanswered reads. An empty set says nothing about coverage of the source itself. */
 	gaps: Gap[];
 }
 
@@ -86,9 +86,13 @@ export async function buildSpace(read: SpaceReader, named: string[], onProgress:
 	const looked = read.looks(named);
 	// Lists also come from the Wikipedia categories all named things share.
 	const categories = looked.then((l) => read.sharedCategories(named, 1000, new Map(named.filter((id) => l.get(id)?.title).map((id) => [id, l.get(id)!.title!]))));
-	const loaded = await read.things(named);
-	if (loaded instanceof Error) return loaded;
-	const yes = named.map((id) => loaded.get(id)).filter(Boolean) as Known[];
+	const statements = await read.things(named);
+	if (statements instanceof Error) {
+		if (!(await categories).got.some((category) => category.members.length > named.length)) return statements;
+		gaps.push({ what: 'facts', of: named });
+	}
+	const loaded = statements instanceof Error ? new Map<string, Known>() : statements;
+	const yes = [...loaded.values()];
 	onProgress('things', { known: loaded });
 	const values = new Set(yes.flatMap((thing) => [...thing.items.values()].flatMap((s) => [...s])));
 	const anc = take(await read.ancestorsAll([...values]));

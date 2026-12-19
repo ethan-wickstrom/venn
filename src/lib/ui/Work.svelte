@@ -6,7 +6,7 @@
 	 * and times. `at` is ms after a reading step changes.
 	 *
 	 *    0ms   the finished step joins the log in the past tense, with its time (rises 3px, 250ms)
-	 *    0ms   the live line changes to the next step (the same rise)
+	 *    0ms   the live line changes immediately, at full contrast
 	 *   loop   the three working dots pulse, one after another (1200ms)
 	 *
 	 * When reading ends, the log folds into one line that says how much was checked and how long it took.
@@ -26,12 +26,10 @@
 	let {
 		status,
 		names,
-		facts,
 		summary = $bindable('')
 	}: {
 		status: Status;
 		names: string;
-		facts: number;
 		summary?: string;
 	} = $props();
 
@@ -41,7 +39,18 @@
 	$effect(() => {
 		const stage = status.phase === 'reading' ? (status.read?.stage ?? 'start') : null;
 		const things = status.read?.things ?? 0;
+		const facts = status.read?.facts ?? 0;
 		untrack(() => reader.send({ t: 'status', stage, things, now: performance.now(), names, facts }));
+	});
+
+	const began = $derived(reading?.began);
+	let elapsed = $state(0);
+	$effect(() => {
+		const start = began;
+		elapsed = 0;
+		if (start === undefined) return;
+		const timer = setInterval(() => (elapsed = Math.floor((performance.now() - start) / 1000)), 1000);
+		return () => clearInterval(timer);
 	});
 
 	function doing(step: ReadStage): string {
@@ -66,16 +75,14 @@
 {#if reading}
 	<div class="work" style:--rise="{LINE.rise}px" style:--enter="{LINE.enter}ms">
 		<div role="status">
-			{#key live}
-				<p class="live"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>{live}</span></p>
-			{/key}
+			<p class="live"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span><span>{live}</span></p>
 		</div>
 		{#if reading.log.length}
 			<details>
-				<summary>Steps so far</summary>
+				<summary>Steps so far{#if elapsed >= 10}<span class="time" role="timer"> · {elapsed} s elapsed</span>{/if}</summary>
 				<ol class="log" aria-label="Steps so far">
 					{#each reading.log as entry (entry.key)}
-						<li><span>{entry.text}</span>{#if entry.ms >= 50}<span class="time">{seconds(entry.ms)}</span>{/if}</li>
+						<li><span>{entry.text}</span>{#if entry.ms >= 50}<span class="time">at {seconds(entry.ms)}</span>{/if}</li>
 					{/each}
 				</ol>
 			</details>
@@ -86,14 +93,16 @@
 <style>
 	.work {
 		display: grid;
-		gap: 0.25rem;
-		font-size: 0.875rem;
-		line-height: 1.45;
+		gap: 0.5rem;
+		font-size: 1rem;
+		line-height: 1.5;
+		color: var(--ink);
+		overflow-wrap: anywhere;
 	}
 
 	.log {
 		display: grid;
-		gap: 0.25rem;
+		gap: 0.5rem;
 	}
 
 	.log li,
@@ -105,25 +114,22 @@
 
 	.live {
 		align-items: flex-start;
+		font-size: 1.25rem;
+		font-weight: 500;
+		line-height: 1.35;
 	}
 
 	.log li {
 		padding-inline-start: calc(0.875rem + 0.5rem);
-		color: var(--gray);
+		color: color-mix(in srgb, var(--ink) 65%, var(--gray));
 	}
 
 	.time {
 		margin-inline-start: auto;
-		padding-inline-start: 1rem;
 		font-family: var(--mono);
-		font-size: 0.75rem;
+		font-size: 0.875rem;
 		font-variant-numeric: tabular-nums;
-		color: var(--gray);
 		white-space: nowrap;
-	}
-
-	.live {
-		color: var(--ink);
 	}
 
 	.dots {
@@ -145,8 +151,7 @@
 
 	summary {
 		cursor: pointer;
-		color: var(--gray);
-		padding-block: 0.375rem;
+		padding-block: 0.625rem;
 	}
 
 	@media (prefers-reduced-motion: no-preference) {
@@ -162,8 +167,7 @@
 			animation-delay: 400ms;
 		}
 
-		.log li,
-		.live {
+		.log li {
 			animation: enter var(--enter) var(--ease-out) both;
 		}
 	}

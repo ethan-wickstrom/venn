@@ -106,6 +106,22 @@ export async function checkQuestion(page: Page) {
 		page.answer(card, 'yes');
 		reply({ type: 'view', id: request(), view: next, done: true });
 		await until(() => page.recovered && !visible('.warning'), 'New evidence after answer');
+		if (page.view.change || visible('.change')) throw new Error('Compared an answer to a hidden result');
+		page.restart();
+		page.start({ t: 'session', commands: scenes.guessed.commands, labels: {} });
+		const proposal = request();
+		reply({ type: 'view', id: proposal, view: closing, done: true });
+		await until(() => request() !== proposal, 'Repair during confirmation');
+		const offered = page.view.question;
+		if (offered?.kind !== 'closing') throw new Error('Expected a closing question');
+		reply({ type: 'view', id: request(), view: { ...next, status: { ...next.status, partial: 'list' } }, done: true });
+		await new Promise(requestAnimationFrame);
+		if (page.view.question !== offered || !visible('.warning')) throw new Error('Partial repair replaced the proposal');
+		document.querySelector<HTMLButtonElement>('.answers.closing button')!.click();
+		const pick = page.commands.at(-1);
+		if (pick?.t !== 'pick' || pick.list !== offered.list) throw new Error('Confirmed the wrong proposal');
+		reply({ type: 'view', id: request(), view: { ...next, status: { ...next.status, partial: 'list' } }, done: true });
+		await until(() => !!visible('.asked') && !!visible('.warning') && !visible('.exports'), 'Replacement requires a new answer');
 	} finally {
 		Worker.prototype.postMessage = post;
 	}
