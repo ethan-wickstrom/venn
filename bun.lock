@@ -10,6 +10,7 @@
         "@fontsource-variable/host-grotesk": "^5.3.1",
         "@number-flow/svelte": "0.4.2",
         "@paper-design/shaders": "^0.0.84",
+        "effect": "4.2.1",
       },
       "devDependencies": {
         "@sveltejs/adapter-static": "4.0.1",
@@ -176,6 +177,8 @@
     "devalue": ["devalue@6.0.4", "", {}, "sha512-8L3d5HaKt6/wnWKRtwmJu7qrLM6YiGb6mxktIFfgjQzQzIAR5vAZdHioZv/252Pp4SN/xu47oxe7RlwoZzWTTA=="],
 
     "dialkit": ["dialkit@3.0.1", "", { "peerDependencies": { "lit": ">=3.0.0", "react": ">=18.0.0", "react-dom": ">=18.0.0", "solid-js": ">=1.6.0", "svelte": ">=5.8.0", "vite": "^5.4.12 || >=6.0.9", "vue": ">=3.3.0" }, "optionalPeers": ["lit", "react", "react-dom", "solid-js", "svelte", "vite", "vue"], "bin": { "dialkit": "dist/writer/cli.js" } }, "sha512-8SI/3C00eBHDQ6n6xLBGB56+BU45bB2Cr1qIY3tqvLpHqVt/y5Ra7AgPegJozRmunMDoRb0/6DhhKptZQZgl1A=="],
+
+    "effect": ["effect@4.2.1", "", {}, "sha512-8iAVVp7ERkoZ/UnvdLryTMv84qJZTdcBHDJgKuPWsfZNrIvcE+otuWtFeEXvobvCmJqoJ++V18Va7ZjNbF2+xw=="],
 
     "es-module-lexer": ["es-module-lexer@2.3.2", "", {}, "sha512-poHGpORABojJJucnV9KbOavETW8lBVnphkW77ER5/BQ5Fz7oXSoCNek7IH3vR5nRjdsEz926ibFYX8KtLQmdyw=="],
 
