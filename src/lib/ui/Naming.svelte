@@ -295,6 +295,8 @@
 
 	.chips li {
 		display: flex;
+		max-inline-size: 100%;
+		overflow-wrap: anywhere;
 		align-items: center;
 		gap: 0.25rem;
 		min-block-size: 2.375rem;
@@ -318,6 +320,7 @@
 	}
 
 	.chips button {
+		flex: none;
 		display: grid;
 		place-items: center;
 		inline-size: 2rem;

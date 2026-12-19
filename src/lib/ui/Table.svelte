@@ -565,6 +565,7 @@
 
 	table {
 		inline-size: 100%;
+		overflow-wrap: anywhere;
 		border-collapse: separate;
 		border-spacing: 0;
 		table-layout: fixed;
