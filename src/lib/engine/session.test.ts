@@ -2,6 +2,7 @@
 // recording; do that after a change to any query these tests reach, because a request is found by its exact text.
 // It asks only for what the recording lacks. Delete the recording first to have every answer asked for again.
 
+import { getEventListeners } from 'node:events';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { afterAll, describe, expect, it } from 'vitest';
 import { READ_STAGES, type Command, type View } from '../contract.ts';
@@ -262,6 +263,54 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 	}
 	const quiet = (view: View): View => ({ ...view, status: { ...view.status, slow: undefined } });
 	const last = async (run: AsyncIterable<View>) => (await viewsOf(run)).at(-1)!;
+
+	it.each(['initial load', 'refresh'])('ends both observers after a rejected %s and lets them rejoin', async (stage) => {
+		const unhandled: unknown[] = [];
+		const record = (reason: unknown) => unhandled.push(reason);
+		process.on('unhandledRejection', record);
+		try {
+			await played(async (platform) => {
+				const commands = [io, europa];
+				let broken = false;
+				const { session, services, idle } = switched({ ...platform, beforeQuery: async () => {
+					if (broken) throw new Error('pacer failed');
+					await platform.beforeQuery?.();
+				} });
+				if (stage === 'refresh') {
+					services.only = 'ps:P4224';
+					const first = await last(session.run(commands));
+					expect(first.status.gaps).toEqual(['rules']);
+					await idle();
+					services.only = null;
+				}
+				broken = true;
+				const stop = new AbortController();
+				const observe = () => last(session.run(commands, stop.signal, stage === 'refresh'));
+				const readers = Promise.all([observe(), observe()]);
+				// The faulty pacer rejects without I/O. Detach hung observers after the microtasks drain.
+				await idle();
+				expect.soft(getEventListeners(stop.signal, 'abort')).toHaveLength(0);
+				stop.abort();
+				for (const view of await readers) {
+					expect(view.status.phase).toBe('error');
+					expect(view.status.partial).toBeUndefined();
+				}
+				if (stage === 'refresh') {
+					const kept = await last(session.run(commands));
+					expect(guessed(kept)).toBe('Galilean moons');
+					expect(kept.status.gaps).toEqual(['rules']);
+				}
+				broken = false;
+				const fresh = await last(session.run(commands, undefined, stage === 'refresh'));
+				expect(guessed(fresh)).toBe('Galilean moons');
+				expect(fresh.status.partial).toBeUndefined();
+				await idle();
+			});
+		} finally {
+			process.off('unhandledRejection', record);
+			expect.soft(unhandled).toEqual([]);
+		}
+	});
 
 	it.each([false, true])('keeps a category through a statement outage, confirmation and export (recovery: %s)', async (recover) => {
 		await played(async (platform) => {

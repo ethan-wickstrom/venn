@@ -79,13 +79,20 @@ export const DEFAULTS = {
 
 type SpaceReader = Pick<Reader, 'looks' | 'sharedCategories' | 'things' | 'ancestorsAll' | 'cappedCounts' | 'keptLists' | 'membersMany' | 'testFromThings' | 'fameOf'>;
 
+// Observe parallel reads immediately, even if another read fails before we reach their await.
+// Awaiting the original promise still propagates its failure to the owner.
+function readAhead<T>(promise: Promise<T>): Promise<T> {
+	void promise.catch(() => {});
+	return promise;
+}
+
 export async function buildSpace(read: SpaceReader, named: string[], onProgress: OnProgress = () => {}): Promise<Space | Error> {
 	// What no service answered for, though reading again might bring it. Each read below says what it lacks.
 	const gaps: Gap[] = [];
 	const take = <T>(brought: Brought<T>): T => { gaps.push(...brought.gaps); return brought.got; };
 	const looked = read.looks(named);
 	// Lists also come from the Wikipedia categories all named things share.
-	const categories = looked.then((l) => read.sharedCategories(named, 1000, new Map(named.filter((id) => l.get(id)?.title).map((id) => [id, l.get(id)!.title!]))));
+	const categories = readAhead(looked.then((l) => read.sharedCategories(named, 1000, new Map(named.filter((id) => l.get(id)?.title).map((id) => [id, l.get(id)!.title!])))));
 	const statements = await read.things(named);
 	if (statements instanceof Error) {
 		if (!(await categories).got.some((category) => category.members.length > named.length)) return statements;
@@ -101,7 +108,7 @@ export async function buildSpace(read: SpaceReader, named: string[], onProgress:
 	// An empty intersection of statements says nothing about shared editorial categories.
 	const outright = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
 	const single = take(await read.cappedCounts(shared, DEFAULTS.factCap, outright));
-	const rulesLater = read.keptLists(shared.flatMap((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outright(f) || Number.isFinite(single.get(f))) ? [{ p: f.p, v: f.v }] : []));
+	const rulesLater = readAhead(read.keptLists(shared.flatMap((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outright(f) || Number.isFinite(single.get(f))) ? [{ p: f.p, v: f.v }] : [])));
 	const facts = { shared, single, outright };
 	const plan = planReads(facts);
 	onProgress('loading', { known: loaded, shared, single, provisional: plan.provisional, seeds: plan.seeds.length });

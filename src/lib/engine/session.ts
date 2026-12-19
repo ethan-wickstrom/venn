@@ -17,6 +17,7 @@ import type { Filled, Hit, FoundLook, Path, TypedCell } from './wikidata.ts';
 import type { TheData } from './words.ts';
 
 const allRead = <T>(parts: (T | Error)[]): parts is T[] => !parts.some((part) => part instanceof Error);
+const lookupFailure = (cause: unknown) => cause instanceof Error ? cause : new Error('List lookup failed', { cause });
 
 interface Reading { progress: Progress; listeners: Set<() => void>; promise: Promise<Space | Error> }
 type SpaceEntry =
@@ -64,7 +65,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		const promise = buildSpace({ ...read, looks: cachedLooks }, named, (stage, partial) => {
 			progress = { ...progress, stage, ...partial } as Progress;
 			for (const notify of listeners) notify();
-		});
+		}).catch(lookupFailure);
 		return { get progress() { return progress; }, listeners, promise };
 	};
 
@@ -83,7 +84,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 			} else if (kept) {
 				const resting: SpaceEntry = { t: 'backoff', space: kept.space, pause: kept.pause * 2 };
 				spaces.set(key, resting);
-				await platform.wait(kept.pause);
+				try { await platform.wait(kept.pause); } catch (cause) { console.error('List repair timer failed', cause); }
 				if (spaces.get(key) === resting) spaces.set(key, { ...resting, t: 'ready' });
 			} else spaces.delete(key);
 		});
@@ -107,6 +108,11 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 			if (look) found.set(id, look);
 		}
 		return found;
+	}
+
+	// Speculative labels have no waiting view. Required reads still see the shared rejection.
+	function prefetch(ids: string[]) {
+		void lookUp(ids).catch((cause) => console.error('Label prefetch failed', cause));
 	}
 
 	async function cellMeaning(text: string): Promise<TypedCell | null | Error> {
@@ -201,26 +207,28 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 					const inLists = early.flatMap((l) => [...l.facts.flatMap((f) => (f.kind === 'item' ? [f.p, f.v] : [f.p])), ...(l.kind ? [l.kind.v] : [])]);
 					// Progress belongs to the read. Only the preview needs names for its facts.
 					if (p.shared) {
-						const labels = settle(() => present.unread([...inLists, ...present.sharedIds(p.shared, p.single ?? new Map(), looks, null, theData)], looks), (need) => lookUp(need.ids), stop);
+						const labels = settle(() => present.unread([...inLists, ...present.sharedIds(p.shared, p.single ?? new Map(), looks, null, theData)], looks), (need) => lookUp(need.ids), stop).catch(lookupFailure);
 						yield { ...base, named: named.map(thingOf), status: { phase: 'reading', note,
 							read: { stage: p.stage, facts, things: p.things ?? 0, lists: 0 }, ...slowField() } };
 						if (stop?.aborted || space !== null || entry.progress !== p) continue;
-						await Promise.race([labels, new Promise<void>((go) => { wake = go; })]);
+						const preview = await Promise.race([labels, new Promise<void>((go) => { wake = go; })]);
 						wake = null;
 						if (stop?.aborted || space !== null || entry.progress !== p) continue;
+						if (preview instanceof Error) { space = preview; break; }
 					}
 					const lists = present.provisionalLists(early, looks, titleOf);
 					const lead = lists[0];
 					yield { ...base, named: named.map(thingOf), shared: p.shared ? present.sharedFacts(p.shared, p.single ?? new Map(), looks, null, theData) : [], lists, guess: lead?.key ?? null,
 						status: { phase: 'reading', note: lead ? `${note} My first guess is ${lowerFirst(lead.title)}.` : note,
 							read: { stage: p.stage, facts, things: p.things ?? 0, lists: lists.length }, ...slowField() } };
-					if (p.index) lookUp([...p.index].sort((a, b) => (p.fame.get(b) ?? 0) - (p.fame.get(a) ?? 0)).slice(0, 300));
+					if (p.index) prefetch([...p.index].sort((a, b) => (p.fame.get(b) ?? 0) - (p.fame.get(a) ?? 0)).slice(0, 300));
 				}
 				if (space === null && !stop?.aborted && entry.progress.stage === lastStage) await new Promise<void>((go) => { wake = go; });
 				wake = null;
 			} } finally { entry.listeners.delete(listener); stop?.removeEventListener('abort', listener); }
 		}
-		if (space instanceof Error) { yield { ...base, named: named.map(thingOf), status: { phase: 'error', note: 'Wikidata isn’t answering right now. Your examples are saved in this page’s address, so you can try again in a minute.', slow: space.message } }; return; }
+		if (stop?.aborted) return;
+		if (space instanceof Error) { yield { ...base, named: named.map(thingOf), status: { phase: 'error', note: 'I couldn’t finish this lookup. Your examples are saved in this page’s address, so you can try again in a minute.', slow: space.message } }; return; }
 
 		const built = space;
 		const outside = [...folded.evidence.answers.keys()].filter((id) => !built.at.has(id));
@@ -243,7 +251,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		await settle(() => present.unread(present.idsWanted(built, folded, state, previous, loaded, wording).filter((id) => !unanswered.has(id)), looks), meet, stop);
 		if (stop?.aborted) return;
 		const first = present.view(space, folded, state, previous, commands.at(-1), loaded, wording, slowNote());
-		if (!about.prefetched) { about.prefetched = true; lookUp(present.likelyThings(space, state)); }
+		if (!about.prefetched) { about.prefetched = true; prefetch(present.likelyThings(space, state)); }
 		yield first;
 		const fetched = await settle(() => present.needs(built, folded, state, previous, loaded, wording), meet, stop);
 		if (stop?.aborted) return;
