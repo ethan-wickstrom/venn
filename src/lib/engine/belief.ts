@@ -66,8 +66,9 @@ export function believe(space: Space, evidence: Evidence, extra: Map<string, Map
 		let s = -L.prior - L.sampling;
 		if (s < best - 40) break;
 		for (const a of said) {
-			const inside = a.at >= 0 ? (L.set[a.at >>> 5] >>> (a.at & 31)) & 1 : extra.get(a.id)?.get(L.key) ? 1 : 0;
-			s += inside ? a.holds : a.lacks;
+			const inside = a.at >= 0 ? (L.set[a.at >>> 5] >>> (a.at & 31)) & 1 : extra.get(a.id)?.get(L.key);
+			// Unknown predicts either answer equally, just as otherWeight does.
+			s += inside === undefined ? -1 : inside ? a.holds : a.lacks;
 		}
 		for (const r of ruleLists) { const e = TUNING.epsilon; const fits = jaccard(L, r.list) >= TUNING.same; s += (r.v === 'yes') === fits ? lg(1 - e) : lg(e); }
 		if (picked) s += jaccard(L, picked) >= TUNING.same ? 0 : -40;

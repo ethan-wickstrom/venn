@@ -138,15 +138,18 @@ function sharedOrder(shared: Fact[], single: Map<Fact, number>, natural: Natural
 	return [...lead, ...plain, ...kinds.filter((f) => !lead.includes(f)), ...last];
 }
 
-const onList = (space: Space, extra: Map<string, Map<string, boolean>> | null, list: ListDef, id: string) => (space.at.has(id) ? !!getBit(list.set, space.at.get(id)!) : !!extra?.get(id)?.get(list.key));
-
 function rowsOf(space: Space, folded: Folded, state: Decision) {
 	const { answers } = folded.evidence;
 	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
 	const fame = (id: string) => space.fame.get(id) ?? 0;
 	const chanceOf = (id: string) => (space.at.has(id) ? state.belief.chance[space.at.get(id)!] : 0);
 	const yours = [...space.named.map((id): ShownRow => ({ id, zone: 'yours' }))];
-	for (const [id, a] of answers) if (a.value === 'yes' && !space.named.includes(id)) yours.push({ id, zone: 'yours', exception: guess && !onList(space, null, guess, id) && !space.at.has(id) ? 'added' : guess && space.at.has(id) && !getBit(guess.set, space.at.get(id)!) ? 'added' : undefined });
+	for (const [id, a] of answers) {
+		if (a.value !== 'yes' || space.named.includes(id)) continue;
+		const at = space.at.get(id);
+		const member = guess && (at === undefined ? state.extra.get(id)?.get(guess.key) : !!getBit(guess.set, at));
+		yours.push({ id, zone: 'yours', exception: member === false ? 'added' : undefined });
+	}
 	const sure: ShownRow[] = [], doubt: ShownRow[] = [], dropped: ShownRow[] = [];
 	for (let i = 0; i < space.index.length; i++) {
 		const id = space.index[i];

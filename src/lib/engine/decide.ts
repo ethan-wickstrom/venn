@@ -9,7 +9,7 @@ export interface Marks { marks: Uint8Array; outside: Set<string> }
 
 export interface Ahead { guess: string | null; guessIndex: number; chance: number; rowsIn: number; rowsOut: number; done: boolean }
 
-interface Decided { belief: Belief; classes: ListClass[]; guess: number; guessMass: number; evidence: Evidence }
+interface Decided { belief: Belief; classes: ListClass[]; guess: number; guessMass: number; evidence: Evidence; extra: Map<string, Map<string, boolean>> }
 export interface LightDecision extends Decided { question: null; phase: null }
 export interface FullDecision extends Decided { question: Choice | null; outcomes: Record<Answer, Ahead> | null; phase: Extract<Phase, 'asking' | 'guessed' | 'nothing'>; table: Marks }
 export type Decision = LightDecision | FullDecision;
@@ -47,7 +47,7 @@ export function decide(space: Space, folded: { evidence: Evidence }, extra: Map<
 	const picked = evidence.picked ? space.lists.findIndex((l) => l.key === evidence.picked) : -1;
 	const guess = picked >= 0 ? picked : classes[0]?.lead ?? -1;
 	const guessMass = picked >= 0 ? 1 - belief.other : classes[0]?.mass ?? 0;
-	const base = { belief, classes, guess, guessMass, evidence };
+	const base = { belief, classes, guess, guessMass, evidence, extra };
 	if (how.light) return { ...base, question: null, phase: null };
 
 	const closed = new Set([...space.named, ...evidence.answers.keys()]);

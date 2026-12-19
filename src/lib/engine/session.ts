@@ -213,18 +213,22 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 		} } finally { entry.listeners.delete(listener); stop?.removeEventListener('abort', listener); }
 		if (space instanceof Error) { yield { ...base, named: named.map(thingOf), status: { phase: 'error', note: 'Wikidata isn’t answering right now. Your examples are saved in this page’s address, so you can try again in a minute.', slow: space.message } }; return; }
 
-		const outside = [...folded.evidence.answers.keys()].filter((id) => !(space as Space).at.has(id));
+		const built = space;
+		const outside = [...folded.evidence.answers.keys()].filter((id) => !built.at.has(id));
 		const about = workOn(space);
-		const extra = new Map<string, Map<string, boolean>>();
-		for (const id of outside) if (!about.outside.has(id)) about.outside.set(id, membershipOf(read, space, id));
-		for (const id of outside) { const m = await about.outside.get(id)!; if (m instanceof Error) about.outside.delete(id); else extra.set(id, m); }
+		const extra = new Map(await Promise.all(outside.map(async (id) => {
+			const pending = about.outside.get(id) ?? membershipOf(read, built, id);
+			about.outside.set(id, pending);
+			const known = await pending;
+			if (known.size < built.lists.length && about.outside.get(id) === pending) about.outside.delete(id);
+			return [id, known] as const;
+		})));
 		if (stop?.aborted) return;
 		const state = decide(space, folded, extra) as FullDecision;
 		about.decisions.set(JSON.stringify(commands), state);
 		if (about.decisions.size > 8) about.decisions.delete(about.decisions.keys().next().value!);
 		const before = commands.slice(0, -1);
 		const previous = ['answer', 'rule', 'missing', 'drop', 'pick'].includes(commands.at(-1)?.t!) ? about.decisions.get(JSON.stringify(before)) ?? decide(space, fold(before), extra, { light: true }) : null;
-		const built = space;
 		const loaded: Loaded = { looks, cells, offered: about.offered, typed };
 		const meet = meeting(about.offered);
 		await settle(() => present.unread(present.idsWanted(built, folded, state, previous, loaded, wording).filter((id) => !unanswered.has(id)), looks), meet, stop);

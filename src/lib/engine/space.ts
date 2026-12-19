@@ -326,17 +326,17 @@ function sharedFacts(yes: Known[], anc: Ancestors): Fact[] {
 	return all.sort((f, g) => order(keyOf(f), keyOf(g)));
 }
 
-/**
- * Whether one more thing satisfies each usable fact, for a thing named later that was not loaded.
- * Returns the thing's bit per list, computed from the facts each list states.
- * @returns list key -> member
- */
-export async function membershipOf(read: Reader, space: Space, id: string): Promise<Map<string, boolean> | Error> {
+/** Omit unresolved lists. A single known counterexample settles a conjunction even if another fact failed. */
+export async function membershipOf(read: Pick<Reader, 'test'>, space: { usable: Fact[]; lists: Pick<ListDef, 'key' | 'facts' | 'memberIds'>[] }, id: string): Promise<Map<string, boolean>> {
 	const at = new Map([[id, 0]]);
 	const { bits, failed } = await read.test(space.usable, [id], at);
-	if (failed.size === space.usable.length && space.usable.length) return new Error('could not read the facts of ' + id);
-	const holds = (f: Fact) => !!getBit(bits.get(f) ?? new Uint32Array(1), 0);
-	return new Map(space.lists.map((l) => [l.key, l.memberIds ? l.memberIds.has(id) : l.facts.every(holds)]));
+	const known = new Map<string, boolean>();
+	for (const { key, memberIds, facts } of space.lists) {
+		if (memberIds) known.set(key, memberIds.has(id));
+		else if (facts.some((f) => !failed.has(f) && !getBit(bits.get(f)!, 0))) known.set(key, false);
+		else if (!facts.some((f) => failed.has(f))) known.set(key, true);
+	}
+	return known;
 }
 
 export function price(lists: ListDef[]) {
