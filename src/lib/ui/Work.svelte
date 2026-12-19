@@ -14,6 +14,7 @@
 	 * ───────────────────────────────────────────────────────── */
 	import { untrack } from 'svelte';
 	import { Live } from '#lib/machine.svelte.ts';
+	import { series } from '#lib/words.ts';
 	import type { ReadStage, Status } from '#lib/contract.ts';
 	import { work } from './work.ts';
 
@@ -25,20 +26,21 @@
 
 	let {
 		status,
-		names,
+		examples,
 		summary = $bindable('')
 	}: {
 		status: Status;
-		names: string;
+		examples: string[];
 		summary?: string;
 	} = $props();
+	const names = $derived(series(examples));
 
 	const reader = new Live(work, (effect) => (summary = effect.text));
 	const reading = $derived(reader.state.t === 'reading' ? reader.state : null);
 
 	$effect(() => {
 		const stage = status.phase === 'reading' ? (status.read?.stage ?? 'start') : null;
-		const things = status.read?.things ?? 0;
+		const things = Math.max(0, (status.read?.things ?? 0) - examples.length);
 		const facts = status.read?.facts ?? 0;
 		untrack(() => reader.send({ t: 'status', stage, things, now: performance.now(), names, facts }));
 	});
@@ -64,7 +66,7 @@
 			case 'loading':
 				return 'Gathering possible matches';
 			case 'testing':
-				return `Checking ${(status.read?.things || reader.state.things).toLocaleString('en')} possible matches`;
+				return reader.state.things === 0 ? 'Checking your examples' : `Checking ${reader.state.things.toLocaleString('en')} possible ${reader.state.things === 1 ? 'match' : 'matches'}`;
 		}
 	}
 
@@ -79,13 +81,15 @@
 		</div>
 		{#if reading.log.length}
 			<details>
-				<summary>Steps so far{#if elapsed >= 10}<span class="time" role="timer"> · {elapsed} s elapsed</span>{/if}</summary>
+				<summary>Steps so far{#if elapsed >= 10}<span class="time" role="timer">&nbsp;· {elapsed} s elapsed</span>{/if}</summary>
 				<ol class="log" aria-label="Steps so far">
 					{#each reading.log as entry (entry.key)}
 						<li><span>{entry.text}</span>{#if entry.ms >= 50}<span class="time">at {seconds(entry.ms)}</span>{/if}</li>
 					{/each}
 				</ol>
 			</details>
+		{:else if elapsed >= 10}
+			<p class="time" role="timer">Waiting for information · {elapsed} s elapsed</p>
 		{/if}
 	</div>
 {/if}
@@ -124,8 +128,11 @@
 		color: color-mix(in srgb, var(--ink) 65%, var(--gray));
 	}
 
-	.time {
+	.log .time {
 		margin-inline-start: auto;
+	}
+
+	.time {
 		font-family: var(--mono);
 		font-size: 0.875rem;
 		font-variant-numeric: tabular-nums;

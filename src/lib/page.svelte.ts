@@ -49,8 +49,14 @@ export class Page {
 				this.#engine().session(
 					effect.ask.commands,
 					(view, done) => {
-						if (done && view.status.phase === 'error') this.#failed(effect.ask.retry);
-						else send({ t: 'viewed', view, done });
+						// With no usable result, keep the retry in the foreground. Its first
+						// usable list may still have gaps, unlike a full background recovery.
+						const inconclusive = view.status.phase === 'nothing' && view.status.partial;
+						if (inconclusive || view.status.phase === 'error') {
+							if (done) this.#failed(effect.ask.retry);
+							return;
+						}
+						send({ t: 'viewed', view, done });
 					},
 					() => this.#failed(effect.ask.retry),
 					effect.ask.retry
@@ -269,7 +275,7 @@ export class Page {
 		this.#peek.send({ t: 'left' });
 		const ids = namedIn(commands);
 		const replace = ids.length !== this.view.named.length || ids.some((id, i) => this.view.named[i]?.id !== id);
-		if (replace || !commands.length) this.#repairAttempted = false;
+		if (retry || replace || !commands.length) this.#repairAttempted = retry;
 		if (!commands.length && !this.pending) this.#bridge?.cancel('session');
 		this.#showing.send(commands.length === 0 ? { t: 'cleared' } : { t: 'asked', ask: { commands, retry }, replace });
 	}

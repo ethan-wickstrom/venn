@@ -36,9 +36,14 @@ export async function checkExports(page: Page) {
 	const picked = sceneView(scenes.picked);
 	page.start({ t: 'scene', commands: scenes.picked.commands, labels: {}, view: { ...picked, status: { ...picked.status, partial: 'list' } } });
 	await until(() => visible('.warning') && visible('.exports button'), 'Partial picked table');
+	await verifyFilmExports(true);
+}
+
+export async function verifyFilmExports(partial: boolean) {
+	const picked = sceneView(scenes.picked);
 	const sources = document.querySelector<HTMLInputElement>('.ask.done .links input')!;
 	for (const linked of [false, true]) {
-		if (linked) sources.click();
+		if (sources.checked !== linked) sources.click();
 		if (sources.checked !== linked) throw new Error('Unexpected source toggle state');
 		document.querySelector<HTMLButtonElement>('.exports button')!.click();
 		await until(() => !!document.querySelector('.ask.done .will')?.textContent?.includes('Copied the table'), 'Table copied');
@@ -46,17 +51,17 @@ export async function checkExports(page: Page) {
 		const csv = await download();
 		const header = linked ? 'Film,Director,Director Wikidata link,Release year,Release year Wikidata link' : 'Film,Director,Release year';
 		const lines = tsv.split(/\r?\n/).map((line) => line.split('\t'));
-		if (lines[0]?.join(',') !== `${header},Group,List status,Wikidata item` || lines.length !== picked.table.rows.length + 1)
+		if (lines[0]?.join(',') !== `${header},Group,${partial ? 'List status,' : ''}Wikidata item` || lines.length !== picked.table.rows.length + 1)
 			throw new Error(`Wrong export columns or row count: ${lines[0]} (${lines.length})`);
 		for (const [index, row] of picked.table.rows.entries()) {
 			const values = row.cells.flatMap((cell) => linked ? [cell.text, cell.url ?? ''] : [cell.text]);
-			const group = row.zone === 'yours' ? 'On your list' : 'Likely matches';
-			const expected = [row.label, ...values, group, 'Gaps possible', `https://www.wikidata.org/wiki/${row.id}`];
+			const group = row.zone === 'yours' ? 'On your list' : partial ? 'Likely matches' : 'Sure';
+			const expected = [row.label, ...values, group, ...(partial ? ['Gaps possible'] : []), `https://www.wikidata.org/wiki/${row.id}`];
 			if (lines[index + 1]?.join('\t') !== expected.join('\t')) throw new Error(`Wrong clipboard row: ${row.label}`);
 		}
 		// No cells in this recording require CSV quoting.
 		if (csv !== lines.map((line) => line.join(',')).join('\r\n')) throw new Error('CSV differs from copied table');
-		performance.mark(`Partial CSV and clipboard, sources ${linked ? 'on' : 'off'}`, { detail: { rows: lines.length - 1, header: lines[0] } });
+		performance.mark(`${partial ? 'Partial' : 'Recovered'} CSV and clipboard, sources ${linked ? 'on' : 'off'}`, { detail: { rows: lines.length - 1, header: lines[0] } });
 	}
 }
 

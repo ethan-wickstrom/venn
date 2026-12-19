@@ -413,9 +413,9 @@ describe('the reading log', () => {
 		expect(state).toMatchObject({ t: 'reading', stage: 'testing' });
 		if (state.t !== 'reading') return;
 		expect(state.log).toEqual([
-			{ key: 'start', text: 'Read Wikidata’s entries for Ada and Alan', ms: 500 },
-			{ key: 'things', text: 'Found 2 facts they share', ms: 500 },
-			{ key: 'loading', text: 'Gathered 40 things on the likeliest lists', ms: 1500 }
+			{ key: 'start', text: 'Looked for information about Ada and Alan', ms: 500 },
+			{ key: 'things', text: 'Found 2 clues to compare', ms: 500 },
+			{ key: 'loading', text: 'Found 40 more entries to check', ms: 1500 }
 		]);
 	});
 	it('logs a stage once, even when the engine reports an earlier one again', () => {
@@ -427,10 +427,15 @@ describe('the reading log', () => {
 		const { state, effects } = play(read('start', 1000), read('loading', 1200, 1234), read(null, 3500), read('start', 5000));
 		expect(effects).toEqual([
 			{ t: 'summary', text: '' },
-			{ t: 'summary', text: 'Checked 1,234 things in 2.5 s' },
+			{ t: 'summary', text: 'Considered 1,234 possible matches in 2.5 s' },
 			{ t: 'summary', text: '' }
 		]);
 		expect(keys(state)).toEqual([]);
+	});
+	it('does not carry earlier candidates into a read with only the examples', () => {
+		const { state } = play(read('testing', 0, 40), read(null, 500), read('start', 600), read('testing', 700));
+		expect(state.things).toBe(0);
+		expect(keys(state)).not.toContain('loading');
 	});
 	it('says nothing when it ends before any stage was done', () => {
 		expect(play(read('start', 0), read(null, 900)).effects).toEqual([{ t: 'summary', text: '' }]);

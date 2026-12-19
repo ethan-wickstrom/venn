@@ -4,7 +4,7 @@ import type { FromWorker, ToWorker } from '../contract.ts';
 import type { Page } from '../page.svelte.ts';
 import { thumbnail } from '../view.ts';
 
-export async function checkQuestion(page: Page) {
+export async function checkQuestion(page: Page, verifyExports?: (partial: boolean) => Promise<void>) {
 	const requests: ToWorker[] = [];
 	const post = Worker.prototype.postMessage;
 	let worker: Worker;
@@ -94,6 +94,19 @@ export async function checkQuestion(page: Page) {
 		if (retry?.type !== 'session' || !retry.retry) throw new Error('Did not request fresh data');
 		reply({ type: 'view', id: retry.id, view: picked, done: true });
 		await until(() => !!visible('.guess.done') && !visible('.warning') && page.recovered, 'Result updated after retry');
+		if (verifyExports) {
+			await verifyExports(false);
+			page.restart();
+			page.start({ t: 'session', commands: scenes.picked.commands, labels: {} });
+			const pending = request();
+			const partial = { ...picked, status: { ...picked.status, partial: 'list' as const } };
+			reply({ type: 'view', id: pending, view: partial, done: true });
+			await until(() => request() !== pending, 'Retry partial export');
+			reply({ type: 'view', id: request(), view: partial, done: true });
+			await new Promise(requestAnimationFrame);
+			if (!visible('.warning') || page.recovered) throw new Error('Lost the warning after an exhausted retry');
+			await verifyExports(true);
+		}
 		page.restart();
 		page.start({ t: 'session', commands: scenes.asking.commands, labels: {} });
 		const shown = request();
@@ -122,6 +135,25 @@ export async function checkQuestion(page: Page) {
 		if (pick?.t !== 'pick' || pick.list !== offered.list) throw new Error('Confirmed the wrong proposal');
 		reply({ type: 'view', id: request(), view: { ...next, status: { ...next.status, partial: 'list' } }, done: true });
 		await until(() => !!visible('.asked') && !!visible('.warning') && !visible('.exports'), 'Replacement requires a new answer');
+		page.restart();
+		page.start({ t: 'session', commands: scenes.asking.commands, labels: {} });
+		const empty = request();
+		const nothing = sceneView(scenes.nothing);
+		const inconclusive = { ...nothing, named: view.named, status: { ...nothing.status, partial: 'list' as const } };
+		for (const done of [false, true]) reply({ type: 'view', id: empty, view: inconclusive, done });
+		await until(() => request() !== empty, 'Retry inconclusive search');
+		const waiting = page.pending && visible('.work') && page.status.phase === 'reading';
+		for (const done of [false, true]) reply({ type: 'view', id: request(), view: { ...view, status: { ...view.status, partial: 'list' } }, done });
+		await new Promise(requestAnimationFrame);
+		if (!waiting || page.view.question !== view.question) throw new Error(`Retry: waiting=${waiting}, final phase=${page.view.status.phase}`);
+		await until(() => !!visible('.asked') && !!visible('.warning') && !page.recovered, 'Useful partial result after no match');
+		page.restart();
+		page.start({ t: 'session', commands: scenes.asking.commands, labels: {} });
+		const refused = request();
+		reply({ type: 'view', id: refused, view: inconclusive, done: true });
+		await until(() => request() !== refused, 'Retry before exhaustion');
+		reply({ type: 'view', id: request(), view: inconclusive, done: true });
+		await until(() => !!visible('[role=alert]') && !page.pending && !visible('.exports') && !visible('.asked'), 'No usable result after retry');
 	} finally {
 		Worker.prototype.postMessage = post;
 	}

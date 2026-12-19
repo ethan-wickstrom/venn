@@ -7,7 +7,7 @@ export interface Done {
 	ms: number; // after reading began
 }
 
-/** `things` is the last count the engine reported; it carries over to the next reading. */
+/** `things` counts candidates beyond the examples in this reading. */
 export type State =
 	| { t: 'idle'; things: number }
 	| { t: 'reading'; things: number; began: number; reached: number; stage: ReadStage; log: Done[] };
@@ -20,11 +20,11 @@ export type Effect = { t: 'summary'; text: string };
 function done(stage: ReadStage, names: string, facts: number, things: number): string {
 	switch (stage) {
 		case 'start':
-			return `Read Wikidata’s entries for ${names}`;
+			return `Looked for information about ${names}`;
 		case 'things':
-			return facts > 0 ? `Found ${facts === 1 ? 'one fact' : `${facts} facts`} they share` : '';
+			return facts > 0 ? `Found ${facts === 1 ? 'one clue' : `${facts} clues`} to compare` : '';
 		case 'loading':
-			return things > 0 ? `Gathered ${things.toLocaleString('en')} things on the likeliest lists` : '';
+			return things > 0 ? `Found ${things.toLocaleString('en')} more ${things === 1 ? 'entry' : 'entries'} to check` : '';
 		case 'shared':
 		case 'testing':
 			return '';
@@ -34,10 +34,10 @@ function done(stage: ReadStage, names: string, facts: number, things: number): s
 function step(state: State, event: Event): [State, Effect[]] {
 	if (event.stage === null) {
 		if (state.t === 'idle') return [state, []];
-		const idle: State = { t: 'idle', things: state.things };
+		const idle: State = { t: 'idle', things: 0 };
 		if (state.log.length === 0) return [idle, []];
 		const seconds = ((event.now - state.began) / 1000).toFixed(1);
-		const text = state.things > 0 ? `Checked ${state.things.toLocaleString('en')} things in ${seconds} s` : `Read in ${seconds} s`;
+		const text = state.things > 0 ? `Considered ${state.things.toLocaleString('en')} possible ${state.things === 1 ? 'match' : 'matches'} in ${seconds} s` : `Read in ${seconds} s`;
 		return [idle, [{ t: 'summary', text }]];
 	}
 	const things = event.things > 0 ? event.things : state.things;

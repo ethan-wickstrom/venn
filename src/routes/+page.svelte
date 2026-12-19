@@ -15,7 +15,7 @@
 	import Reading from '#lib/ui/Reading.svelte';
 	import Table from '#lib/ui/Table.svelte';
 	import Work from '#lib/ui/Work.svelte';
-	import { announcement, series } from '#lib/words.ts';
+	import { announcement } from '#lib/words.ts';
 
 	const page = new Page(() => createBridge(engine), address);
 
@@ -178,7 +178,7 @@
 					<div class="draw">
 						{#key page.named.map((thing) => thing.id).join()}
 							<Reading {page} bind:open={others} />
-							<Work status={page.status} names={series(page.named.map((thing) => thing.label))} bind:summary />
+							<Work status={page.status} examples={page.named.map((thing) => thing.label)} bind:summary />
 						{/key}
 					</div>
 				</div>
