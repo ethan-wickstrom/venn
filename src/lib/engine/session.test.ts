@@ -68,8 +68,10 @@ const engine = (platform: Platform) => createSession(platform, { titleOf, theDat
 it('searches independently of SPARQL and distinguishes failure, no matches and recovery', async () => {
 	let body: unknown = { error: { code: 'maxlag' } };
 	const urls: string[] = [];
-	const session = engine({ fetch: async (url) => {
+	const agents = new Set<string | null>();
+	const session = engine({ fetch: async (url, init) => {
 		urls.push(String(url));
+		agents.add(new Headers(init?.headers).get('Api-User-Agent'));
 		return Response.json(body);
 	}, wait: async () => {} });
 	await expect(session.search('Tiger', ['Q140'])).rejects.toThrow();
@@ -78,6 +80,7 @@ it('searches independently of SPARQL and distinguishes failure, no matches and r
 	body = { search: [{ id: 'Q19939', label: 'tiger' }] };
 	expect(await session.search('Tiger', ['Q140'])).toMatchObject([{ id: 'Q19939' }]);
 	expect(urls.every((url) => url.includes('/w/api.php'))).toBe(true);
+	expect([...agents]).toEqual(['Venn (https://github.com/ethan-wickstrom; list discovery)']);
 });
 
 async function viewsOf(run: AsyncIterable<View>): Promise<View[]> {
