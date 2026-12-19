@@ -2,40 +2,23 @@ import { cache } from './cache.ts';
 import { createClient } from './net.ts';
 import { createReader } from './wikidata.ts';
 import { buildSpace, membershipOf } from './space.ts';
-import { believe, classesOf, known } from './belief.ts';
+import { believe, classesOf } from './belief.ts';
 import { choose, chooseLikeFirstEngine } from './ask.ts';
 import { decide } from './decide.ts';
 import { fold } from './fold.ts';
 import { present } from './view.ts';
 import { lowerFirst } from './words.ts';
 import { HIERARCHY, INTERNAL_CLASSES, RECORD_PROPS } from './static.ts';
-import type { Command, ItemId, PropertyId, Suggestion, Thing, View } from '../contract.ts';
+import type { Command, ItemId, Suggestion, Thing, View } from '../contract.ts';
 import type { Cache } from './cache.ts';
 import type { DecideTools, FullDecision } from './decide.ts';
 import type { ClientOptions, Platform } from './net.ts';
 import type { Progress, Space, SpaceOptions } from './space.ts';
-import type { Need, TitleOf } from './view.ts';
-import type { Common, Filled, Given, Look, Path, Reader, TypedCell } from './wikidata.ts';
+import type { Loaded, Need, Offered, TitleOf, Wording } from './view.ts';
+import type { Filled, Given, Look, Path, TypedCell } from './wikidata.ts';
 import type { TheData } from './words.ts';
 
-/** The label, description and picture of each thing and property the session has looked up. */
-export type Looks = Pick<Cache<string, Look>, 'get'>;
-export type Offered = Common & { p: PropertyId };
-
 interface SpaceEntry { progress: Progress; listeners: Set<() => void>; promise: Promise<Space | Error> | null; value?: Space | Error }
-
-export interface Tools extends DecideTools {
-	read: Reader;
-	looks: Looks;
-	lookUp: (ids: string[]) => Promise<void>;
-	/** By column, then by thing. */
-	cells: Pick<Map<string, Pick<Cache<string, Filled[]>, 'get'>>, 'get'>;
-	offeredFor: Pick<Cache<string, Offered[]>, 'get'>;
-	typedPaths: Pick<Cache<string, (Path | null)[]>, 'get'>;
-	titleOf: TitleOf | null;
-	known: typeof known;
-	theData: TheData | null;
-}
 
 export interface SessionOptions extends Partial<Pick<ClientOptions, 'endpoints' | 'headers' | 'parallel'>> {
 	space?: Partial<SpaceOptions>;
@@ -72,8 +55,11 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 	const extras = new Map<string, ReturnType<typeof membershipOf>>();
 	const looks = cache<string, Look>();
 	const cells = new Map<string, Cache<string, Filled[]>>();
-	const offeredFor = cache<string, Offered[]>();
-	const typedPaths = cache<string, (Path | null)[]>();
+	const offered = cache<string, Offered[]>();
+	const typed = cache<string, (Path | null)[]>();
+	const loaded: Loaded = { looks, cells, offered, typed };
+	const wording: Wording = { titleOf, theData };
+	const deciding: DecideTools = { asking, tuning, believe, classesOf, choose, chooseLikeFirstEngine };
 	const prefetched = new WeakSet<Space>();
 	const decisions = new Map<string, FullDecision>();
 	const remember = (commands: Command[], state: FullDecision) => { decisions.set(JSON.stringify(commands), state); if (decisions.size > 8) decisions.delete(decisions.keys().next().value!); };
@@ -104,7 +90,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 	function meet(need: Need): Promise<void> {
 		switch (need.t) {
 			case 'typed':
-				return typedPaths.load([need.key], async () => {
+				return typed.load([need.key], async () => {
 					const rows = await Promise.all(need.rows.map(async ({ id, texts }) => ({ id, cells: await Promise.all(texts.map(cellMeaning)) })));
 					const paths = (await read.columns(rows)).map((c) => c.candidates[0] ?? null);
 					return () => paths;
@@ -115,17 +101,16 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 			}
 			case 'offered':
 				// The offered columns arrive with their names, so a View never shows one it cannot name.
-				return offeredFor.load([need.list], async () => {
-					const offered = present.offeredFrom(await read.commonProperties(need.sample), need);
-					await lookUp(offered.slice(0, present.OFFERED).map((x) => x.p));
-					return () => offered;
+				return offered.load([need.list], async () => {
+					const columns = present.offeredFrom(await read.commonProperties(need.sample), need);
+					await lookUp(columns.slice(0, present.OFFERED).map((x) => x.p));
+					return () => columns;
 				});
 			case 'looks':
 				return lookUp(need.ids);
 		}
 	}
 
-	const tools: Tools = { read, looks, lookUp, cells, offeredFor, typedPaths, titleOf, asking, tuning, believe, classesOf, choose, chooseLikeFirstEngine, known, theData };
 	async function* views(commands: Command[], stop?: AbortSignal): AsyncGenerator<View> {
 		slow = ''; slowDone = false;
 		const folded = fold(commands);
@@ -156,7 +141,7 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 				if (p.shared) await lookUp(present.sharedOrder(p.shared, p.single ?? new Map()).slice(0, 16).flatMap((f) => (f.kind === 'item' ? [f.p, f.v] : [f.p])));
 				const lists = present.provisionalLists(early, looks, titleOf);
 				const lead = lists[0];
-				yield { ...base, named: named.map(thingOf), shared: p.shared ? present.sharedFacts(p.shared, p.single ?? new Map(), looks, null, tools.theData) : [], lists, guess: lead?.key ?? null,
+				yield { ...base, named: named.map(thingOf), shared: p.shared ? present.sharedFacts(p.shared, p.single ?? new Map(), looks, null, theData) : [], lists, guess: lead?.key ?? null,
 					status: { phase: 'reading', note: lead ? `${note} My first guess is ${lowerFirst(lead.title)}.` : note,
 						read: { stage: p.stage, facts, things: p.things ?? 0, lists: lists.length }, ...slowField() } };
 				if (p.index) lookUp([...p.index].sort((a, b) => (p.fame.get(b) ?? 0) - (p.fame.get(a) ?? 0)).slice(0, 300));
@@ -174,27 +159,27 @@ export function createSession(platform: Platform, options: SessionOptions = {}):
 			for (const id of outside) { const m = await extras.get(key + ' ' + id)!; if (!(m instanceof Error)) extra.set(id, m); }
 		}
 		if (stop?.aborted) return;
-		const state = decide(space, folded, extra, tools) as FullDecision;
+		const state = decide(space, folded, extra, deciding) as FullDecision;
 		remember(commands, state);
 		const before = commands.slice(0, -1);
-		const previous = ['answer', 'rule', 'missing', 'drop', 'pick'].includes(commands.at(-1)?.t!) ? recall(before) ?? decide(space, fold(before), extra, tools, { light: true }) : null;
-		const nameless = present.idsWanted(space, folded, state, previous, tools).filter((id) => !looks.get(id));
+		const previous = ['answer', 'rule', 'missing', 'drop', 'pick'].includes(commands.at(-1)?.t!) ? recall(before) ?? decide(space, fold(before), extra, deciding, { light: true }) : null;
+		const nameless = present.idsWanted(space, folded, state, previous, loaded).filter((id) => !looks.get(id));
 		if (nameless.length) { await lookUp(nameless); if (stop?.aborted) return; }
-		const first = present.view(space, folded, state, previous, commands.at(-1), tools, { slow: slowNote() });
+		const first = present.view(space, folded, state, previous, commands.at(-1), loaded, wording, slowNote());
 		if (!prefetched.has(space)) { prefetched.add(space); lookUp(present.likelyThings(space, state)); }
 		yield first;
 		let fetched = false;
 		for (let round = 0; round < 3; round++) {
-			const wanted = present.needs(space, folded, state, previous, tools);
+			const wanted = present.needs(space, folded, state, previous, loaded);
 			if (!wanted.length) break;
 			fetched = true;
 			await Promise.all(wanted.map(meet));
 			if (stop?.aborted) return;
 		}
 		if (!fetched) return;
-		const last = present.view(space, folded, state, previous, commands.at(-1), tools, { slow: slowNote() });
+		const last = present.view(space, folded, state, previous, commands.at(-1), loaded, wording, slowNote());
 		yield last;
 	}
 
-	return { run: views, search: (text, named) => present.search(text, named, tools) };
+	return { run: views, search: (text, named) => present.search(text, named, { read, looks, lookUp }) };
 }

@@ -7,6 +7,9 @@ export interface Cache<K, V extends {}> {
 	load(keys: readonly K[], read: (missing: K[]) => Promise<(key: K) => V>): Promise<void>;
 }
 
+/** A cache to read from and not to fill. */
+export type Reads<K, V extends {}> = Pick<Cache<K, V>, 'get'>;
+
 export function cache<K, V extends {}>(): Cache<K, V> {
 	const values = new Map<K, V>();
 	const reads = new Map<K, Promise<void>>();

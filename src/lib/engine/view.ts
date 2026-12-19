@@ -7,12 +7,12 @@ import type { Cell, Change, Column, Command, ItemId, List, Outcome, PropertyId, 
 import type { Choice } from './ask.ts';
 import type { ListClass } from './belief.ts';
 import type { Bits } from './bits.ts';
+import type { Reads } from './cache.ts';
 import type { Ahead, Decision, FullDecision } from './decide.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
 import type { Folded } from './fold.ts';
-import type { Looks, Offered, Tools } from './session.ts';
 import type { ListDef, ProvisionalList, Space } from './space.ts';
-import type { Common, Hit, Path } from './wikidata.ts';
+import type { Common, Filled, Hit, Look, Path, Reader } from './wikidata.ts';
 import type { Name, TheData } from './words.ts';
 
 /** A list's title and the phrase a sentence uses. `natural` marks the name of a group named for its members. */
@@ -22,6 +22,24 @@ export interface Title { title: string; phrase: string; natural?: boolean }
  * cannot word the list it returns an Error, which has no title, or throws; the engine then uses its own wording.
  */
 export type TitleOf = (list: { cls: string | null; facts: { property: string; value: string }[]; size: number }, labels: Map<string, string>) => Title | (Error & { title?: undefined });
+
+/** The label, description and picture of each thing and property that has been looked up. */
+export type Looks = Reads<string, Look>;
+export type Offered = Common & { p: PropertyId };
+
+/** What the session has read so far. A View is built from it and changes none of it. */
+export interface Loaded {
+	looks: Looks;
+	/** By column, then by thing. */
+	cells: Reads<string, Reads<string, Filled[]>>;
+	/** The columns a person could add, by list. */
+	offered: Reads<string, Offered[]>;
+	/** The path each typed column stands for, by the named things and what was typed beside them. */
+	typed: Reads<string, (Path | null)[]>;
+}
+
+/** The page's own wording, when it gave any. */
+export interface Wording { titleOf: TitleOf | null; theData: TheData | null }
 
 type Titled = Pick<ListDef, 'kept' | 'facts' | 'kind' | 'size'>;
 interface ShownRow { id: string; zone: Zone; exception?: 'added' | 'dropped' }
@@ -134,8 +152,8 @@ function rowsOf(space: Space, folded: Folded, state: Decision) {
 	return { shown: [...shown, ...dropped], more: all.length - shown.length, chanceOf };
 }
 
-function columnsOf(space: Space, folded: Folded, tools: Tools): ColumnPath[] {
-	const typed = tools.typedPaths.get(typedKey(folded)) ?? [];
+function columnsOf(space: Space, folded: Folded, loaded: Loaded): ColumnPath[] {
+	const typed = loaded.typed.get(typedKey(folded)) ?? [];
 	const columns: ColumnPath[] = [];
 	typed.forEach((c, j) => { if (c) columns.push({ key: `typed:${j}`, path: c, from: 'typed' }); });
 	for (const p of folded.columns) columns.push({ key: p, path: { shape: 'out', key: [p] }, from: 'offered' });
@@ -156,9 +174,9 @@ function headerOf(column: ColumnPath, looks: Looks, kindLabel = ''): Column {
 	return { key: column.key, label, note: wikidata, ...(shape === 'out' || shape === 'year' ? { property: key[0] as PropertyId } : {}), from: column.from };
 }
 
-function cellOf(column: ColumnPath, id: string, typedText: string | undefined, tools: Tools): Cell {
-	const values = tools.cells.get(pathKey(column.path))?.get(id);
-	const name = namer(tools.looks);
+function cellOf(column: ColumnPath, id: string, typedText: string | undefined, loaded: Loaded): Cell {
+	const values = loaded.cells.get(pathKey(column.path))?.get(id);
+	const name = namer(loaded.looks);
 	if (values?.length) {
 		const years = values.filter((v) => !v.item && /^-?\d+$/.test(v.value)).sort((a, b) => Number(a.value) - Number(b.value));
 		const chosen = years.length ? [years[0]] : column.from === 'typed' ? [values[0]] : values.slice(0, 3);
@@ -198,18 +216,18 @@ function queryOf(space: Space, folded: Folded, state: Decision, columns: ColumnP
 	return { sparql, url: 'https://query.wikidata.org/#' + encodeURIComponent(sparql) };
 }
 
-function view(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, last: Command | undefined, tools: Tools, { slow }: { slow: string }): View {
-	const { looks } = tools;
+function view(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, last: Command | undefined, loaded: Loaded, wording: Wording, slow: string): View {
+	const { looks } = loaded;
 	const name = namer(looks);
 	const sameTable = new Map<number, ListClass>();
 	for (const c of state.classes) for (const k of c.members) sameTable.set(k, c);
 	const nameOf = (k: number): Title => {
 		const lead = space.lists[k], c = sameTable.get(k);
-		if (takesCategoryName(lead) || !c) return titled(lead, looks, tools.titleOf);
+		if (takesCategoryName(lead) || !c) return titled(lead, looks, wording.titleOf);
 		const kept = c.members.map((m) => space.lists[m]).find(takesCategoryName);
-		if (kept) return titled(kept, looks, tools.titleOf);
-		for (const m of c.members) { const t = titled(space.lists[m], looks, tools.titleOf); if (t.natural) return t; }
-		return titled(lead, looks, tools.titleOf);
+		if (kept) return titled(kept, looks, wording.titleOf);
+		for (const m of c.members) { const t = titled(space.lists[m], looks, wording.titleOf); if (t.natural) return t; }
+		return titled(lead, looks, wording.titleOf);
 	};
 	const thingOf = (id: ItemId): Thing => ({ id, label: name(id), description: looks.get(id)?.description ?? '', ...(looks.get(id)?.image ? { image: looks.get(id)!.image } : {}) });
 	const { belief, classes } = state;
@@ -251,14 +269,14 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 	}
 
 	const { shown, more, chanceOf } = rowsOf(space, folded, state);
-	const columns = columnsOf(space, folded, tools);
+	const columns = columnsOf(space, folded, loaded);
 	const typedText = (id: string, column: ColumnPath) => (column.from === 'typed' ? folded.cellsOf.get(id as ItemId)?.[Number(column.key.split(':')[1])] : undefined);
 	const rows = shown.map((r): Row => ({
 		...thingOf(r.id as ItemId), chance: r.zone === 'yours' ? 1 : r.zone === 'out' ? 0 : chanceOf(r.id), zone: r.zone, ...(r.exception ? { exception: r.exception } : {}),
-		cells: columns.map((c) => cellOf(c, r.id, typedText(r.id, c), tools)),
+		cells: columns.map((c) => cellOf(c, r.id, typedText(r.id, c), loaded)),
 	}));
 	const kindLabel = guess?.kind?.kind === 'item' ? name(guess.kind.v) : 'thing';
-	const offered = ((guess && tools.offeredFor.get(guess.key)) ?? [])
+	const offered = ((guess && loaded.offered.get(guess.key)) ?? [])
 		.filter((x) => !folded.columns.includes(x.p) && !columns.some((c) => c.path.key[0] === x.p))
 		.slice(0, OFFERED).map((x): Column => ({ key: x.p, label: name(x.p).charAt(0).toUpperCase() + name(x.p).slice(1), note: name(x.p), property: x.p, from: 'offered' }));
 	const table: Table = { columns: [{ key: 'name', label: kindLabel.charAt(0).toUpperCase() + kindLabel.slice(1), from: 'name' }, ...columns.map((c) => headerOf(c, looks, kindLabel))], rows, offered, more };
@@ -291,7 +309,7 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 	return {
 		status: { phase, note, ...(slow ? { slow } : {}) },
 		named,
-		shared: sharedFacts(space.shared, space.single, looks, space.natural, tools.theData),
+		shared: sharedFacts(space.shared, space.single, looks, space.natural, wording.theData),
 		lists,
 		other: belief.other,
 		guess: phase === 'nothing' ? null : guess?.key ?? null,
@@ -305,13 +323,13 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 const subsetOf = (a: ListDef, b: ListDef) => { if (a === b || a.size > b.size) return false; for (let i = 0; i < a.set.length; i++) if ((a.set[i] & ~b.set[i]) !== 0) return false; return true; };
 const countBits = (bits: Bits) => { let n = 0; for (let w of bits) { while (w) { w &= w - 1; n++; } } return n; };
 
-function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, tools: Tools): string[] {
+function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded): string[] {
 	const ids = new Set<string>(folded.named);
 	const { shown } = rowsOf(space, folded, state);
 	for (const r of shown) ids.add(r.id);
-	for (const column of columnsOf(space, folded, tools)) {
+	for (const column of columnsOf(space, folded, loaded)) {
 		for (const p of column.path.key) ids.add(p);
-		const have = tools.cells.get(pathKey(column.path));
+		const have = loaded.cells.get(pathKey(column.path));
 		if (have) for (const r of shown) for (const v of have.get(r.id) ?? []) if (v.item) ids.add(v.value);
 	}
 	for (const c of state.classes.slice(0, SHOWN_LISTS + 1)) {
@@ -324,7 +342,7 @@ function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: 
 	for (const f of space.shared.slice(0, 60)) { ids.add(f.p); if (f.kind === 'item') ids.add(f.v); }
 	for (const p of folded.columns) ids.add(p);
 	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
-	for (const x of (guess && tools.offeredFor.get(guess.key)) ?? []) ids.add(x.p);
+	for (const x of (guess && loaded.offered.get(guess.key)) ?? []) ids.add(x.p);
 	return [...ids];
 }
 
@@ -332,21 +350,21 @@ function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: 
  * The reads a whole View still waits for, in the order to start them: the paths of typed columns, the cells of every
  * shown row, the columns a person could add, and the looks of everything the View names. None when nothing is missing.
  */
-function needs(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, tools: Tools): Need[] {
+function needs(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded): Need[] {
 	const out: Need[] = [];
 	const key = typedKey(folded);
 	const typedRows = folded.named.filter((id) => folded.cellsOf.get(id)?.length);
-	if (typedRows.length && !tools.typedPaths.get(key)) out.push({ t: 'typed', key, rows: typedRows.map((id) => ({ id, texts: folded.cellsOf.get(id)! })) });
+	if (typedRows.length && !loaded.typed.get(key)) out.push({ t: 'typed', key, rows: typedRows.map((id) => ({ id, texts: folded.cellsOf.get(id)! })) });
 	const { shown } = rowsOf(space, folded, state);
 	const ids = shown.map((r) => r.id);
-	for (const column of columnsOf(space, folded, tools)) {
-		const have = tools.cells.get(pathKey(column.path));
+	for (const column of columnsOf(space, folded, loaded)) {
+		const have = loaded.cells.get(pathKey(column.path));
 		const missing = ids.filter((id) => !have?.get(id));
 		if (missing.length) out.push({ t: 'cells', key: pathKey(column.path), path: column.path, ids: missing });
 	}
 	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
-	if (guess && !tools.offeredFor.get(guess.key)) out.push({ t: 'offered', list: guess.key, sample: shown.filter((r) => r.zone !== 'out').map((r) => r.id).slice(0, 15), defining: guess.facts.map((f) => f.p) });
-	const nameless = idsWanted(space, folded, state, previous, tools).filter((id) => !tools.looks.get(id));
+	if (guess && !loaded.offered.get(guess.key)) out.push({ t: 'offered', list: guess.key, sample: shown.filter((r) => r.zone !== 'out').map((r) => r.id).slice(0, 15), defining: guess.facts.map((f) => f.p) });
+	const nameless = idsWanted(space, folded, state, previous, loaded).filter((id) => !loaded.looks.get(id));
 	if (nameless.length) out.push({ t: 'looks', ids: nameless });
 	return out;
 }
@@ -360,7 +378,7 @@ function offeredFrom(common: Common[], need: Extract<Need, { t: 'offered' }>): O
 /**
  * Suggestions while typing a name, those that share facts with the named things first.
  */
-async function search(text: string, named: string[], { read, looks, lookUp }: Pick<Tools, 'read' | 'looks' | 'lookUp'>): Promise<Suggestion[]> {
+async function search(text: string, named: string[], { read, looks, lookUp }: { read: Reader; looks: Looks; lookUp: (ids: string[]) => Promise<void> }): Promise<Suggestion[]> {
 	const hits = await read.searchNames(text, 8);
 	if (hits instanceof Error) return [];
 	const fresh = hits.filter((h) => !named.includes(h.id)) as (Hit & { id: ItemId })[];
