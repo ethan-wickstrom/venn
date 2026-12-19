@@ -18,6 +18,8 @@ Serve `build/` over HTTP at a directory URL ending in `/`. The page uses relativ
 
 See the [release checklist](RELEASE.md) for clean builds, source credits, live checks, and manual publication. Pushes and pull requests only verify the site.
 
+Runtime descriptions come only from Wikidata. Wikipedia supplies search rankings, article titles and categories. The [shipped content notes](RELEASE.md#shipped-content) cover the separate owner review of generated titles and Wikipedia-derived article usage.
+
 ## How it is put together
 
 - `src/lib/contract.ts` is the only contract with the engine. The page sends the whole session as commands and shows the View that comes back. It never computes a chance.

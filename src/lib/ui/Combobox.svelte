@@ -187,7 +187,7 @@
 							<Initial label={item.label} />
 							<span class="words">
 								<span class="name">{item.label}</span>
-								<span class="gray">{item.description}</span>
+								{#if item.description}<span class="gray">{item.description}</span>{/if}
 								{#if fresh(item).length > 0}
 									<span class="shared">{fresh(item).join(', ')}</span>
 								{/if}
@@ -288,7 +288,10 @@
 
 	.name {
 		font-weight: var(--medium);
-		margin-inline-end: 0.375rem;
+	}
+
+	.name + .gray {
+		margin-inline-start: 0.375rem;
 	}
 
 	.shared {

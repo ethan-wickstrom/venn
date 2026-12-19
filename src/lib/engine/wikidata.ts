@@ -357,7 +357,7 @@ export function createReader(client: Client) {
 	const searchNames = Effect.fnUntraced(function*(text: string, limit = 8, withWikipedia = true): Effect.fn.Return<Hit[] | Error> {
 		const get = client.search;
 		const [wiki, data] = yield* Effect.all([
-			!withWikipedia ? Effect.succeed(new Error('not asked')) : get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'prefixsearch', gpssearch: text, gpslimit: String(limit), redirects: '1', prop: 'pageprops|description', ppprop: 'wikibase_item|disambiguation' }), decode.pageSearch),
+			!withWikipedia ? Effect.succeed(new Error('not asked')) : get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'prefixsearch', gpssearch: text, gpslimit: String(limit), redirects: '1', prop: 'pageprops', ppprop: 'wikibase_item|disambiguation' }), decode.pageSearch),
 			api({ action: 'wbsearchentities', search: text, language: 'en', uselang: 'en', type: 'item', limit: String(limit) }, decode.entitySearch),
 		], { concurrency: 'unbounded' });
 		if (wiki instanceof Error && data instanceof Error) return wiki;
@@ -369,18 +369,21 @@ export function createReader(client: Client) {
 		const bare = (title: string) => title.replace(/\s*\([^)]*\)$/, '').trim().toLowerCase();
 		const wanted = text.trim().toLowerCase();
 		if (withWikipedia && pages.some((page) => page.pageprops?.disambiguation !== undefined && page.title.toLowerCase() === wanted)) {
-			const found = yield* get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'search', gsrsearch: text, gsrlimit: String(limit), redirects: '1', prop: 'pageprops|description', ppprop: 'wikibase_item|disambiguation' }), decode.pageSearch);
+			const found = yield* get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'search', gsrsearch: text, gsrlimit: String(limit), redirects: '1', prop: 'pageprops', ppprop: 'wikibase_item|disambiguation' }), decode.pageSearch);
 			const meanings = found instanceof Error ? [] : [...(found.query?.pages ?? [])].sort((a, b) => a.index - b.index).filter((page) => bare(page.title) === wanted);
 			pages.unshift(...meanings);
 		}
+		const entities = data instanceof Error ? [] : data.search;
+		const descriptions = new Map(entities.map(s => [s.id, (s.description ?? s.display?.description?.value ?? '').trim()]));
 		for (const page of pages) {
 			const id = page.pageprops?.wikibase_item;
-			if (!isItem(id) || page.pageprops?.disambiguation !== undefined || /^disambiguation/i.test(page.description ?? '') || out.some((x) => x.id === id)) continue;
-			out.push({ id, label: page.title, description: page.description ?? '' });
+			if (!isItem(id) || page.pageprops?.disambiguation !== undefined || out.some((x) => x.id === id)) continue;
+			out.push({ id, label: page.title, description: descriptions.get(id) ?? '' });
 		}
-		for (const s of data instanceof Error ? [] : data.search) {
-			if (!isItem(s.id) || out.some((x) => x.id === s.id) || /disambiguation page/i.test(s.description ?? '')) continue;
-			out.push({ id: s.id, label: s.label ?? s.display?.label?.value ?? s.id, description: s.description ?? s.display?.description?.value ?? '' });
+		for (const s of entities) {
+			const description = descriptions.get(s.id) ?? '';
+			if (!isItem(s.id) || out.some((x) => x.id === s.id) || /disambiguation page/i.test(description)) continue;
+			out.push({ id: s.id, label: s.label ?? s.display?.label?.value ?? s.id, description });
 		}
 		return out.slice(0, limit + 2);
 	});

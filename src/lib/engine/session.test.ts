@@ -85,6 +85,35 @@ it('searches independently of SPARQL and distinguishes failure, no matches and r
 	expect([...agents]).toEqual(['Venn (https://github.com/ethan-wickstrom; list discovery)']);
 });
 
+it('keeps Wikipedia meanings in rank order and joins descriptions only by Wikidata ID', async () => {
+	const requests: string[] = [];
+	const session = engine({ fetch: async input => {
+		const params = new URL(String(input)).searchParams;
+		if (params.get('action') === 'wbsearchentities') return Response.json({ search: [
+			{ id: 'Q179014', label: 'Io', display: { description: { value: 'nymph' } } },
+			{ id: 'Q5919763', label: 'Io', description: 'genus of plants' }
+		] });
+		requests.push(`${params.get('generator')}:${params.get('prop')}`);
+		const pages = params.get('generator') === 'prefixsearch'
+			? [{ index: 1, title: 'Io', pageprops: { wikibase_item: 'Q103375', disambiguation: '' } }]
+			: [
+				{ index: 2, title: 'Io (mythology)', pageprops: { wikibase_item: 'Q179014' }, description: 'Wikipedia myth' },
+				{ index: 1, title: 'Io (moon)', pageprops: { wikibase_item: 'Q3123' }, description: 'Wikipedia moon' }
+			];
+		return Response.json({ query: { pages } });
+	}, wait: async () => {} });
+	try {
+		expect(await session.search('Io', [])).toMatchObject([
+			{ id: 'Q3123', label: 'Io (moon)', description: '' },
+			{ id: 'Q179014', label: 'Io (mythology)', description: 'nymph' },
+			{ id: 'Q5919763', label: 'Io', description: 'genus of plants' }
+		]);
+		expect(requests).toEqual(['prefixsearch:pageprops', 'search:pageprops']);
+	} finally {
+		await session.close();
+	}
+});
+
 async function viewsOf(run: AsyncIterable<View>): Promise<View[]> {
 	const views: View[] = [];
 	for await (const view of run) views.push(view);

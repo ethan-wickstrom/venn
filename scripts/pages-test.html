@@ -25,6 +25,23 @@
 		const fetch = win.fetch.bind(win);
 		win.fetch = async (url, init) => {
 			if (!String(url).startsWith('https://')) return fetch(url, init);
+			const { hostname, searchParams } = new URL(url);
+			if (hostname === 'en.wikipedia.org' && searchParams.get('gpssearch') === 'Atlas') {
+				return win.Response.json({ query: { pages: [
+					{ index: 1, title: 'Atlas (moon)', pageprops: { wikibase_item: 'Q1' }, description: 'Wikipedia moon' },
+					{ index: 2, title: 'Atlas (book)', pageprops: { wikibase_item: 'Q2' }, description: 'Wikipedia book' },
+					{ index: 3, title: 'Atlas (film)', pageprops: { wikibase_item: 'Q3' }, description: 'Wikipedia film' },
+					{ index: 4, title: 'Atlas (band)', pageprops: { wikibase_item: 'Q4' } }
+				] } });
+			}
+			if (hostname === 'www.wikidata.org' && searchParams.get('search') === 'Atlas') {
+				return win.Response.json({ search: [
+					{ id: 'Q4', label: 'Atlas' },
+					{ id: 'Q3', label: 'Atlas' },
+					{ id: 'Q1', label: 'Atlas', description: 'moon of Saturn' },
+					{ id: 'Q5', label: 'Atlas Press' }
+				] });
+			}
 			const query = init.body?.get('query');
 			if (!query?.includes('wd:Q3123')) throw Error('Unexpected query');
 			replies.push(query);
@@ -52,5 +69,22 @@
 	await until(() => page.location.pathname === '/project/NOTICE.txt');
 	page.history.forward();
 	await until(() => page.location.href === updated && main?.isConnected && !chip());
+
+	const input = page.document.querySelector('input[role=combobox]');
+	input.focus();
+	input.value = 'Atlas';
+	input.dispatchEvent(new page.Event('input', { bubbles: true }));
+	const options = () => [...page.document.querySelectorAll('[role=option]')];
+	await until(() => options().length === 5);
+	if (/Wikipedia (moon|book|film)/.test(page.document.body.innerHTML)) {
+		throw Error('Wikipedia description leaked into the page');
+	}
+	const expected = [['Atlas (moon)', 'moon of Saturn'], ['Atlas (book)'], ['Atlas (film)'], ['Atlas (band)'], ['Atlas Press']];
+	for (const [index, option] of options().entries()) {
+		const words = [...option.querySelector('.words').children].map(node => node.textContent);
+		if (JSON.stringify(words) !== JSON.stringify(expected[index]) || option.hasAttribute('aria-label') || option.hasAttribute('aria-labelledby')) {
+			throw Error(`Unexpected suggestion name or empty subtitle: ${option.outerHTML}`);
+		}
+	}
 	await fetch('/passed');
 </script>

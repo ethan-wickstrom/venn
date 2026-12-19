@@ -15,7 +15,7 @@ export const categoryMembers = S.decodeUnknownSync(S.Struct({
 	query: pages(S.Struct({ title: S.String, pageprops })), continue: continuation
 }));
 export const pageSearch = S.decodeUnknownSync(S.Struct({
-	query: pages(S.Struct({ index: S.Int, title: S.String, description: text, pageprops }))
+	query: pages(S.Struct({ index: S.Int, title: S.String, pageprops }))
 }));
 export const propertyNames = S.decodeUnknownSync(S.Struct({
 	entities: S.Record(S.String, S.Struct({ labels: S.Struct({ en: displayed, mul: displayed }) }))

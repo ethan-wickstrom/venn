@@ -38,25 +38,25 @@
 		land: 160 // ms to fade in and rise
 	};
 
-	const step = (typed: string, id: `Q${number}`, label: string, description: string) => ({
+	const step = (typed: string, id: `Q${number}`, label: string) => ({
 		typed,
-		thing: { id, label, description, shared: [] } satisfies Suggestion
+		thing: { id, label, description: '', shared: [] } satisfies Suggestion
 	});
 	const EXAMPLES = [
 		{
 			label: 'Alien and Blade Runner',
 			steps: [
-				step('Alien, 1979', 'Q103569', 'Alien', '1979 film by Ridley Scott'),
-				step('Blade Runner, 1982', 'Q184843', 'Blade Runner', '1982 film directed by Ridley Scott')
+				step('Alien, 1979', 'Q103569', 'Alien'),
+				step('Blade Runner, 1982', 'Q184843', 'Blade Runner')
 			]
 		},
 		{
 			label: 'Io and Europa',
-			steps: [step('Io', 'Q3123', 'Io', 'moon of Jupiter'), step('Europa', 'Q3143', 'Europa', 'moon of Jupiter')]
+			steps: [step('Io', 'Q3123', 'Io'), step('Europa', 'Q3143', 'Europa')]
 		},
 		{
 			label: 'Lion and tiger',
-			steps: [step('Lion', 'Q140', 'lion', 'species of big cat'), step('Tiger', 'Q19939', 'tiger', 'species of big cat')]
+			steps: [step('Lion', 'Q140', 'lion'), step('Tiger', 'Q19939', 'tiger')]
 		}
 	];
 

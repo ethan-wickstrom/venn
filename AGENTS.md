@@ -29,7 +29,7 @@ Adapted from [TigerStyle](https://github.com/tigerbeetle/tigerbeetle/blob/main/d
 
 ## Effect
 
-- Before writing Effect code, read `repos/effect/LLMS.md`. Check the relevant implementation in `packages/effect/src`, its tests in `packages/effect/test`, and the examples linked from that guide, all under `repos/effect`.
+- Before writing Effect code, read `node_modules/effect/AGENTS.md` completely and follow its links when required. It ships with the installed version and matches `repos/effect/LLMS.md` at 4.2.1. For APIs and concepts the guide does not cover, search `node_modules/effect/src`. Check the relevant implementation in `packages/effect/src`, its tests in `packages/effect/test`, and the examples linked from that guide, all under `repos/effect`.
 - Treat `repos/effect` as read-only reference material. Import from the installed `effect` package, never from the subtree. Keep application edits and searches scoped to `src` and `scripts`.
 - When upgrading Effect, update `bun.lock` and [refresh the reference](README.md#effect-reference) in the same stack.
 
@@ -39,3 +39,13 @@ Owner conventions from the project's Effect v4 style guide:
 - Discriminate unions with `_tag`. Use `effect/Match` for pattern matching and finish with `Match.exhaustive`. Do not use `switch`, `ts-pattern` or custom matchers.
 - Name callback parameters explicitly. Avoid point-free calls and `flow`.
 - Run effects only at the program entrypoint. Never use `runPromise`.
+
+### Learning more about Effect
+
+This repository uses the Effect Typescript library.
+
+Before writing any Effect code, first read `node_modules/effect/AGENTS.md`
+**completely**, and follow the links in the file when required.
+
+If you need to learn more about particular Effect apis and concepts that the
+guide doesn't cover, search through the source code in `node_modules/effect/src`.

@@ -435,7 +435,7 @@ async function main() {
 		for (const s of specific.slice(0, k)) templates[s.key] = s.template;
 		const sorted = Object.fromEntries(Object.entries(templates).sort(([a], [b]) => (a < b ? -1 : 1)));
 		return {
-			about: `Built ${new Date().toISOString().slice(0, 10)} by scripts/build-titles.ts from ${total} qualified Wikidata "category contains" (P4224) and "is a list of" (P360) statements with English titles; ${matched} gave a wording.`,
+			about: `Built ${new Date().toISOString().slice(0, 10)} by scripts/build-titles.ts. Templates use Wikidata labels and qualified P4224/P360 statements (${matched} of ${total} matched). English Wikipedia intro extracts supply the/bare overrides.`,
 			t: sorted, d, plural: pluralOut, form: formOut, the: the.sort(byNumber), bare: bare.sort(byNumber), theWords: theWords.sort(),
 		};
 	};
