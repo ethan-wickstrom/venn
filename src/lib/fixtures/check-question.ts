@@ -98,7 +98,7 @@ export async function checkQuestion(page: Page, verifyExports?: (partial: boolea
 			page.restart();
 			page.start({ t: 'session', commands: scenes.picked.commands, labels: {} });
 			const pending = request();
-			const partial = { ...picked, status: { ...picked.status, partial: 'list' as const } };
+			const partial = { ...picked, status: { ...picked.status, partial: 'list' as const, gaps: ['categories'] as const } };
 			reply({ type: 'view', id: pending, view: partial, done: true });
 			await until(() => request() !== pending, 'Retry partial export');
 			reply({ type: 'view', id: request(), view: partial, done: true });

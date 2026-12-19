@@ -90,7 +90,13 @@ function step<Ask>(state: State, event: Event<Ask>): [State, Effect<Ask>[]] {
 		case 'repaired':
 			// An answer must still refer to the exact card the person saw. The engine keeps
 			// the repaired space for the next command even when we cannot replace this view.
-			if (state.work.t !== 'idle' || state.view.question || !state.view.status.partial || event.view.status.partial || event.view.status.phase === 'error') return [state, []];
+			if (state.work.t !== 'idle' || state.view.question || !state.view.status.partial || event.view.status.phase === 'error') return [state, []];
+			if (event.view.status.partial) {
+				const before = state.view.status.gaps;
+				const after = event.view.status.gaps ?? [];
+				if (!before || event.view.guess !== state.view.guess || event.view.question) return [state, []];
+				if (after.length >= before.length || !after.every(kind => before.includes(kind))) return [state, []];
+			}
 			return show(state, event.view, state.work);
 		case 'failed':
 			if (state.work.t !== 'running') return [state, []];

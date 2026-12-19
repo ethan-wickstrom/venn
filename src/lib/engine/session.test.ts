@@ -296,7 +296,8 @@ describe('the engine, on recorded answers', { timeout: RECORDING ? 120_000 : 5_0
 				expect(rows.length).toBeGreaterThan(2);
 				const partial = view !== retried || !recover;
 				expect(header.includes('List status')).toBe(partial);
-				for (const encode of [toCsv, toTsv]) expect(encode(header, rows).match(/Gaps possible/g) ?? []).toHaveLength(partial ? rows.length : 0);
+				expect(view.status.gaps).toEqual(partial ? ['facts'] : undefined);
+				for (const encode of [toCsv, toTsv]) expect(encode(header, rows).match(/I couldn’t check facts on Wikidata/g) ?? []).toHaveLength(partial ? rows.length : 0);
 			}
 		});
 	});

@@ -317,7 +317,8 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 				: `I can’t find a list with both ${space.named.map((id) => name(id)).join(' and ')} on it. Name a third thing on your list, or remove one that doesn’t belong.`;
 	const named = folded.named.map(thingOf);
 	return {
-		status: { phase, note, ...(slow ? { slow } : {}), partial, limit },
+		status: { phase, note, ...(slow ? { slow } : {}), partial, limit,
+			...(space.gaps.length ? { gaps: [...new Set(space.gaps.map(gap => gap.what))].sort() } : {}) },
 		named,
 		shared: sharedFacts(space.shared, space.single, looks, space.natural, wording.theData),
 		lists,

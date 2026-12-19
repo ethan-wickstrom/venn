@@ -108,9 +108,12 @@ export type Phase =
 	| 'nothing' // no candidate list fits the named things and the answers
 	| 'error'; // a query service failed and none answered
 
+export type GapKind = 'looks' | 'categories' | 'ancestors' | 'counts' | 'rules' | 'members' | 'facts' | 'fame';
+
 export interface Status {
 	phase: Phase;
 	partial?: 'list' | 'membership';
+	gaps?: readonly GapKind[];
 	/** Known coverage limits that repeating the same successful read cannot fix. */
 	limit?: { kind: 'unmatched'; articles: number } | { kind: 'sample'; loaded: number; total: number };
 	note: string; // what the site is doing, with real counts, e.g. "Reading 214 facts about Alien."

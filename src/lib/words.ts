@@ -1,4 +1,4 @@
-import type { List, Outcome, View, Zone } from './contract.ts';
+import type { GapKind, List, Outcome, View, Zone } from './contract.ts';
 import { lowerFirst } from './engine/words.ts';
 import { accepted, guessOf } from './view.ts';
 
@@ -44,13 +44,28 @@ export function membershipText(label: string, lists: List[], on: string[], parti
 	return `${label} is on ${holding}${lacking ? `, but ${absent} ${lacking}` : ''}.`;
 }
 
-export const uncertainty = {
-	list: 'Some entries may be missing. I couldn’t check every source.',
-	membership: 'I couldn’t check whether every example fits this list.'
+const checks: Record<GapKind, string> = {
+	looks: 'names and article links',
+	categories: 'Wikipedia categories',
+	ancestors: 'broader groups on Wikidata',
+	counts: 'how many entries match each clue',
+	rules: 'Wikipedia list criteria',
+	members: 'which entries match the clues',
+	facts: 'facts on Wikidata',
+	fame: 'how often entries appear across Wikimedia sites'
 };
 
-export function coverage({ partial, limit }: View['status']): string {
-	const warnings = partial ? [uncertainty[partial]] : [];
+export function uncertainty({ partial, gaps }: View['status']): string {
+	if (!partial) return '';
+	if (partial === 'membership') return 'I couldn’t check whether every example fits this list.';
+	if (!gaps?.length) return 'Some entries may be missing.';
+	const missing = new Intl.ListFormat('en').format(gaps.map(kind => checks[kind]));
+	return `I couldn’t check ${missing}. Some entries may be missing.`;
+}
+
+export function coverage(status: View['status']): string {
+	const { limit } = status;
+	const warnings = status.partial ? [uncertainty(status)] : [];
 	if (limit?.kind === 'sample') warnings.push(`I could check only ${limit.loaded} of ${limit.total} matches.`);
 	if (limit?.kind === 'unmatched') warnings.push(`I couldn’t match ${limit.articles} Wikipedia ${limit.articles === 1 ? 'article' : 'articles'} to a Wikidata entry.`);
 	return warnings.join(' ');

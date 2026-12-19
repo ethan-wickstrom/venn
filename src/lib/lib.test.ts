@@ -3,7 +3,7 @@ import { decodeSession, encodeSession } from './address.ts';
 import { createBridge, type Transport } from './bridge.ts';
 import { answerTo, namedIn, pastOf, revised, subjectOf } from './commands.ts';
 import { arrowStep, cellsOf, combobox, shown, type Event, type State as Box } from './ui/combobox.ts';
-import { mergeRows } from './page/showing.ts';
+import { mergeRows, showing } from './page/showing.ts';
 import type { Command, FromWorker, Phase, Question, ToWorker, View } from './contract.ts';
 import type { Fact } from './engine/facts.ts';
 import { fold } from './engine/fold.ts';
@@ -14,7 +14,7 @@ import { tableText, toCsv, toTsv } from './export.ts';
 import { scenes, sceneView } from './fixtures/scenes.ts';
 import { createSession, viewOf } from './fixtures/session.ts';
 import { serve, type Session } from './serve.ts';
-import { announcement, consequence, display, inTen, nameHead, phrase } from './words.ts';
+import { announcement, consequence, coverage, display, inTen, nameHead, phrase } from './words.ts';
 
 const every: Command[] = [
 	{ t: 'name', id: 'Q103569', cells: ['Ridley Scott; a: b', '1979'] },
@@ -541,15 +541,32 @@ describe('the export', () => {
 		const view = sceneView(scenes.small!);
 		const { rows } = tableText({ ...view, table: { ...view.table, more: 12 },
 			status: { ...view.status, partial: 'membership', limit: { kind: 'unmatched', articles: 2 } } });
-		expect(rows[0]?.at(-2)).toBe('Omitted: 12 rows; Fit uncertain; Unmatched: 2');
+		expect(rows[0]?.at(-2)).toBe('Omitted: 12 rows; Unmatched: 2; I couldn’t check whether every example fits this list.');
+	});
+	it('drops only the repaired checks from the visible warning and export', () => {
+		const view = sceneView(scenes.picked);
+		const machine = showing();
+		const [running] = machine.step(machine.initial, { t: 'asked', ask: scenes.picked.commands });
+		const [both] = machine.step(running, { t: 'viewed', done: true, view: {
+			...view, status: { ...view.status, partial: 'list', gaps: ['categories', 'facts'] }
+		} });
+		expect(coverage(both.view.status)).toBe('I couldn’t check Wikipedia categories and facts on Wikidata. Some entries may be missing.');
+		const [one] = machine.step(both, { t: 'repaired', view: {
+			...view, status: { ...view.status, partial: 'list', gaps: ['categories'] }
+		} });
+		expect(coverage(one.view.status)).toBe('I couldn’t check Wikipedia categories. Some entries may be missing.');
+		expect(tableText(one.view).rows[0]?.at(-2)).toBe(coverage(one.view.status));
+		const [done] = machine.step(one, { t: 'repaired', view });
+		expect(coverage(done.view.status)).toBe('');
+		expect(tableText(done.view).header).not.toContain('List status');
 	});
 	it.each([false, true])('keeps uncertainty with each exported row (sources: %s)', (links) => {
 		const view = sceneView(scenes.asking!);
-		const { header, rows } = tableText({ ...view, status: { ...view.status, partial: 'list' } }, links);
+		const { header, rows } = tableText({ ...view, status: { ...view.status, partial: 'list', gaps: ['categories'] } }, links);
 		expect(header.at(-2)).toBe('List status');
-		expect(rows.every((r) => r.length === header.length && r.at(-2) === 'Gaps possible')).toBe(true);
+		expect(rows.every((r) => r.length === header.length && r.at(-2) === 'I couldn’t check Wikipedia categories. Some entries may be missing.')).toBe(true);
 		expect(rows[2]?.at(-3)).toBe('Likely matches');
-		for (const encode of [toCsv, toTsv]) expect(encode(header, rows).match(/Gaps possible/g)).toHaveLength(rows.length);
+		for (const encode of [toCsv, toTsv]) expect(encode(header, rows).match(/Wikipedia categories/g)).toHaveLength(rows.length);
 	});
 });
 

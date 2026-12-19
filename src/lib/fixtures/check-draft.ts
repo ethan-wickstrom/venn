@@ -34,7 +34,7 @@ export async function download() {
 
 export async function checkExports(page: Page) {
 	const picked = sceneView(scenes.picked);
-	page.start({ t: 'scene', commands: scenes.picked.commands, labels: {}, view: { ...picked, status: { ...picked.status, partial: 'list' } } });
+	page.start({ t: 'scene', commands: scenes.picked.commands, labels: {}, view: { ...picked, status: { ...picked.status, partial: 'list', gaps: ['categories'] } } });
 	await until(() => visible('.warning') && visible('.exports button'), 'Partial picked table');
 	await verifyFilmExports(true);
 }
@@ -56,7 +56,7 @@ export async function verifyFilmExports(partial: boolean) {
 		for (const [index, row] of picked.table.rows.entries()) {
 			const values = row.cells.flatMap((cell) => linked ? [cell.text, cell.url ?? ''] : [cell.text]);
 			const group = row.zone === 'yours' ? 'On your list' : partial ? 'Likely matches' : 'Sure';
-			const expected = [row.label, ...values, group, ...(partial ? ['Gaps possible'] : []), `https://www.wikidata.org/wiki/${row.id}`];
+			const expected = [row.label, ...values, group, ...(partial ? ['I couldn’t check Wikipedia categories. Some entries may be missing.'] : []), `https://www.wikidata.org/wiki/${row.id}`];
 			if (lines[index + 1]?.join('\t') !== expected.join('\t')) throw new Error(`Wrong clipboard row: ${row.label}`);
 		}
 		// No cells in this recording require CSV quoting.

@@ -1,3 +1,4 @@
+import type { GapKind } from '../contract.ts';
 import { chunk, groupsOf, idOf, keyOf, order, where, wd, yearOf } from './facts.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
 import { empty, setBit } from './bits.ts';
@@ -38,7 +39,7 @@ export interface Members { members: string[][]; fame: Map<string, number> }
  * A part of what a read was asked for that no service answered, though asking again might bring it: `what` it is, and
  * the things, values, facts or titles it is `of`.
  */
-export interface Gap { what: 'looks' | 'categories' | 'ancestors' | 'counts' | 'rules' | 'members' | 'facts' | 'fame'; of: string[] }
+export interface Gap { what: GapKind; of: string[] }
 /** What a read brought, and what it could not bring. */
 export interface Brought<T> { got: T; gaps: Gap[] }
 export interface Tested { bits: Map<Fact, Bits>; span: Map<Fact, [number, number]>; failed: Set<Fact> }

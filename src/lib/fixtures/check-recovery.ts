@@ -84,7 +84,7 @@ export async function checkRecovery(page: Page, outcome: 'partial' | 'recovered'
 		const rows = [['Regular moon', 'Group', ...(partial ? ['List status'] : []), 'Wikidata item']];
 		const moons = { Io: 'Q3123', Europa: 'Q3143', Ganymede: 'Q3169', Callisto: 'Q3134' };
 		for (const [i, [label, id]] of Object.entries(moons).entries()) {
-			rows.push([label, i < 2 ? 'On your list' : partial ? 'Likely matches' : 'Sure', ...(partial ? ['Gaps possible'] : []), `https://www.wikidata.org/wiki/${id}`]);
+			rows.push([label, i < 2 ? 'On your list' : partial ? 'Likely matches' : 'Sure', ...(partial ? ['I couldn’t check Wikipedia list criteria. Some entries may be missing.'] : []), `https://www.wikidata.org/wiki/${id}`]);
 		}
 		check(tsv === rows.map((row) => row.join('\t')).join('\n'), `Wrong clipboard: ${tsv}`);
 		check(csv === rows.map((row) => row.join(',')).join('\r\n'), `Wrong CSV: ${csv}`);
