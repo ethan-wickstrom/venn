@@ -1824,6 +1824,486 @@
 			}
 		}
 	},
+	"GET https://www.wikidata.org/w/api.php?action=wbgetentities&ids=P1096%7CP1215%7CP138%7CP1889%7CP2045%7CP2046%7CP2054%7CP2067%7CP2076%7CP2120%7CP2146%7CP2233%7CP2243%7CP2244%7CP3938%7CP397%7CP4501%7CP527%7CP575%7CP61%7CP7015&props=labels&languages=en%7Cmul&format=json&formatversion=2&origin=*&maxlag=5": {
+		"status": 200,
+		"body": {
+			"entities": {
+				"P1096": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P1096",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "orbital eccentricity"
+						}
+					}
+				},
+				"P1215": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P1215",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "apparent magnitude"
+						}
+					}
+				},
+				"P138": {
+					"type": "property",
+					"datatype": "wikibase-item",
+					"id": "P138",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "named after"
+						}
+					}
+				},
+				"P1889": {
+					"type": "property",
+					"datatype": "wikibase-item",
+					"id": "P1889",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "different from"
+						}
+					}
+				},
+				"P2045": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2045",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "orbital inclination"
+						}
+					}
+				},
+				"P2046": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2046",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "area"
+						}
+					}
+				},
+				"P2054": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2054",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "density"
+						}
+					}
+				},
+				"P2067": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2067",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "mass"
+						}
+					}
+				},
+				"P2076": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2076",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "temperature"
+						}
+					}
+				},
+				"P2120": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2120",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "radius"
+						},
+						"mul": {
+							"language": "mul",
+							"value": "radius"
+						}
+					}
+				},
+				"P2146": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2146",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "orbital period"
+						}
+					}
+				},
+				"P2233": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2233",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "semi-major axis of an orbit"
+						}
+					}
+				},
+				"P2243": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2243",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "apoapsis"
+						}
+					}
+				},
+				"P2244": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2244",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "periapsis"
+						}
+					}
+				},
+				"P3938": {
+					"type": "property",
+					"datatype": "wikibase-item",
+					"id": "P3938",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "named by"
+						}
+					}
+				},
+				"P397": {
+					"type": "property",
+					"datatype": "wikibase-item",
+					"id": "P397",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "parent astronomical body"
+						}
+					}
+				},
+				"P4501": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P4501",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "albedo"
+						}
+					}
+				},
+				"P527": {
+					"type": "property",
+					"datatype": "wikibase-item",
+					"id": "P527",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "has part(s)"
+						}
+					}
+				},
+				"P575": {
+					"type": "property",
+					"datatype": "time",
+					"id": "P575",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "time of discovery or invention"
+						}
+					}
+				},
+				"P61": {
+					"type": "property",
+					"datatype": "wikibase-item",
+					"id": "P61",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "discoverer or inventor"
+						}
+					}
+				},
+				"P7015": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P7015",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "surface gravity"
+						}
+					}
+				}
+			},
+			"success": 1
+		}
+	},
+	"GET https://www.wikidata.org/w/api.php?action=wbgetentities&ids=P1096%7CP1215%7CP138%7CP1889%7CP2045%7CP2046%7CP2054%7CP2067%7CP2076%7CP2120%7CP2146%7CP2233%7CP2243%7CP2244%7CP4501%7CP575%7CP7015&props=labels&languages=en%7Cmul&format=json&formatversion=2&origin=*&maxlag=5": {
+		"status": 200,
+		"body": {
+			"entities": {
+				"P1096": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P1096",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "orbital eccentricity"
+						}
+					}
+				},
+				"P1215": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P1215",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "apparent magnitude"
+						}
+					}
+				},
+				"P138": {
+					"type": "property",
+					"datatype": "wikibase-item",
+					"id": "P138",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "named after"
+						}
+					}
+				},
+				"P1889": {
+					"type": "property",
+					"datatype": "wikibase-item",
+					"id": "P1889",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "different from"
+						}
+					}
+				},
+				"P2045": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2045",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "orbital inclination"
+						}
+					}
+				},
+				"P2046": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2046",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "area"
+						}
+					}
+				},
+				"P2054": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2054",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "density"
+						}
+					}
+				},
+				"P2067": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2067",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "mass"
+						}
+					}
+				},
+				"P2076": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2076",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "temperature"
+						}
+					}
+				},
+				"P2120": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2120",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "radius"
+						},
+						"mul": {
+							"language": "mul",
+							"value": "radius"
+						}
+					}
+				},
+				"P2146": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2146",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "orbital period"
+						}
+					}
+				},
+				"P2233": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2233",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "semi-major axis of an orbit"
+						}
+					}
+				},
+				"P2243": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2243",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "apoapsis"
+						}
+					}
+				},
+				"P2244": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2244",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "periapsis"
+						}
+					}
+				},
+				"P4501": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P4501",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "albedo"
+						}
+					}
+				},
+				"P575": {
+					"type": "property",
+					"datatype": "time",
+					"id": "P575",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "time of discovery or invention"
+						}
+					}
+				},
+				"P7015": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P7015",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "surface gravity"
+						}
+					}
+				}
+			},
+			"success": 1
+		}
+	},
+	"GET https://www.wikidata.org/w/api.php?action=wbgetentities&ids=P2583&props=labels&languages=en%7Cmul&format=json&formatversion=2&origin=*&maxlag=5": {
+		"status": 200,
+		"body": {
+			"entities": {
+				"P2583": {
+					"type": "property",
+					"datatype": "quantity",
+					"id": "P2583",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "distance from Earth"
+						}
+					}
+				}
+			},
+			"success": 1
+		}
+	},
+	"GET https://www.wikidata.org/w/api.php?action=wbgetentities&ids=P65&props=labels&languages=en%7Cmul&format=json&formatversion=2&origin=*&maxlag=5": {
+		"status": 200,
+		"body": {
+			"entities": {
+				"P65": {
+					"type": "property",
+					"datatype": "wikibase-item",
+					"id": "P65",
+					"labels": {
+						"en": {
+							"language": "en",
+							"value": "site of astronomical discovery"
+						}
+					}
+				}
+			},
+			"success": 1
+		}
+	},
 	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT (COUNT(DISTINCT ?p) AS ?n) WHERE { VALUES ?e { wd:Q3123 wd:Q3143 } ?e ?p ?o . FILTER(STRSTARTS(STR(?p), \"http://www.wikidata.org/prop/direct/\")) }": {
 		"status": 200,
 		"body": {
@@ -3341,7 +3821,7 @@
 			"rows": []
 		}
 	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { wd:Q3123 wd:Q3143 wd:Q3169 wd:Q3134 wd:Q16755 wd:Q16757 wd:Q3257 wd:Q16765 wd:Q3203 wd:Q16841 wd:Q16837 wd:Q16829 wd:Q16865 wd:Q17425 wd:Q16863 } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (wikibase:WikibaseItem, wikibase:Time, wikibase:Quantity)) } GROUP BY ?p ?type HAVING (SUM(IF(sameTerm(?x, ?v), 0, 1)) > 0)": {
+	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { wd:Q3123 wd:Q3143 wd:Q3169 wd:Q3134 wd:Q16755 wd:Q16757 wd:Q3257 wd:Q16765 wd:Q3203 wd:Q16841 wd:Q16837 wd:Q16829 wd:Q16865 wd:Q17425 wd:Q16863 } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (wikibase:WikibaseItem, wikibase:Time, wikibase:Quantity)) } GROUP BY ?p ?type HAVING (SUM(IF(isIRI(?v) && ?x = ?v, 0, 1)) > 0)": {
 		"status": 200,
 		"body": {
 			"vars": [
@@ -3369,6 +3849,11 @@
 					"http://www.wikidata.org/entity/P361",
 					"http://wikiba.se/ontology#WikibaseItem",
 					"9"
+				],
+				[
+					"http://www.wikidata.org/entity/P366",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"2"
 				],
 				[
 					"http://www.wikidata.org/entity/P397",
@@ -3404,6 +3889,11 @@
 					"http://www.wikidata.org/entity/P1424",
 					"http://wikiba.se/ontology#WikibaseItem",
 					"6"
+				],
+				[
+					"http://www.wikidata.org/entity/P1889",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"7"
 				],
 				[
 					"http://www.wikidata.org/entity/P2045",
@@ -3481,11 +3971,6 @@
 					"4"
 				],
 				[
-					"http://www.wikidata.org/entity/P6104",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"2"
-				],
-				[
 					"http://www.wikidata.org/entity/P7015",
 					"http://wikiba.se/ontology#Quantity",
 					"7"
@@ -3496,14 +3981,9 @@
 					"2"
 				],
 				[
-					"http://www.wikidata.org/entity/P366",
+					"http://www.wikidata.org/entity/P6104",
 					"http://wikiba.se/ontology#WikibaseItem",
 					"2"
-				],
-				[
-					"http://www.wikidata.org/entity/P1889",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"7"
 				],
 				[
 					"http://www.wikidata.org/entity/P65",
@@ -3521,6 +4001,11 @@
 					"1"
 				],
 				[
+					"http://www.wikidata.org/entity/P1457",
+					"http://wikiba.se/ontology#Quantity",
+					"3"
+				],
+				[
 					"http://www.wikidata.org/entity/P1343",
 					"http://wikiba.se/ontology#WikibaseItem",
 					"2"
@@ -3529,11 +4014,6 @@
 					"http://www.wikidata.org/entity/P2069",
 					"http://wikiba.se/ontology#Quantity",
 					"1"
-				],
-				[
-					"http://www.wikidata.org/entity/P1457",
-					"http://wikiba.se/ontology#Quantity",
-					"3"
 				],
 				[
 					"http://www.wikidata.org/entity/P2213",
@@ -3553,7 +4033,7 @@
 			]
 		}
 	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { wd:Q3123 wd:Q3143 wd:Q3169 wd:Q3134 } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (wikibase:WikibaseItem, wikibase:Time, wikibase:Quantity)) } GROUP BY ?p ?type HAVING (SUM(IF(sameTerm(?x, ?v), 0, 1)) > 0)": {
+	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { wd:Q3123 wd:Q3143 wd:Q3169 wd:Q3134 } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (wikibase:WikibaseItem, wikibase:Time, wikibase:Quantity)) } GROUP BY ?p ?type HAVING (SUM(IF(isIRI(?v) && ?x = ?v, 0, 1)) > 0)": {
 		"status": 200,
 		"body": {
 			"vars": [
@@ -3562,91 +4042,6 @@
 				"n"
 			],
 			"rows": [
-				[
-					"http://www.wikidata.org/entity/P31",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P61",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P138",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P361",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P397",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P527",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P575",
-					"http://wikiba.se/ontology#Time",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P910",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P1096",
-					"http://wikiba.se/ontology#Quantity",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P1215",
-					"http://wikiba.se/ontology#Quantity",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P1424",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P2045",
-					"http://wikiba.se/ontology#Quantity",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P2046",
-					"http://wikiba.se/ontology#Quantity",
-					"3"
-				],
-				[
-					"http://www.wikidata.org/entity/P2054",
-					"http://wikiba.se/ontology#Quantity",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P2067",
-					"http://wikiba.se/ontology#Quantity",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P2076",
-					"http://wikiba.se/ontology#Quantity",
-					"4"
-				],
-				[
-					"http://www.wikidata.org/entity/P2120",
-					"http://wikiba.se/ontology#Quantity",
-					"4"
-				],
 				[
 					"http://www.wikidata.org/entity/P2146",
 					"http://wikiba.se/ontology#Quantity",
@@ -3693,11 +4088,6 @@
 					"4"
 				],
 				[
-					"http://www.wikidata.org/entity/P6104",
-					"http://wikiba.se/ontology#WikibaseItem",
-					"2"
-				],
-				[
 					"http://www.wikidata.org/entity/P7015",
 					"http://wikiba.se/ontology#Quantity",
 					"4"
@@ -3708,9 +4098,24 @@
 					"2"
 				],
 				[
-					"http://www.wikidata.org/entity/P65",
+					"http://www.wikidata.org/entity/P31",
 					"http://wikiba.se/ontology#WikibaseItem",
-					"1"
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P61",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P138",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P361",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"4"
 				],
 				[
 					"http://www.wikidata.org/entity/P366",
@@ -3718,9 +4123,39 @@
 					"2"
 				],
 				[
-					"http://www.wikidata.org/entity/P1552",
+					"http://www.wikidata.org/entity/P397",
 					"http://wikiba.se/ontology#WikibaseItem",
-					"1"
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P527",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P575",
+					"http://wikiba.se/ontology#Time",
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P910",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P1096",
+					"http://wikiba.se/ontology#Quantity",
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P1215",
+					"http://wikiba.se/ontology#Quantity",
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P1424",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"4"
 				],
 				[
 					"http://www.wikidata.org/entity/P1889",
@@ -3728,9 +4163,39 @@
 					"3"
 				],
 				[
-					"http://www.wikidata.org/entity/P2633",
+					"http://www.wikidata.org/entity/P2045",
+					"http://wikiba.se/ontology#Quantity",
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P2046",
+					"http://wikiba.se/ontology#Quantity",
+					"3"
+				],
+				[
+					"http://www.wikidata.org/entity/P2054",
+					"http://wikiba.se/ontology#Quantity",
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P2067",
+					"http://wikiba.se/ontology#Quantity",
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P2076",
+					"http://wikiba.se/ontology#Quantity",
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P2120",
+					"http://wikiba.se/ontology#Quantity",
+					"4"
+				],
+				[
+					"http://www.wikidata.org/entity/P6104",
 					"http://wikiba.se/ontology#WikibaseItem",
-					"1"
+					"2"
 				],
 				[
 					"http://www.wikidata.org/entity/P1343",
@@ -3740,6 +4205,21 @@
 				[
 					"http://www.wikidata.org/entity/P2069",
 					"http://wikiba.se/ontology#Quantity",
+					"1"
+				],
+				[
+					"http://www.wikidata.org/entity/P65",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"1"
+				],
+				[
+					"http://www.wikidata.org/entity/P1552",
+					"http://wikiba.se/ontology#WikibaseItem",
+					"1"
+				],
+				[
+					"http://www.wikidata.org/entity/P2633",
+					"http://wikiba.se/ontology#WikibaseItem",
 					"1"
 				]
 			]
@@ -5491,7 +5971,7 @@
 			]
 		}
 	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P1096 wd:P1215 wd:P138 wd:P1889 wd:P2045 wd:P2046 wd:P2054 wd:P2067 wd:P2076 wd:P2120 wd:P2146 wd:P2233 wd:P2243 wd:P2244 wd:P31 wd:P361 wd:P3938 wd:P397 wd:P4501 wd:P527 wd:P575 wd:P61 wd:P7015 wd:Q1 wd:Q107643667 wd:Q1086783 wd:Q116006705 wd:Q116006729 wd:Q116039614 wd:Q116039615 wd:Q116619784 wd:Q116649064 wd:Q116674363 wd:Q116674430 wd:Q116674440 wd:Q116674485 wd:Q116674524 wd:Q116693123 wd:Q116959689 wd:Q116959743 wd:Q116959815 wd:Q135037469 wd:Q136044061 wd:Q1458738 wd:Q1458744 wd:Q16755 wd:Q16757 wd:Q16765 wd:Q16829 wd:Q16837 wd:Q16841 wd:Q16863 wd:Q16865 wd:Q16870 wd:Q16884 wd:Q16885 wd:Q16886 wd:Q16898 wd:Q16904 wd:Q16913 wd:Q16936 wd:Q16942 wd:Q16946 wd:Q16949 wd:Q16956 wd:Q16960 wd:Q16968 wd:Q16974 wd:Q17002 wd:Q17011 wd:Q17035 wd:Q17068 wd:Q17077 wd:Q17091 wd:Q17109 wd:Q17111 wd:Q17396 wd:Q17406 wd:Q17414 wd:Q17420 wd:Q17421 wd:Q17425 wd:Q17426 wd:Q17429 wd:Q17432 wd:Q17433 wd:Q17436 wd:Q17439 wd:Q17446 wd:Q17448 wd:Q175760 wd:Q17863945 wd:Q18424563 wd:Q190536 wd:Q193853 wd:Q204283 wd:Q207884 wd:Q213982 wd:Q213994 wd:Q214002 wd:Q214005 wd:Q214296 wd:Q216069 wd:Q216086 wd:Q216770 wd:Q216992 wd:Q221392 wd:Q24469 wd:Q30110317 wd:Q30137638 wd:Q307 wd:Q3134 wd:Q3169 wd:Q319 wd:Q3203 wd:Q3257 wd:Q55594346 wd:Q55594492 wd:Q55594494 wd:Q55594498 wd:Q55598485 wd:Q55598488 wd:Q55598490 wd:Q55598492 wd:Q55598494 wd:Q55598496 wd:Q61702557 wd:Q765688 wd:Q76684 wd:Q934499 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
+	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P31 wd:P361 wd:P3938 wd:P397 wd:P527 wd:P61 wd:Q1 wd:Q1086783 wd:Q175760 wd:Q17863945 wd:Q18424563 wd:Q221392 wd:Q24469 wd:Q307 wd:Q319 wd:Q3203 wd:Q61702557 wd:Q76684 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
 		"status": 200,
 		"body": {
 			"vars": [
@@ -5504,6 +5984,33 @@
 				"editions"
 			],
 			"rows": [
+				[
+					"http://www.wikidata.org/entity/P31",
+					"instance of",
+					null,
+					null,
+					"type to which this subject corresponds/belongs. Different from P279 (subclass of); for example: K2 is an instance of mountain; volcano is a subclass of mountain",
+					null,
+					null
+				],
+				[
+					"http://www.wikidata.org/entity/P61",
+					"discoverer or inventor",
+					null,
+					null,
+					"subject who discovered, first described, invented, or developed this discovery or invention or scientific hypothesis or theory",
+					null,
+					null
+				],
+				[
+					"http://www.wikidata.org/entity/Q1",
+					"universe",
+					null,
+					"Universe",
+					"totality consisting of space, time, matter and energy",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/NASA-HS201427a-HubbleUltraDeepField2014-20140603.jpg",
+					"242"
+				],
 				[
 					"http://www.wikidata.org/entity/P361",
 					"part of",
@@ -5532,132 +6039,6 @@
 					null
 				],
 				[
-					"http://www.wikidata.org/entity/P575",
-					"time of discovery or invention",
-					null,
-					null,
-					"date or point in time when the item was discovered or invented",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P1096",
-					"orbital eccentricity",
-					null,
-					null,
-					"amount of the deviation of an orbit from a perfect circle",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P1215",
-					"apparent magnitude",
-					null,
-					null,
-					"measurement of the brightness of an astronomic object, as seen from the Earth",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P1889",
-					"different from",
-					null,
-					null,
-					"item that is different from another item, with which it may be confused",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2045",
-					"orbital inclination",
-					null,
-					null,
-					"orbital inclination of a stable orbit",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2046",
-					"area",
-					null,
-					null,
-					"area occupied by an object",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2054",
-					"density",
-					null,
-					null,
-					"density of a substance with phase of matter and temperature as qualifiers",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2067",
-					"mass",
-					null,
-					null,
-					"mass (in colloquial usage also known as weight) of the item",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2076",
-					"temperature",
-					null,
-					null,
-					"qualifier to indicate at what temperature something took place",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2120",
-					"radius",
-					"radius",
-					null,
-					"distance between the center and the surface of a circle or sphere",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2146",
-					"orbital period",
-					null,
-					null,
-					"the time taken for a given astronomic object to make one complete orbit about another object",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2233",
-					"semi-major axis of an orbit",
-					null,
-					null,
-					"semi-major axis of a stable orbit (Astronomy)",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2243",
-					"apoapsis",
-					null,
-					null,
-					"distance, at which a celestial body is the farthest to the object it orbits",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2244",
-					"periapsis",
-					null,
-					null,
-					"distance, at which a celestial body is the closest to the object it orbits",
-					null,
-					null
-				],
-				[
 					"http://www.wikidata.org/entity/P3938",
 					"named by",
 					null,
@@ -5667,20 +6048,295 @@
 					null
 				],
 				[
-					"http://www.wikidata.org/entity/P4501",
-					"albedo",
+					"http://www.wikidata.org/entity/Q307",
+					"Galileo Galilei",
+					"Galileo Galilei",
+					"Galileo Galilei",
+					"Italian polymath (1564–1642)",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Galileo.arp.300pix.jpg",
+					"271"
+				],
+				[
+					"http://www.wikidata.org/entity/Q319",
+					"Jupiter",
+					null,
+					"Jupiter",
+					"fifth planet in the Solar System and largest among all; gaseous giant mainly composed of hydrogen and helium",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Jupiter%20OPAL%202024.png",
+					"271"
+				],
+				[
+					"http://www.wikidata.org/entity/Q3203",
+					"Galilean moons",
+					null,
+					"Galilean moons",
+					"four largest moons of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Jupiter%20and%20the%20Galilean%20Satellites.jpg",
+					"71"
+				],
+				[
+					"http://www.wikidata.org/entity/Q24469",
+					"Gould Belt",
+					null,
+					"Gould Belt",
+					"partial ring of stars in the Milky Way galaxy",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Infrared%20Image%20of%20Dark%20Cloud%20in%20Aquila.jpg",
+					"36"
+				],
+				[
+					"http://www.wikidata.org/entity/Q76684",
+					"Simon Marius",
+					null,
+					"Simon Marius",
+					"German astronomer (1573–1624)",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Simon%20Marius.jpg",
+					"48"
+				],
+				[
+					"http://www.wikidata.org/entity/Q175760",
+					"Virgo Supercluster",
+					null,
+					"Virgo Supercluster",
+					"formerly defined galactic supercluster containing the Virgo Cluster and the Local Group",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Superc%C3%BAmulo%20de%20Virgo.jpg",
+					"45"
+				],
+				[
+					"http://www.wikidata.org/entity/Q221392",
+					"observable universe",
+					null,
+					"Observable universe",
+					"spherical region of the Universe comprising all matter that can be observed from Earth at the present time",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Observable%20universe%20logarithmic%20illustration.png",
+					"67"
+				],
+				[
+					"http://www.wikidata.org/entity/Q1086783",
+					"regular moon",
+					null,
+					"Regular moon",
+					"natural satellite following a relatively close and prograde orbit with little orbital inclination or eccentricity",
+					null,
+					"19"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17863945",
+					"Laniakea Supercluster",
+					null,
+					"Laniakea Supercluster",
+					"supercluster containing the Milky Way and approximately 100,000 other nearby galaxies",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Observable%20universe%20r2.jpg",
+					"59"
+				],
+				[
+					"http://www.wikidata.org/entity/Q18424563",
+					"Milky Way subgroup",
 					null,
 					null,
-					"ratio of reflected radiation to incident radiation",
+					"galaxy cluster of the Local Group",
+					null,
+					"5"
+				],
+				[
+					"http://www.wikidata.org/entity/Q61702557",
+					"moon of Jupiter",
+					null,
+					"Moon of Jupiter",
+					"natural satellite orbiting Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Jupitermoonsdiagram.png",
+					"2"
+				]
+			]
+		}
+	},
+	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P31 wd:P361 wd:P397 wd:P527 wd:P61 wd:Q1 wd:Q1086783 wd:Q175760 wd:Q17863945 wd:Q18424563 wd:Q221392 wd:Q24469 wd:Q24571 wd:Q307 wd:Q319 wd:Q3203 wd:Q61702557 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
+		"status": 200,
+		"body": {
+			"vars": [
+				"x",
+				"english",
+				"every",
+				"article",
+				"about",
+				"picture",
+				"editions"
+			],
+			"rows": [
+				[
+					"http://www.wikidata.org/entity/P31",
+					"instance of",
+					null,
+					null,
+					"type to which this subject corresponds/belongs. Different from P279 (subclass of); for example: K2 is an instance of mountain; volcano is a subclass of mountain",
 					null,
 					null
 				],
 				[
-					"http://www.wikidata.org/entity/P7015",
-					"surface gravity",
+					"http://www.wikidata.org/entity/P61",
+					"discoverer or inventor",
 					null,
 					null,
-					"gravitational acceleration experienced at the equator of an astronomical body surface",
+					"subject who discovered, first described, invented, or developed this discovery or invention or scientific hypothesis or theory",
+					null,
+					null
+				],
+				[
+					"http://www.wikidata.org/entity/Q1",
+					"universe",
+					null,
+					"Universe",
+					"totality consisting of space, time, matter and energy",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/NASA-HS201427a-HubbleUltraDeepField2014-20140603.jpg",
+					"242"
+				],
+				[
+					"http://www.wikidata.org/entity/P361",
+					"part of",
+					null,
+					null,
+					"object of which the subject is a part (as directly as possible); inverse property of \"has part\" (P527, see also \"has parts of the class\" (P2670))",
+					null,
+					null
+				],
+				[
+					"http://www.wikidata.org/entity/P397",
+					"parent astronomical body",
+					null,
+					null,
+					"major astronomical body the item belongs to",
+					null,
+					null
+				],
+				[
+					"http://www.wikidata.org/entity/P527",
+					"has part(s)",
+					null,
+					null,
+					"part of this subject; inverse property of \"part of\" (P361). See also \"has parts of the class\" (P2670).",
+					null,
+					null
+				],
+				[
+					"http://www.wikidata.org/entity/Q307",
+					"Galileo Galilei",
+					"Galileo Galilei",
+					"Galileo Galilei",
+					"Italian polymath (1564–1642)",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Galileo.arp.300pix.jpg",
+					"271"
+				],
+				[
+					"http://www.wikidata.org/entity/Q319",
+					"Jupiter",
+					null,
+					"Jupiter",
+					"fifth planet in the Solar System and largest among all; gaseous giant mainly composed of hydrogen and helium",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Jupiter%20OPAL%202024.png",
+					"271"
+				],
+				[
+					"http://www.wikidata.org/entity/Q3203",
+					"Galilean moons",
+					null,
+					"Galilean moons",
+					"four largest moons of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Jupiter%20and%20the%20Galilean%20Satellites.jpg",
+					"71"
+				],
+				[
+					"http://www.wikidata.org/entity/Q24469",
+					"Gould Belt",
+					null,
+					"Gould Belt",
+					"partial ring of stars in the Milky Way galaxy",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Infrared%20Image%20of%20Dark%20Cloud%20in%20Aquila.jpg",
+					"36"
+				],
+				[
+					"http://www.wikidata.org/entity/Q24571",
+					"Pisces–Cetus Supercluster Complex",
+					null,
+					"Pisces–Cetus Supercluster Complex",
+					"a galaxy filament: largest known structures in universe: massive, thread-like formations",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Nearsc.gif",
+					"23"
+				],
+				[
+					"http://www.wikidata.org/entity/Q175760",
+					"Virgo Supercluster",
+					null,
+					"Virgo Supercluster",
+					"formerly defined galactic supercluster containing the Virgo Cluster and the Local Group",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Superc%C3%BAmulo%20de%20Virgo.jpg",
+					"45"
+				],
+				[
+					"http://www.wikidata.org/entity/Q221392",
+					"observable universe",
+					null,
+					"Observable universe",
+					"spherical region of the Universe comprising all matter that can be observed from Earth at the present time",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Observable%20universe%20logarithmic%20illustration.png",
+					"67"
+				],
+				[
+					"http://www.wikidata.org/entity/Q1086783",
+					"regular moon",
+					null,
+					"Regular moon",
+					"natural satellite following a relatively close and prograde orbit with little orbital inclination or eccentricity",
+					null,
+					"19"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17863945",
+					"Laniakea Supercluster",
+					null,
+					"Laniakea Supercluster",
+					"supercluster containing the Milky Way and approximately 100,000 other nearby galaxies",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Observable%20universe%20r2.jpg",
+					"59"
+				],
+				[
+					"http://www.wikidata.org/entity/Q18424563",
+					"Milky Way subgroup",
+					null,
+					null,
+					"galaxy cluster of the Local Group",
+					null,
+					"5"
+				],
+				[
+					"http://www.wikidata.org/entity/Q61702557",
+					"moon of Jupiter",
+					null,
+					"Moon of Jupiter",
+					"natural satellite orbiting Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Jupitermoonsdiagram.png",
+					"2"
+				]
+			]
+		}
+	},
+	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P31 wd:P361 wd:Q1 wd:Q107643667 wd:Q1086783 wd:Q116006705 wd:Q116006729 wd:Q116039614 wd:Q116039615 wd:Q116619784 wd:Q116649064 wd:Q116674363 wd:Q116674430 wd:Q116674440 wd:Q116674485 wd:Q116674524 wd:Q116693123 wd:Q116959689 wd:Q116959743 wd:Q116959815 wd:Q135037469 wd:Q136044061 wd:Q1458738 wd:Q1458744 wd:Q16755 wd:Q16757 wd:Q16765 wd:Q16829 wd:Q16837 wd:Q16841 wd:Q16863 wd:Q16865 wd:Q16870 wd:Q16884 wd:Q16885 wd:Q16886 wd:Q16898 wd:Q16904 wd:Q16913 wd:Q16936 wd:Q16942 wd:Q16946 wd:Q16949 wd:Q16956 wd:Q16960 wd:Q16968 wd:Q16974 wd:Q17002 wd:Q17011 wd:Q17035 wd:Q17068 wd:Q17077 wd:Q17091 wd:Q17109 wd:Q17111 wd:Q17396 wd:Q17406 wd:Q17414 wd:Q17420 wd:Q17421 wd:Q17425 wd:Q17426 wd:Q17429 wd:Q17432 wd:Q17433 wd:Q17436 wd:Q17439 wd:Q17446 wd:Q17448 wd:Q175760 wd:Q17863945 wd:Q18424563 wd:Q190536 wd:Q193853 wd:Q204283 wd:Q207884 wd:Q213982 wd:Q213994 wd:Q214002 wd:Q214005 wd:Q214296 wd:Q216069 wd:Q216086 wd:Q216770 wd:Q216992 wd:Q221392 wd:Q24469 wd:Q30110317 wd:Q30137638 wd:Q307 wd:Q3134 wd:Q3169 wd:Q319 wd:Q3203 wd:Q3257 wd:Q55594346 wd:Q55594492 wd:Q55594494 wd:Q55594498 wd:Q55598485 wd:Q55598488 wd:Q55598490 wd:Q55598492 wd:Q55598494 wd:Q55598496 wd:Q61702557 wd:Q765688 wd:Q76684 wd:Q934499 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
+		"status": 200,
+		"body": {
+			"vars": [
+				"x",
+				"english",
+				"every",
+				"article",
+				"about",
+				"picture",
+				"editions"
+			],
+			"rows": [
+				[
+					"http://www.wikidata.org/entity/P361",
+					"part of",
+					null,
+					null,
+					"object of which the subject is a part (as directly as possible); inverse property of \"has part\" (P527, see also \"has parts of the class\" (P2670))",
 					null,
 					null
 				],
@@ -5917,6 +6573,177 @@
 					"moon of Jupiter",
 					"http://commons.wikimedia.org/wiki/Special:FilePath/Thyone-discovery-CFHT-annotated.gif",
 					"56"
+				],
+				[
+					"http://www.wikidata.org/entity/Q16960",
+					"Ananke",
+					null,
+					"Ananke (moon)",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Anank%C3%A9.jpg",
+					"62"
+				],
+				[
+					"http://www.wikidata.org/entity/Q16968",
+					"Herse",
+					null,
+					"Herse (moon)",
+					"natural satellite of Jupiter",
+					null,
+					"50"
+				],
+				[
+					"http://www.wikidata.org/entity/Q16974",
+					"Aitne",
+					null,
+					"Aitne (moon)",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Aitne-discovery-CFHT-annotated.gif",
+					"54"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17002",
+					"Kale",
+					null,
+					"Kale (moon)",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Kale-discovery-CFHT-annotated.gif",
+					"55"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17011",
+					"Taygete",
+					null,
+					"Taygete (moon)",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Taygete-Jewitt-CFHT-annotated.gif",
+					"53"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17035",
+					"Chaldene",
+					null,
+					"Chaldene",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Chaldene-Jewitt-CFHT-annotated.gif",
+					"55"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17068",
+					"Erinome",
+					null,
+					"Erinome",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Erinome-Jewitt-CFHT-annotated.gif",
+					"54"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17077",
+					"Aoede",
+					null,
+					"Aoede (moon)",
+					"moon of Jupiter",
+					null,
+					"52"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17091",
+					"Kallichore",
+					null,
+					"Kallichore (moon)",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Kallichore%20HST-WFC3%202025-11-30%20annotated%20crop.png",
+					"54"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17109",
+					"Kalyke",
+					null,
+					"Kalyke",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Kalyke-Jewitt-CFHT-annotated.gif",
+					"52"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17111",
+					"Carme",
+					null,
+					"Carme (moon)",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Carm%C3%A9.jpg",
+					"61"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17396",
+					"Callirrhoe",
+					null,
+					"Callirrhoe (moon)",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/S1999j1.jpg",
+					"53"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17406",
+					"Eurydome",
+					null,
+					"Eurydome (moon)",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Eurydome-discovery-CFHT-annotated.gif",
+					"54"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17414",
+					"Pasithee",
+					null,
+					"Pasithee (moon)",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Pasithee-discovery-CFHT-annotated.gif",
+					"54"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17420",
+					"Cyllene",
+					null,
+					"Cyllene (moon)",
+					"moon of Jupiter",
+					null,
+					"53"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17421",
+					"Eukelade",
+					null,
+					"Eukelade",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Eukelade%20s2003j1movie%20arrow.gif",
+					"54"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17425",
+					"Pasiphae",
+					null,
+					"Pasiphae (moon)",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Pasipha%C3%A9.jpg",
+					"63"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17426",
+					"Hegemone",
+					null,
+					"Hegemone (moon)",
+					"moon of Jupiter",
+					null,
+					"51"
+				],
+				[
+					"http://www.wikidata.org/entity/Q17429",
+					"Arche",
+					null,
+					"Arche (moon)",
+					"moon of Jupiter",
+					"http://commons.wikimedia.org/wiki/Special:FilePath/Bigs2002j1barrow.png",
+					"52"
 				],
 				[
 					"http://www.wikidata.org/entity/Q76684",
@@ -6414,24 +7241,6 @@
 					null
 				],
 				[
-					"http://www.wikidata.org/entity/P61",
-					"discoverer or inventor",
-					null,
-					null,
-					"subject who discovered, first described, invented, or developed this discovery or invention or scientific hypothesis or theory",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P138",
-					"named after",
-					null,
-					null,
-					"entity or event that inspired the subject's name, or namesake (in at least one language). Qualifier \"applies to name\" (P5168) can be used to indicate which one",
-					null,
-					null
-				],
-				[
 					"http://www.wikidata.org/entity/Q1",
 					"universe",
 					null,
@@ -6439,177 +7248,6 @@
 					"totality consisting of space, time, matter and energy",
 					"http://commons.wikimedia.org/wiki/Special:FilePath/NASA-HS201427a-HubbleUltraDeepField2014-20140603.jpg",
 					"242"
-				],
-				[
-					"http://www.wikidata.org/entity/Q16960",
-					"Ananke",
-					null,
-					"Ananke (moon)",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Anank%C3%A9.jpg",
-					"62"
-				],
-				[
-					"http://www.wikidata.org/entity/Q16968",
-					"Herse",
-					null,
-					"Herse (moon)",
-					"natural satellite of Jupiter",
-					null,
-					"50"
-				],
-				[
-					"http://www.wikidata.org/entity/Q16974",
-					"Aitne",
-					null,
-					"Aitne (moon)",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Aitne-discovery-CFHT-annotated.gif",
-					"54"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17002",
-					"Kale",
-					null,
-					"Kale (moon)",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Kale-discovery-CFHT-annotated.gif",
-					"55"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17011",
-					"Taygete",
-					null,
-					"Taygete (moon)",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Taygete-Jewitt-CFHT-annotated.gif",
-					"53"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17035",
-					"Chaldene",
-					null,
-					"Chaldene",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Chaldene-Jewitt-CFHT-annotated.gif",
-					"55"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17068",
-					"Erinome",
-					null,
-					"Erinome",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Erinome-Jewitt-CFHT-annotated.gif",
-					"54"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17077",
-					"Aoede",
-					null,
-					"Aoede (moon)",
-					"moon of Jupiter",
-					null,
-					"52"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17091",
-					"Kallichore",
-					null,
-					"Kallichore (moon)",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Kallichore%20HST-WFC3%202025-11-30%20annotated%20crop.png",
-					"54"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17109",
-					"Kalyke",
-					null,
-					"Kalyke",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Kalyke-Jewitt-CFHT-annotated.gif",
-					"52"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17111",
-					"Carme",
-					null,
-					"Carme (moon)",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Carm%C3%A9.jpg",
-					"61"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17396",
-					"Callirrhoe",
-					null,
-					"Callirrhoe (moon)",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/S1999j1.jpg",
-					"53"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17406",
-					"Eurydome",
-					null,
-					"Eurydome (moon)",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Eurydome-discovery-CFHT-annotated.gif",
-					"54"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17414",
-					"Pasithee",
-					null,
-					"Pasithee (moon)",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Pasithee-discovery-CFHT-annotated.gif",
-					"54"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17420",
-					"Cyllene",
-					null,
-					"Cyllene (moon)",
-					"moon of Jupiter",
-					null,
-					"53"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17421",
-					"Eukelade",
-					null,
-					"Eukelade",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Eukelade%20s2003j1movie%20arrow.gif",
-					"54"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17425",
-					"Pasiphae",
-					null,
-					"Pasiphae (moon)",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Pasipha%C3%A9.jpg",
-					"63"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17426",
-					"Hegemone",
-					null,
-					"Hegemone (moon)",
-					"moon of Jupiter",
-					null,
-					"51"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17429",
-					"Arche",
-					null,
-					"Arche (moon)",
-					"moon of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Bigs2002j1barrow.png",
-					"52"
 				],
 				[
 					"http://www.wikidata.org/entity/Q17432",
@@ -6677,522 +7315,6 @@
 			]
 		}
 	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P1096 wd:P1215 wd:P138 wd:P1889 wd:P2045 wd:P2046 wd:P2054 wd:P2067 wd:P2076 wd:P2120 wd:P2146 wd:P2233 wd:P2243 wd:P2244 wd:P4501 wd:P575 wd:P7015 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
-		"status": 200,
-		"body": {
-			"vars": [
-				"x",
-				"english",
-				"every",
-				"article",
-				"about",
-				"picture",
-				"editions"
-			],
-			"rows": [
-				[
-					"http://www.wikidata.org/entity/P138",
-					"named after",
-					null,
-					null,
-					"entity or event that inspired the subject's name, or namesake (in at least one language). Qualifier \"applies to name\" (P5168) can be used to indicate which one",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P575",
-					"time of discovery or invention",
-					null,
-					null,
-					"date or point in time when the item was discovered or invented",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P1096",
-					"orbital eccentricity",
-					null,
-					null,
-					"amount of the deviation of an orbit from a perfect circle",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P1215",
-					"apparent magnitude",
-					null,
-					null,
-					"measurement of the brightness of an astronomic object, as seen from the Earth",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P1889",
-					"different from",
-					null,
-					null,
-					"item that is different from another item, with which it may be confused",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2045",
-					"orbital inclination",
-					null,
-					null,
-					"orbital inclination of a stable orbit",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2046",
-					"area",
-					null,
-					null,
-					"area occupied by an object",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2054",
-					"density",
-					null,
-					null,
-					"density of a substance with phase of matter and temperature as qualifiers",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2067",
-					"mass",
-					null,
-					null,
-					"mass (in colloquial usage also known as weight) of the item",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2076",
-					"temperature",
-					null,
-					null,
-					"qualifier to indicate at what temperature something took place",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2120",
-					"radius",
-					"radius",
-					null,
-					"distance between the center and the surface of a circle or sphere",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2146",
-					"orbital period",
-					null,
-					null,
-					"the time taken for a given astronomic object to make one complete orbit about another object",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2233",
-					"semi-major axis of an orbit",
-					null,
-					null,
-					"semi-major axis of a stable orbit (Astronomy)",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2243",
-					"apoapsis",
-					null,
-					null,
-					"distance, at which a celestial body is the farthest to the object it orbits",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P2244",
-					"periapsis",
-					null,
-					null,
-					"distance, at which a celestial body is the closest to the object it orbits",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P4501",
-					"albedo",
-					null,
-					null,
-					"ratio of reflected radiation to incident radiation",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P7015",
-					"surface gravity",
-					null,
-					null,
-					"gravitational acceleration experienced at the equator of an astronomical body surface",
-					null,
-					null
-				]
-			]
-		}
-	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P31 wd:P361 wd:P3938 wd:P397 wd:P527 wd:P61 wd:Q1 wd:Q1086783 wd:Q175760 wd:Q17863945 wd:Q18424563 wd:Q221392 wd:Q24469 wd:Q307 wd:Q319 wd:Q3203 wd:Q61702557 wd:Q76684 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
-		"status": 200,
-		"body": {
-			"vars": [
-				"x",
-				"english",
-				"every",
-				"article",
-				"about",
-				"picture",
-				"editions"
-			],
-			"rows": [
-				[
-					"http://www.wikidata.org/entity/P31",
-					"instance of",
-					null,
-					null,
-					"type to which this subject corresponds/belongs. Different from P279 (subclass of); for example: K2 is an instance of mountain; volcano is a subclass of mountain",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P61",
-					"discoverer or inventor",
-					null,
-					null,
-					"subject who discovered, first described, invented, or developed this discovery or invention or scientific hypothesis or theory",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/Q1",
-					"universe",
-					null,
-					"Universe",
-					"totality consisting of space, time, matter and energy",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/NASA-HS201427a-HubbleUltraDeepField2014-20140603.jpg",
-					"242"
-				],
-				[
-					"http://www.wikidata.org/entity/P361",
-					"part of",
-					null,
-					null,
-					"object of which the subject is a part (as directly as possible); inverse property of \"has part\" (P527, see also \"has parts of the class\" (P2670))",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P397",
-					"parent astronomical body",
-					null,
-					null,
-					"major astronomical body the item belongs to",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P527",
-					"has part(s)",
-					null,
-					null,
-					"part of this subject; inverse property of \"part of\" (P361). See also \"has parts of the class\" (P2670).",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P3938",
-					"named by",
-					null,
-					null,
-					"person or organisation that coined the name; use as qualifier for P2561 and its subproperties",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/Q307",
-					"Galileo Galilei",
-					"Galileo Galilei",
-					"Galileo Galilei",
-					"Italian polymath (1564–1642)",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Galileo.arp.300pix.jpg",
-					"271"
-				],
-				[
-					"http://www.wikidata.org/entity/Q319",
-					"Jupiter",
-					null,
-					"Jupiter",
-					"fifth planet in the Solar System and largest among all; gaseous giant mainly composed of hydrogen and helium",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Jupiter%20OPAL%202024.png",
-					"271"
-				],
-				[
-					"http://www.wikidata.org/entity/Q3203",
-					"Galilean moons",
-					null,
-					"Galilean moons",
-					"four largest moons of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Jupiter%20and%20the%20Galilean%20Satellites.jpg",
-					"71"
-				],
-				[
-					"http://www.wikidata.org/entity/Q24469",
-					"Gould Belt",
-					null,
-					"Gould Belt",
-					"partial ring of stars in the Milky Way galaxy",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Infrared%20Image%20of%20Dark%20Cloud%20in%20Aquila.jpg",
-					"36"
-				],
-				[
-					"http://www.wikidata.org/entity/Q76684",
-					"Simon Marius",
-					null,
-					"Simon Marius",
-					"German astronomer (1573–1624)",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Simon%20Marius.jpg",
-					"48"
-				],
-				[
-					"http://www.wikidata.org/entity/Q175760",
-					"Virgo Supercluster",
-					null,
-					"Virgo Supercluster",
-					"formerly defined galactic supercluster containing the Virgo Cluster and the Local Group",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Superc%C3%BAmulo%20de%20Virgo.jpg",
-					"45"
-				],
-				[
-					"http://www.wikidata.org/entity/Q221392",
-					"observable universe",
-					null,
-					"Observable universe",
-					"spherical region of the Universe comprising all matter that can be observed from Earth at the present time",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Observable%20universe%20logarithmic%20illustration.png",
-					"67"
-				],
-				[
-					"http://www.wikidata.org/entity/Q1086783",
-					"regular moon",
-					null,
-					"Regular moon",
-					"natural satellite following a relatively close and prograde orbit with little orbital inclination or eccentricity",
-					null,
-					"19"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17863945",
-					"Laniakea Supercluster",
-					null,
-					"Laniakea Supercluster",
-					"supercluster containing the Milky Way and approximately 100,000 other nearby galaxies",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Observable%20universe%20r2.jpg",
-					"59"
-				],
-				[
-					"http://www.wikidata.org/entity/Q18424563",
-					"Milky Way subgroup",
-					null,
-					null,
-					"galaxy cluster of the Local Group",
-					null,
-					"5"
-				],
-				[
-					"http://www.wikidata.org/entity/Q61702557",
-					"moon of Jupiter",
-					null,
-					"Moon of Jupiter",
-					"natural satellite orbiting Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Jupitermoonsdiagram.png",
-					"2"
-				]
-			]
-		}
-	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P31 wd:P361 wd:P397 wd:P527 wd:P61 wd:Q1 wd:Q1086783 wd:Q175760 wd:Q17863945 wd:Q18424563 wd:Q221392 wd:Q24469 wd:Q24571 wd:Q307 wd:Q319 wd:Q3203 wd:Q61702557 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
-		"status": 200,
-		"body": {
-			"vars": [
-				"x",
-				"english",
-				"every",
-				"article",
-				"about",
-				"picture",
-				"editions"
-			],
-			"rows": [
-				[
-					"http://www.wikidata.org/entity/P31",
-					"instance of",
-					null,
-					null,
-					"type to which this subject corresponds/belongs. Different from P279 (subclass of); for example: K2 is an instance of mountain; volcano is a subclass of mountain",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P61",
-					"discoverer or inventor",
-					null,
-					null,
-					"subject who discovered, first described, invented, or developed this discovery or invention or scientific hypothesis or theory",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/Q1",
-					"universe",
-					null,
-					"Universe",
-					"totality consisting of space, time, matter and energy",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/NASA-HS201427a-HubbleUltraDeepField2014-20140603.jpg",
-					"242"
-				],
-				[
-					"http://www.wikidata.org/entity/P361",
-					"part of",
-					null,
-					null,
-					"object of which the subject is a part (as directly as possible); inverse property of \"has part\" (P527, see also \"has parts of the class\" (P2670))",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P397",
-					"parent astronomical body",
-					null,
-					null,
-					"major astronomical body the item belongs to",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/P527",
-					"has part(s)",
-					null,
-					null,
-					"part of this subject; inverse property of \"part of\" (P361). See also \"has parts of the class\" (P2670).",
-					null,
-					null
-				],
-				[
-					"http://www.wikidata.org/entity/Q307",
-					"Galileo Galilei",
-					"Galileo Galilei",
-					"Galileo Galilei",
-					"Italian polymath (1564–1642)",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Galileo.arp.300pix.jpg",
-					"271"
-				],
-				[
-					"http://www.wikidata.org/entity/Q319",
-					"Jupiter",
-					null,
-					"Jupiter",
-					"fifth planet in the Solar System and largest among all; gaseous giant mainly composed of hydrogen and helium",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Jupiter%20OPAL%202024.png",
-					"271"
-				],
-				[
-					"http://www.wikidata.org/entity/Q3203",
-					"Galilean moons",
-					null,
-					"Galilean moons",
-					"four largest moons of Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Jupiter%20and%20the%20Galilean%20Satellites.jpg",
-					"71"
-				],
-				[
-					"http://www.wikidata.org/entity/Q24469",
-					"Gould Belt",
-					null,
-					"Gould Belt",
-					"partial ring of stars in the Milky Way galaxy",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Infrared%20Image%20of%20Dark%20Cloud%20in%20Aquila.jpg",
-					"36"
-				],
-				[
-					"http://www.wikidata.org/entity/Q24571",
-					"Pisces–Cetus Supercluster Complex",
-					null,
-					"Pisces–Cetus Supercluster Complex",
-					"a galaxy filament: largest known structures in universe: massive, thread-like formations",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Nearsc.gif",
-					"23"
-				],
-				[
-					"http://www.wikidata.org/entity/Q175760",
-					"Virgo Supercluster",
-					null,
-					"Virgo Supercluster",
-					"formerly defined galactic supercluster containing the Virgo Cluster and the Local Group",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Superc%C3%BAmulo%20de%20Virgo.jpg",
-					"45"
-				],
-				[
-					"http://www.wikidata.org/entity/Q221392",
-					"observable universe",
-					null,
-					"Observable universe",
-					"spherical region of the Universe comprising all matter that can be observed from Earth at the present time",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Observable%20universe%20logarithmic%20illustration.png",
-					"67"
-				],
-				[
-					"http://www.wikidata.org/entity/Q1086783",
-					"regular moon",
-					null,
-					"Regular moon",
-					"natural satellite following a relatively close and prograde orbit with little orbital inclination or eccentricity",
-					null,
-					"19"
-				],
-				[
-					"http://www.wikidata.org/entity/Q17863945",
-					"Laniakea Supercluster",
-					null,
-					"Laniakea Supercluster",
-					"supercluster containing the Milky Way and approximately 100,000 other nearby galaxies",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Observable%20universe%20r2.jpg",
-					"59"
-				],
-				[
-					"http://www.wikidata.org/entity/Q18424563",
-					"Milky Way subgroup",
-					null,
-					null,
-					"galaxy cluster of the Local Group",
-					null,
-					"5"
-				],
-				[
-					"http://www.wikidata.org/entity/Q61702557",
-					"moon of Jupiter",
-					null,
-					"Moon of Jupiter",
-					"natural satellite orbiting Jupiter",
-					"http://commons.wikimedia.org/wiki/Special:FilePath/Jupitermoonsdiagram.png",
-					"2"
-				]
-			]
-		}
-	},
 	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P3938 wd:Q76684 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
 		"status": 200,
 		"body": {
@@ -7223,31 +7345,6 @@
 					"German astronomer (1573–1624)",
 					"http://commons.wikimedia.org/wiki/Special:FilePath/Simon%20Marius.jpg",
 					"48"
-				]
-			]
-		}
-	},
-	"POST https://query.wikidata.org/sparql\nPREFIX wd: <http://www.wikidata.org/entity/>\nPREFIX wdt: <http://www.wikidata.org/prop/direct/>\nPREFIX p: <http://www.wikidata.org/prop/>\nPREFIX ps: <http://www.wikidata.org/prop/statement/>\nPREFIX pq: <http://www.wikidata.org/prop/qualifier/>\nPREFIX skos: <http://www.w3.org/2004/02/skos/core#>\nPREFIX wikibase: <http://wikiba.se/ontology#>\nPREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>\nPREFIX schema: <http://schema.org/>\nSELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { wd:P65 } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = \"en\") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = \"mul\") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = \"en\") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000": {
-		"status": 200,
-		"body": {
-			"vars": [
-				"x",
-				"english",
-				"every",
-				"article",
-				"about",
-				"picture",
-				"editions"
-			],
-			"rows": [
-				[
-					"http://www.wikidata.org/entity/P65",
-					"site of astronomical discovery",
-					null,
-					null,
-					"the place where an astronomical object was discovered (observatory, satellite)",
-					null,
-					null
 				]
 			]
 		}

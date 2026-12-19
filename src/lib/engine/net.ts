@@ -55,6 +55,19 @@ export interface ClientOptions {
 
 export function createClient({ fetch, wait }: Platform, { endpoints, headers = {}, parallel = 4, onSlow = () => {} }: ClientOptions) {
 	const memo = new Map<string, Promise<unknown>>();
+	// A rate limit applies to the host, including queued work, not just the query that hit it.
+	const cooling = new Map<string, Promise<void>>();
+	function pause(url: string, response: Response, minimum = 1000) {
+		const host = new URL(url).host;
+		const value = response.headers?.get('retry-after');
+		const ms = value && !/^\d+$/.test(value) ? Date.parse(value) - Date.now() : Number(value) * 1000;
+		const delay = Math.max(minimum, ms || 0);
+		const gate = Promise.all([cooling.get(host), wait(delay)]).then(() => {
+			if (cooling.get(host) === gate) cooling.delete(host);
+		});
+		cooling.set(host, gate);
+		return { gate, delay };
+	}
 	let active = 0;
 	const waiting: (() => void)[] = [];
 	const slot = async <T>(job: () => Promise<T>): Promise<T> => {
@@ -69,7 +82,8 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 		const answer = slot(async (): Promise<Row[] | Error> => {
 			let lastError: Error | null = null;
 			for (const endpoint of endpoints) {
-				for (let attempt = 0; attempt < 5; attempt++) {
+				for (let attempt = 0; attempt < 2; attempt++) {
+					if (cooling.has(new URL(endpoint).host)) break;
 					try {
 						const r = await fetch(endpoint, {
 							method: 'POST',
@@ -78,8 +92,9 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 							signal: AbortSignal.timeout(limitMs),
 						});
 						if (r.status === 429 || r.status === 503) {
-							const asked = Number(r.headers?.get?.('retry-after'));
-							await wait(asked > 0 && asked <= 20 ? asked * 1000 : 400 * 2 ** attempt);
+							const { gate, delay } = pause(endpoint, r);
+							if (attempt || delay > limitMs) break;
+							await gate;
 							continue;
 						}
 						if (!r.ok) { lastError = new Error(`${new URL(endpoint).host} answered ${r.status}`); break; }
@@ -111,9 +126,11 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 
 	// Interactive requests must not queue behind inference or its retry delays.
 	function search<T>(url: string, parse: Parser<T>): Promise<T | Error> {
+		if (cooling.has(new URL(url).host)) return Promise.resolve(new Error('Search paused'));
 		return Effect.runPromise(Effect.tryPromise({
 			try: async (signal) => {
 				const response = await fetch(url, { headers, signal });
+				if (response.status === 429 || response.status === 503) pause(url, response);
 				if (!response.ok) return new Error(`${new URL(url).host} answered ${response.status}`);
 				const body: unknown = await response.json();
 				if (body && typeof body === 'object' && 'error' in body) return new Error('Search service reported an error');
@@ -129,20 +146,23 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 		const key = 'get ' + url;
 		if (memo.has(key)) return memo.get(key) as Promise<T | Error>;
 		const answer = slot(async (): Promise<T | Error> => {
-			let lastError = new Error(`${new URL(url).host} did not answer`);
-			for (let attempt = 0; attempt < 6; attempt++) {
-				let delay = 600 * 2 ** attempt;
+			const lastError = new Error(`${new URL(url).host} did not answer`);
+			for (let attempt = 0; attempt < 2; attempt++) {
+				if (cooling.has(new URL(url).host)) break;
 				try {
-					const r = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
-					if (r.ok) { let body: unknown; try { body = await r.json(); } catch { return new Error(`${new URL(url).host} sent an answer that is not JSON`); } return parse(body); }
-					lastError = new Error(`${new URL(url).host} answered ${r.status}`);
-					if (r.status !== 429 && r.status < 500) break;
-					const asked = Number(r.headers?.get?.('retry-after'));
-					if (asked > 0) delay = Math.min(asked, 20) * 1000;
+					const r = await fetch(url, { headers, signal: AbortSignal.timeout(8000) });
+					if (r.ok) {
+						const body: unknown = await r.json();
+						if (!body || typeof body !== 'object' || !('error' in body)) return parse(body);
+						const error = body.error;
+						if (!error || typeof error !== 'object' || !('code' in error) || !['maxlag', 'ratelimited'].includes(String(error.code))) return lastError;
+					} else if (r.status !== 429 && r.status !== 503) return new Error(`${new URL(url).host} answered ${r.status}`);
+					const { gate, delay } = pause(url, r, 5000);
+					if (attempt || delay > 8000) break;
+					await gate;
 				} catch (e) {
-					lastError = e instanceof Error ? e : new Error(String(e));
+					return e instanceof Error ? e : new Error(String(e));
 				}
-				await wait(delay);
 			}
 			return lastError;
 		});

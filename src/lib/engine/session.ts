@@ -45,7 +45,7 @@ export interface EngineSession {
 }
 
 export const ENDPOINTS = ['https://query.wikidata.org/sparql', 'https://query-next.wikidata.org/sparql', 'https://qlever.dev/api/wikidata'];
-export const SITE_AGENT = 'list-guessing-site/0.1 (course project; https://github.com/)';
+export const SITE_AGENT = 'ListGuessingCourseProject/0.1 (https://github.com/ethan-wickstrom)';
 
 export function createSession(platform: Platform, options: SessionOptions = {}): EngineSession {
 	const { titleOf = null, theData = null } = options;

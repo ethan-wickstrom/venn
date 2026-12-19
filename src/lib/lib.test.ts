@@ -141,6 +141,22 @@ describe('the engine’s requests', () => {
 		expect(waited).toEqual([2000]);
 		expect(asked).toEqual([ENDPOINTS[0], ENDPOINTS[0]]);
 	});
+	it('honors maxlag in an HTTP success and retries only once', async () => {
+		const { platform, waited, asked } = scripted(() => ({ status: 200, json: { error: { code: 'maxlag' } } }));
+		const client = createClient(platform, { endpoints: ENDPOINTS });
+		expect(await client.get('https://www.wikidata.org/w/api.php', () => [])).toBeInstanceOf(Error);
+		expect(asked).toHaveLength(2);
+		expect(waited).toEqual([5000, 5000]);
+	});
+	it('pauses the whole rate-limited host without blocking unrelated reads', async () => {
+		const { platform, asked } = scripted((_, n) => n ? { status: 200, json: rows } : { status: 429, retryAfter: '60' });
+		const resume = Promise.withResolvers<void>();
+		const client = createClient({ ...platform, wait: () => resume.promise }, { endpoints: ENDPOINTS });
+		await client.sparql('first');
+		await client.sparql('second');
+		expect(asked).toEqual([...ENDPOINTS, ENDPOINTS[1]]);
+		resume.resolve();
+	});
 	it('takes a refused query to the next service and says so', async () => {
 		const said: string[] = [];
 		const { platform, asked } = scripted((url) => (url === ENDPOINTS[0] ? { status: 500 } : { status: 200, json: rows }));

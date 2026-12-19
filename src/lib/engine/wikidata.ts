@@ -2,7 +2,7 @@ import { chunk, groupsOf, idOf, keyOf, order, where, wd, yearOf } from './facts.
 import type { Fact, ItemFact, Known } from './facts.ts';
 import { empty, setBit } from './bits.ts';
 import type { Bits } from './bits.ts';
-import { bound } from './net.ts';
+import { API, bound } from './net.ts';
 import type { Bound, createClient } from './net.ts';
 import { dict, list, number, object, optional, text, written } from './parse.ts';
 import type { Parser } from './parse.ts';
@@ -68,6 +68,7 @@ const PAGE_SEARCH = object({ query: pagesOf(object({
 	thumbnail: optional(object({ source: optional(text, null) }), { source: null }),
 })) });
 const DISPLAYED = optional(object({ value: optional(text, null) }), { value: null });
+const PROPERTY_NAMES = object({ entities: dict(object({ labels: object({ en: DISPLAYED, mul: DISPLAYED }) })) });
 const ENTITY_SEARCH = object({ search: optional(list(object({ id: text, label: optional(text, null), description: optional(text, null), display: optional(object({ label: DISPLAYED, description: DISPLAYED }), { label: { value: null }, description: { value: null } }) })), []) });
 
 // Wikipedia names a category that holds a set of things with a plural ("Films directed by Ridley Scott", "Moons of
@@ -111,6 +112,19 @@ export function createReader(client: Client) {
 	/** The look of every id whose read was answered: the query gives a row for each id it is asked. An id is left out only when its read failed. */
 	async function looks(ids: string[]): Promise<Map<string, FoundLook>> {
 		const out = new Map<string, FoundLook>();
+		// Column names need neither page images nor the sitelink counts used to rank examples.
+		if (ids.every((id) => id.startsWith('P'))) {
+			for (const group of chunk([...new Set(ids)].sort(), 50)) {
+				const params = new URLSearchParams({ action: 'wbgetentities', ids: group.join('|'), props: 'labels', languages: 'en|mul', format: 'json', formatversion: '2', origin: '*', maxlag: '5' });
+				const result = await get(`${API}?${params}`, PROPERTY_NAMES);
+				if (result instanceof Error) continue;
+				for (const [id, { labels }] of Object.entries(result.entities)) {
+					const label = labels.en.value ?? labels.mul.value ?? '';
+					out.set(id, { label, named: !!label, description: '', title: null, fame: 0 });
+				}
+			}
+			return out;
+		}
 		await Promise.all(chunk([...new Set(ids)].sort(), 300).map(async (group) => {
 			const found = await select(`SELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?img) AS ?picture) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { ${wd(group)} } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = "en") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = "mul") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = "en") } OPTIONAL { ?x wdt:P18 ?img } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000`, ['x'], 20000);
 			if (found instanceof Error) return;
@@ -437,7 +451,7 @@ export function createReader(client: Client) {
 	/** How many of the things have each property, without the properties that describe Wikidata's record and not the thing. */
 	async function commonProperties(ids: string[]): Promise<Common[] | Error> {
 		if (!ids.length) return [];
-		const found = await select(`SELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { ${wd(ids)} } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (${Object.keys(DETAIL_KINDS).map((name) => 'wikibase:' + name).join(', ')})) } GROUP BY ?p ?type HAVING (SUM(IF(sameTerm(?x, ?v), 0, 1)) > 0)`, ['p', 'type', 'n'], 15000);
+		const found = await select(`SELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { ${wd(ids)} } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (${Object.keys(DETAIL_KINDS).map((name) => 'wikibase:' + name).join(', ')})) } GROUP BY ?p ?type HAVING (SUM(IF(isIRI(?v) && ?x = ?v, 0, 1)) > 0)`, ['p', 'type', 'n'], 15000);
 		if (found instanceof Error) return found;
 		const record = await recordProps(), kinds: Record<string, DetailKind | undefined> = DETAIL_KINDS;
 		return found.flatMap((r) => { const p = idOf(r.p), kind = kinds[r.type.slice(r.type.lastIndexOf('#') + 1)]; return kind && !record.has(p) ? [{ p, n: Number(r.n), kind }] : []; });
