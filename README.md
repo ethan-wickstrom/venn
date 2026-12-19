@@ -34,3 +34,16 @@ The build uses relative addresses only, so `build/` runs from any folder, e.g. a
 `src/lib/fixtures/recorded.json` holds engine states recorded for four pairs of things. `session.ts` replays them through the same contract, and `scenes.ts` names one state for every phase. Open a scene with `#fixture=<name>`, e.g. `#fixture=asking`, `#fixture=guessed`, `#fixture=error`.
 
 `npm run fixtures` rebuilds the recording from `../sketches/data.json`. It asks Wikidata's query service and the Commons API for pictures, credits and statement IDs, one request at a time.
+
+## Effect reference
+
+`repos/effect` is a [squashed subtree](https://effect.website/blog/the-one-weird-git-trick-that-makes-coding-agents-more-effect-ive) for offline source and test lookup. It adds about 87 MiB per checkout at 4.2.1. Squashing keeps upstream history out of the stack, but each update still stores changed files. Preserve the squash commit and its `git-subtree-*` trailers.
+
+After installing and committing the new exact version, run these commands from a clean Git checkout at that commit. In jj, use a separate Git worktree and import the resulting merge before continuing the stack.
+
+```sh
+tag="effect@$(node -p "require('./node_modules/effect/package.json').version")"
+git subtree pull --prefix=repos/effect --squash https://github.com/Effect-TS/effect.git "$tag"
+test "$(git rev-parse HEAD:repos/effect)" = "$(git rev-parse 'FETCH_HEAD^{tree}')"
+npm run check && npm test && npm run build
+```
