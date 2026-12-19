@@ -1,4 +1,27 @@
-# Effect
+# Direction
+
+- Preserve the earlier Venn interface from onboarding through the accepted list. Earn trust through accurate results and honest limits. Keep statement diagnostics out of the UI.
+- Owner direction for now: no backwards compatibility, deprecations, LTS, versioning or migrations. Replace old paths and their callers outright. Replace hand-written boundaries and deprecated upstream APIs when an installed library covers the required behavior. Test that behavior first.
+
+## Engineering rules
+
+Adapted from [TigerStyle](https://github.com/tigerbeetle/tigerbeetle/blob/main/docs/TIGER_STYLE.md):
+
+- Bound work, retries and waits. Assert arguments, return values, preconditions, postconditions and invariants.
+- Use simple, explicit control flow. Keep only abstractions that express the domain.
+- Pace WDQS starts independently of external events. A tab waking up must not release a burst.
+
+## Before you change things
+
+- Read the [README](README.md), [engine guide](src/lib/engine/README.md) and [release checklist](RELEASE.md). Use `jj` for repository operations. Get owner approval before pushing, dispatching with a SHA or publishing.
+- Before changing WDQS endpoints, queries or pacing in `src/lib/engine/{wdqs,net,wikidata,view}.ts`, read the [migration guide](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/WDQS_backend_update/Migrate) and [timeline](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/WDQS_backend_update/Learn).
+
+## Verify
+
+- Run `bun run verify`. Report what it leaves untested, including live data, hosted routing and release protections. Never refresh recordings to make an assertion pass.
+- For visual changes, use [fixtures](README.md#fixtures) and inspect desktop and narrow screenshots of the affected states.
+
+## Effect
 
 - Before writing Effect code, read `repos/effect/LLMS.md`. Check the relevant implementation in `packages/effect/src`, its tests in `packages/effect/test`, and the examples linked from that guide, all under `repos/effect`.
 - Treat `repos/effect` as read-only reference material. Import from the installed `effect` package, never from the subtree. Keep application edits and searches scoped to `src` and `scripts`.
