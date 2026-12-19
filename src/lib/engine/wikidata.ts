@@ -374,23 +374,16 @@ export function createReader(client: Client, given: Given = {}) {
 	}
 
 	/** @param most categories with more articles are skipped */
-	async function sharedCategories(ids: string[], route: 'api' | 'mwapi', most: number, titles: Map<string, string>): Promise<Category[]> {
+	async function sharedCategories(ids: string[], most: number, titles: Map<string, string>): Promise<Category[]> {
 		if (titles.size < ids.length || ids.length < 2) return [];
-		const quote = (t: string) => '"' + t.replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
 		const per = new Map<string, Set<string>>();
-		if (route === 'mwapi') {
-			const r = await select(`SELECT ?title ?category WHERE { VALUES ?title { ${[...titles.values()].map(quote).join(' ')} } SERVICE wikibase:mwapi { bd:serviceParam wikibase:endpoint "en.wikipedia.org" ; wikibase:api "Categories" ; mwapi:titles ?title ; mwapi:clshow "!hidden" ; mwapi:cllimit "max" . ?category wikibase:apiOutput mwapi:category . } }`, ['title'], 15000);
-			if (r instanceof Error) return [];
-			for (const row of r) if (row.category !== undefined) (per.get(row.title) ?? per.set(row.title, new Set()).get(row.title)!).add(row.category);
-		} else {
-			let next: Continue = {};
-			for (let page = 0; page < 5; page++) {
-				const j = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', prop: 'categories', clshow: '!hidden', cllimit: 'max', titles: [...titles.values()].join('|'), ...next }), CATEGORIES);
-				if (j instanceof Error) return [];
-				for (const pg of j.query.pages) for (const c of pg.categories) (per.get(pg.title) ?? per.set(pg.title, new Set()).get(pg.title)!).add(c.title);
-				if (!j.continue) break;
-				next = j.continue;
-			}
+		let next: Continue = {};
+		for (let page = 0; page < 5; page++) {
+			const j = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', prop: 'categories', clshow: '!hidden', cllimit: 'max', titles: [...titles.values()].join('|'), ...next }), CATEGORIES);
+			if (j instanceof Error) return [];
+			for (const pg of j.query.pages) for (const c of pg.categories) (per.get(pg.title) ?? per.set(pg.title, new Set()).get(pg.title)!).add(c.title);
+			if (!j.continue) break;
+			next = j.continue;
 		}
 		const sets = [...titles.values()].map((t) => per.get(t) ?? new Set<string>());
 		const shared = [...sets[0]].filter((c) => sets.every((set) => set.has(c)) && isSetCategory(c)).sort();
@@ -402,19 +395,13 @@ export function createReader(client: Client, given: Given = {}) {
 		const member = (pageTitle: string, categoryTitle: string) => !forms(categoryTitle).includes(pageTitle.toLowerCase()) && !/^lists? of /i.test(pageTitle);
 		const out = await Promise.all(shared.slice(0, 8).map(async (title) => {
 			const members = new Set<string>();
-			if (route === 'mwapi') {
-				const r = await select(`SELECT ?item ?page WHERE { SERVICE wikibase:mwapi { bd:serviceParam wikibase:endpoint "en.wikipedia.org" ; wikibase:api "Generator" ; mwapi:generator "categorymembers" ; mwapi:gcmtitle ${quote(title)} ; mwapi:gcmnamespace "0" ; mwapi:gcmlimit "max" . ?item wikibase:apiOutputItem mwapi:item . ?page wikibase:apiOutput mwapi:title . } } LIMIT ${most + 1}`, [], 15000);
-				if (r instanceof Error) return null;
-				for (const row of r) if (row.item && member(row.page ?? '', title)) members.add(idOf(row.item));
-			} else {
-				let next: Continue = {};
-				for (let page = 0; page < Math.ceil(most / 500) + 1; page++) {
-					const j = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'categorymembers', gcmtitle: title, gcmnamespace: '0', gcmlimit: 'max', prop: 'pageprops', ppprop: 'wikibase_item', ...next }), CATEGORY_MEMBERS);
-					if (j instanceof Error) return null;
-					for (const pg of j.query.pages) if (pg.pageprops.wikibase_item && member(pg.title, title)) members.add(pg.pageprops.wikibase_item);
-					if (!j.continue || members.size > most) break;
-					next = j.continue;
-				}
+			let next: Continue = {};
+			for (let page = 0; page < Math.ceil(most / 500) + 1; page++) {
+				const j = await get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'categorymembers', gcmtitle: title, gcmnamespace: '0', gcmlimit: 'max', prop: 'pageprops', ppprop: 'wikibase_item', ...next }), CATEGORY_MEMBERS);
+				if (j instanceof Error) return null;
+				for (const pg of j.query.pages) if (pg.pageprops.wikibase_item && member(pg.title, title)) members.add(pg.pageprops.wikibase_item);
+				if (!j.continue || members.size > most) break;
+				next = j.continue;
 			}
 			if (members.size > most || !ids.every((id) => members.has(id))) return null;
 			return { title, url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(title.replace(/ /g, '_')), members: [...members].filter((id) => /^Q\d+$/.test(id)).sort() };

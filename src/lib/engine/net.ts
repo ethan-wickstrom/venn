@@ -15,7 +15,6 @@ export const PREFIXES = [
 	'PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>',
 	'PREFIX schema: <http://schema.org/>',
 ].join('\n');
-const BRIDGE = 'PREFIX bd: <http://www.bigdata.com/rdf#>\nPREFIX mwapi: <https://www.mediawiki.org/ontology#API/>';
 
 export const API = 'https://www.wikidata.org/w/api.php';
 
@@ -80,7 +79,7 @@ export function createClient({ fetch, wait }: Platform, { endpoints, headers = {
 						const r = await fetch(endpoint, {
 							method: 'POST',
 							headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/sparql-results+json', ...headers },
-							body: new URLSearchParams({ query: PREFIXES + '\n' + (body.includes('wikibase:mwapi') ? BRIDGE + '\n' : '') + body }),
+							body: new URLSearchParams({ query: PREFIXES + '\n' + body }),
 							signal: AbortSignal.timeout(limitMs),
 						});
 						if (r.status === 429 || r.status === 503) {

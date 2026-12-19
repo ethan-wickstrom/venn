@@ -51,7 +51,7 @@ interface KeptBy { rule: KeptList; leads: Fact[]; set: Bits; conditionLeads: Fac
 export interface SpaceOptions {
 	factCap: number; universeCap: number; readingCap: number; pairs: boolean;
 	keptBits: number; mixedBits: number; alpha: number; generalized: number; generalizedAlways: boolean; vagueBits: number; keptBonus: number;
-	uniformShare: number; dropTiny: boolean; categories: false | 'api' | 'mwapi';
+	uniformShare: number; dropTiny: boolean;
 	fast: boolean; categoryBits: number; tinyBits: number; obscureBits: number; unkeptBits: number; ratingBits: number; shelfKeep: number;
 }
 
@@ -76,7 +76,6 @@ export const DEFAULTS: SpaceOptions = {
 	// long as they are among the best known of each, which is what people do when they name a few things (D4).
 	uniformShare: 0.1,
 	dropTiny: true, // leave out lists that hold nothing beyond the named things
-	categories: 'api', // also take lists from the Wikipedia categories all named things share: false, 'api' or 'mwapi'
 	// The quick way to read a space: about six round trips of batched, bounded queries. Facts with more than factCap
 	// members are never counted or loaded, since a list that large is never the one a person names two things from.
 	fast: true,
@@ -92,8 +91,8 @@ export const DEFAULTS: SpaceOptions = {
 export async function buildSpace(read: Reader, named: string[], options: Partial<SpaceOptions> = {}, onProgress: OnProgress = () => {}): Promise<Space | Error> {
 	const o = { ...DEFAULTS, ...options };
 	const looked = read.looks(named);
-	const categories = !o.categories ? Promise.resolve([])
-		: looked.then((l) => read.sharedCategories(named, o.categories as 'api' | 'mwapi', 1000, new Map(named.filter((id) => l.get(id)?.title).map((id) => [id, l.get(id)!.title!]))));
+	// Lists also come from the Wikipedia categories all named things share.
+	const categories = looked.then((l) => read.sharedCategories(named, 1000, new Map(named.filter((id) => l.get(id)?.title).map((id) => [id, l.get(id)!.title!]))));
 	const loaded = await read.things(named);
 	if (loaded instanceof Error) return loaded;
 	const yes = named.map((id) => loaded.get(id)).filter(Boolean) as Known[];
