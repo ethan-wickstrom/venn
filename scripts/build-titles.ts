@@ -1,5 +1,7 @@
-import { writeFile, rm, stat } from 'node:fs/promises';
-import { fetchTsv, fetchWikipedia, rows, labelsOf } from './wikimedia.ts';
+import { fileURLToPath } from 'node:url';
+import { BunFileSystem, BunRuntime } from '@effect/platform-bun';
+import { Clock, Console, DateTime, Effect, FileSystem } from 'effect';
+import { labelsOf, rows, Wikimedia } from './wikimedia.ts';
 import { BY_HAND } from '../src/lib/data/hand.ts';
 import { plural, pluralWord, findWord } from '../src/lib/data/english.ts';
 import type { TitleData } from '../src/lib/data/titles.ts';
@@ -54,7 +56,7 @@ interface Words {
 }
 
 const RAW = '/tmp/titles';
-const TARGET = new URL('../src/lib/data/titles.json', import.meta.url);
+const TARGET = fileURLToPath(new URL('../src/lib/data/titles.json', import.meta.url));
 const KEEP = process.argv.includes('--keep');
 
 const MIN_STATEMENTS = 3;
@@ -78,22 +80,20 @@ const byNumber = (a: string, b: string) => Number(a.slice(1)) - Number(b.slice(1
 const isItem = (v: string) => /^Q\d+$/.test(v);
 const bump = (map: Tally, key: string, sub: string, n = 1) => { const m = map.getOrInsertComputed(key, () => new Map()); m.set(sub, (m.get(sub) ?? 0) + n); };
 const top = (m: Map<string, number> | undefined, keep: (k: string) => boolean = () => true) => { let best: string | null = null, n = 0, all = 0; for (const [k, c] of m ?? []) { if (!keep(k)) continue; all += c; if (c > n || (c === n && best !== null && k < best)) { best = k; n = c; } } return { best, n, all }; };
-const fail = (error: { message?: string }): never => { console.error(String(error.message ?? error)); process.exit(1); };
-const need = <T>(value: T | Error) => (value instanceof Error ? fail(value) : value);
 
 const SOURCES: Source[] = [
 	{ prop: 'P4224', tag: 'st', title: (t) => (t.startsWith('Category:') ? t.slice('Category:'.length) : null) },
 	{ prop: 'P360', tag: 'li', title: (t) => t.replace(/^(?:lists?|tables?|timelines?|index) of\s+/i, '') },
 ];
 
-async function qualifierCounts(source: Source) {
-	const file = need(await fetchTsv(RAW, source.prop === 'P4224' ? 'qualifiers' : `qualifiers-${source.prop}`, `SELECT ?q (COUNT(DISTINCT ?st) AS ?n) WHERE {
+const qualifierCounts = Effect.fnUntraced(function* (source: Source) {
+	const file = yield* (yield* Wikimedia).tsv(RAW, source.prop === 'P4224' ? 'qualifiers' : `qualifiers-${source.prop}`, `SELECT ?q (COUNT(DISTINCT ?st) AS ?n) WHERE {
   ?cat p:${source.prop} ?st . ?st ?q ?v . FILTER(STRSTARTS(STR(?q), "http://www.wikidata.org/prop/qualifier/P"))
-} GROUP BY ?q`));
+} GROUP BY ?q`);
 	const out = new Map<string, number>();
-	for await (const r of rows(file)) if (r.q && r.n) out.set(r.q, Number(r.n));
+	for (const r of yield* rows(file)) if (r.q && r.n) out.set(r.q, Number(r.n));
 	return out;
-}
+});
 
 const partsFor = (n: number) => (n <= 12_000 ? [''] : n <= 90_000 ? '123456789'.split('') : Array.from({ length: 90 }, (_, i) => String(i + 10)));
 
@@ -106,33 +106,33 @@ const statementQuery = (source: Source, prop: string, prefix: string) => `SELECT
   OPTIONAL { ?v rdfs:label ?mul . FILTER(LANG(?mul) = "mul") }
 }`;
 
-async function lexemePlurals() {
-	const file = need(await fetchTsv(RAW, 'lexemes', `SELECT ?concept ?lemma ?plural WHERE {
+const lexemePlurals = Effect.fnUntraced(function* () {
+	const file = yield* (yield* Wikimedia).tsv(RAW, 'lexemes', `SELECT ?concept ?lemma ?plural WHERE {
   ?sense wdt:P5137 ?concept .
   ?lexeme ontolex:sense ?sense ; dct:language wd:Q1860 ; wikibase:lemma ?lemma ; ontolex:lexicalForm ?form .
   ?form wikibase:grammaticalFeature wd:Q146786 ; ontolex:representation ?plural .
   FILTER NOT EXISTS { ?form wikibase:grammaticalFeature wd:Q146233 }
-}`));
+}`);
 	const out = new Map<string, { plurals: string[]; lemmas: string[] }>();
-	for await (const r of rows(file)) {
+	for (const r of yield* rows(file)) {
 		if (!r.concept || !r.plural || /'$/.test(r.plural)) continue;
 		const entry = out.getOrInsertComputed(r.concept, () => ({ plurals: [], lemmas: [] }));
 		if (!entry.plurals.includes(r.plural)) entry.plurals.push(r.plural);
 		if (r.lemma && !entry.lemmas.includes(r.lemma)) entry.lemmas.push(r.lemma);
 	}
 	return out;
-}
+});
 
-async function demonyms() {
-	const file = need(await fetchTsv(RAW, 'demonyms', `SELECT ?x ?d WHERE { ?x wdt:P1549 ?d . FILTER(LANG(?d) = "en") }`));
+const demonyms = Effect.fnUntraced(function* () {
+	const file = yield* (yield* Wikimedia).tsv(RAW, 'demonyms', `SELECT ?x ?d WHERE { ?x wdt:P1549 ?d . FILTER(LANG(?d) = "en") }`);
 	const out = new Map<string, string[]>();
-	for await (const r of rows(file)) if (r.x && r.d !== undefined) out.getOrInsertComputed(r.x, () => []).push(r.d);
+	for (const r of yield* rows(file)) if (r.x && r.d !== undefined) out.getOrInsertComputed(r.x, () => []).push(r.d);
 	return out;
-}
+});
 
-async function statementsIn(file: string, source: Source) {
+const statementsIn = Effect.fnUntraced(function* (file: string, source: Source) {
 	const out = new Map<string, Raw>();
-	for await (const r of rows(file)) {
+	for (const r of yield* rows(file)) {
 		const { title, class: cls } = r;
 		if (!r.st || !title || !cls || !r.q || r.v === undefined) continue;
 		const s = out.getOrInsertComputed(r.st, () => ({ title: source.title(title), cls, quals: new Map(), fromCategory: source.prop === 'P4224' }));
@@ -141,7 +141,7 @@ async function statementsIn(file: string, source: Source) {
 		if (!values.get(r.v)) values.set(r.v, label);
 	}
 	return out;
-}
+});
 
 function prepare(s: Raw): Statement | null {
 	if (!s.title || !isItem(s.cls)) return null;
@@ -160,15 +160,15 @@ function prepare(s: Raw): Statement | null {
 	return { title: s.title, cls: s.cls, quals };
 }
 
-async function* statements(files: Answered[]) {
+// Reads one answer file at a time, so only that file's statements are in memory.
+const eachStatement = Effect.fnUntraced(function* (files: ReadonlyArray<Answered>, visit: (s: Raw) => void) {
 	for (const { source, fetched, prop, file } of files) {
-		for (const s of (await statementsIn(file, source)).values()) {
+		for (const s of (yield* statementsIn(file, source)).values()) {
 			const own = [...s.quals.keys()].filter((p) => fetched.has(p)).sort(byNumber);
-			if (own[0] !== prop) continue;
-			yield s;
+			if (own[0] === prop) visit(s);
 		}
 	}
-}
+});
 
 function spansOf(st: Statement, words: Words): Span[] | null {
 	const spans: Span[] = [];
@@ -210,53 +210,57 @@ function templateOf(st: Statement, spans: Span[], words: Words) {
 	return { template: out, the };
 }
 
-async function leadArticles(valueUses: Map<string, number>, props: string[], theProps: Set<string>, valueProp: Map<string, string>, generalThe: Set<string>) {
+const leadArticles = Effect.fnUntraced(function* (valueUses: Map<string, number>, props: string[], theProps: Set<string>, valueProp: Map<string, string>, generalThe: Set<string>) {
+	const wikimedia = yield* Wikimedia;
 	const pick = new Set([...valueUses].sort((a, b) => b[1] - a[1]).slice(0, 3000).map(([v]) => v));
 	const slotted = new Set([...valueProp].filter(([, p]) => theProps.has(p)).map(([v]) => v));
-	const famous = need(await fetchTsv(RAW, 'famous', `SELECT ?x WHERE { ?x wikibase:sitelinks ?n . FILTER(?n >= 150) FILTER NOT EXISTS { ?x wdt:P31 wd:Q5 } }`));
-	for await (const r of rows(famous)) if (r.x && isItem(r.x)) pick.add(r.x);
+	const famous = yield* wikimedia.tsv(RAW, 'famous', `SELECT ?x WHERE { ?x wikibase:sitelinks ?n . FILTER(?n >= 150) FILTER NOT EXISTS { ?x wdt:P31 wd:Q5 } }`);
+	for (const r of yield* rows(famous)) if (r.x && isItem(r.x)) pick.add(r.x);
 	const hubProps = [...new Set(props)].filter((p) => p !== 'P31' && p !== 'P279').sort(byNumber);
-	const hubs = await Promise.all(hubProps.map((p) => fetchTsv(RAW, `hubs-${p}`, `SELECT ?v WHERE { ?x wdt:${p} ?v . FILTER(isIRI(?v)) } GROUP BY ?v HAVING(COUNT(?x) >= 500) ORDER BY DESC(COUNT(?x)) LIMIT 1000`)));
+	const hubs = yield* Effect.forEach(hubProps, (p) => wikimedia.tsv(RAW, `hubs-${p}`, `SELECT ?v WHERE { ?x wdt:${p} ?v . FILTER(isIRI(?v)) } GROUP BY ?v HAVING(COUNT(?x) >= 500) ORDER BY DESC(COUNT(?x)) LIMIT 1000`).pipe(
+		Effect.catchTag('WikimediaError', (error) => Console.log(`  skipped the most used values of ${p}: ${error.message.slice(0, 120)}`).pipe(Effect.as(null)))
+	), { concurrency: 'unbounded' });
 	for (const [i, file] of hubs.entries()) {
-		if (file instanceof Error) { console.log(`  skipped the most used values of ${hubProps[i]}: ${file.message.slice(0, 120)}`); continue; }
-		for await (const r of rows(file)) if (r.v && isItem(r.v)) { pick.add(r.v); if (generalThe.has(hubProps[i])) slotted.add(r.v); }
+		if (file === null) continue;
+		for (const r of yield* rows(file)) if (r.v && isItem(r.v)) { pick.add(r.v); if (generalThe.has(hubProps[i])) slotted.add(r.v); }
 	}
 	const ids = [...pick].sort(byNumber), batches: string[][] = [];
 	for (let i = 0; i < ids.length; i += 400) batches.push(ids.slice(i, i + 400));
-	const titleFiles = await Promise.all(batches.map((batch, i) => fetchTsv(RAW, `enwiki-${i}`, `SELECT ?x ?title ?en ?mul WHERE {
+	const titleFiles = yield* Effect.forEach(batches, (batch, i) => wikimedia.tsv(RAW, `enwiki-${i}`, `SELECT ?x ?title ?en ?mul WHERE {
   VALUES ?x { ${batch.map((id) => 'wd:' + id).join(' ')} }
   ?article schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title .
   OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = "en") }
   OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = "mul") }
-}`)));
+}`), { concurrency: 'unbounded' });
 	const byTitle: Labels = new Map(), labels: Labels = new Map();
-	for (const file of titleFiles) for await (const r of rows(need(file))) {
+	for (const file of titleFiles) for (const r of yield* rows(file)) {
 		if (!r.x || !r.title) continue;
 		byTitle.set(r.title, r.x);
 		labels.set(r.x, r.en ?? r.mul ?? r.title.replace(/\s*\([^()]*\)$/, ''));
 	}
 	const titles = [...byTitle.keys()].sort(), chunks: string[][] = [];
 	for (let i = 0; i < titles.length; i += 20) chunks.push(titles.slice(i, i + 20));
-	console.log(`${pick.size} names to check, ${titles.length} with an English Wikipedia article, ${chunks.length} extract requests`);
-	const extracts = async (chunk: string[], i: number) => {
+	yield* Console.log(`${pick.size} names to check, ${titles.length} with an English Wikipedia article, ${chunks.length} extract requests`);
+	const extracts = Effect.fnUntraced(function* (chunk: string[], i: number) {
 		const pages: { title: string; extract?: string }[] = [], links: { from: string; to: string }[] = [];
-		let more: Record<string, string> = {};
+		let more: Readonly<Record<string, string>> = {};
 		for (let n = 0; n < 20; n++) {
-			const answer = await fetchWikipedia(RAW, `lead-${i}${n ? `-${n}` : ''}`, {
+			const answer = yield* wikimedia.wikipedia(RAW, `lead-${i}${n ? `-${n}` : ''}`, {
 				action: 'query', prop: 'extracts', exintro: '1', explaintext: '1', exsentences: '1', exlimit: '20', redirects: '1', titles: chunk.join('|'), ...more,
 			});
-			if (answer instanceof Error) return answer;
 			pages.push(...(answer.query?.pages ?? []).filter((page) => page.extract !== undefined));
 			links.push(...(answer.query?.normalized ?? []), ...(answer.query?.redirects ?? []));
 			if (!answer.continue) break;
 			more = answer.continue;
 		}
 		return { pages, links };
-	};
-	const answers = await Promise.all(chunks.map(extracts));
+	});
+	const answers = yield* Effect.forEach(chunks, (chunk, i) => extracts(chunk, i).pipe(
+		Effect.catchTag('WikimediaError', (error) => Console.log(`  ${error.message.slice(0, 160)}`).pipe(Effect.as(null)))
+	), { concurrency: 'unbounded' });
 	const the = new Set<string>(), bare = new Set<string>();
 	for (const answer of answers) {
-		if (answer instanceof Error) { console.log(`  ${answer.message.slice(0, 160)}`); continue; }
+		if (answer === null) continue;
 		const back = new Map(answer.links.map((x) => [x.to, x.from]));
 		for (const page of answer.pages) {
 			let title: string | undefined = page.title;
@@ -273,32 +277,33 @@ async function leadArticles(valueUses: Map<string, number>, props: string[], the
 		}
 	}
 	const step = Math.max(1, Math.floor(the.size / 20)), sample = [...the].filter((_, i) => i % step === 0).slice(0, 20);
-	console.log(`lead sentences: ${the.size} names take "the", ${bare.size} do not; an even sample: ${sample.map((v) => `the ${labels.get(v)} (${v})`).join(', ')}`);
+	yield* Console.log(`lead sentences: ${the.size} names take "the", ${bare.size} do not; an even sample: ${sample.map((v) => `the ${labels.get(v)} (${v})`).join(', ')}`);
 	return { the, bare, labels, slotted };
-}
+});
 
-async function main() {
-	const started = Date.now();
+const main = Effect.gen(function* () {
+	const started = yield* Clock.currentTimeMillis;
+	const today = DateTime.formatIsoDate(yield* DateTime.now);
 	const jobs: Job[] = [];
 	for (const source of SOURCES) {
-		const counts = await qualifierCounts(source);
+		const counts = yield* qualifierCounts(source);
 		const props = [...counts].filter(([p, n]) => n >= MIN_STATEMENTS && !ANNOTATIONS.has(p)).sort(([a], [b]) => byNumber(a, b));
 		const fetched = new Set(props.map(([p]) => p));
-		console.log(`${counts.size} qualifier properties on ${source.prop} statements, ${props.length} used ${MIN_STATEMENTS} or more times`);
+		yield* Console.log(`${counts.size} qualifier properties on ${source.prop} statements, ${props.length} used ${MIN_STATEMENTS} or more times`);
 		for (const [prop, count] of props) for (const prefix of partsFor(count)) jobs.push({ source, fetched, prop, prefix });
 	}
 	let done = 0;
-	const files = await Promise.all(jobs.map(async ({ source, fetched, prop, prefix }) => {
-		const file = need(await fetchTsv(RAW, `${source.tag}-${prop}-${prefix || 'all'}`, statementQuery(source, prop, prefix)));
-		if (++done % 50 === 0 || done === jobs.length) console.log(`  ${done} of ${jobs.length} statement queries done`);
+	const wikimedia = yield* Wikimedia;
+	const files = yield* Effect.forEach(jobs, ({ source, fetched, prop, prefix }) => Effect.gen(function* () {
+		const file = yield* wikimedia.tsv(RAW, `${source.tag}-${prop}-${prefix || 'all'}`, statementQuery(source, prop, prefix));
+		if (++done % 50 === 0 || done === jobs.length) yield* Console.log(`  ${done} of ${jobs.length} statement queries done`);
 		return { source, fetched, prop, file };
-	}));
+	}), { concurrency: 'unbounded' });
 
 	const classes = new Set<string>();
-	for await (const s of statements(files)) if (isItem(s.cls)) classes.add(s.cls);
-	const [labels, lexemes, demonym] = await Promise.all([labelsOf(RAW, [...classes], 'classes'), lexemePlurals(), demonyms()]);
-	const classLabel = need(labels);
-	console.log(`${classes.size} classes, ${lexemes.size} items with English lexeme plurals, ${demonym.size} items with demonyms`);
+	yield* eachStatement(files, (s) => { if (isItem(s.cls)) classes.add(s.cls); });
+	const [classLabel, lexemes, demonym] = yield* Effect.all([labelsOf(RAW, [...classes], 'classes'), lexemePlurals(), demonyms()], { concurrency: 'unbounded' });
+	yield* Console.log(`${classes.size} classes, ${lexemes.size} items with English lexeme plurals, ${demonym.size} items with demonyms`);
 
 	const classSeen: Tally = new Map(), valueSeen: Tally = new Map(), formSeen: Tally = new Map(), caseSeen = new Map<string, [lower: number, upper: number]>();
 	const classCandidates = (cls: string) => {
@@ -308,9 +313,9 @@ async function main() {
 		return [...new Set([plural(label), ...own])];
 	};
 	const valuePlurals = (q: Qual) => [...new Set([plural(q.label), ...(lexemes.get(q.v)?.plurals ?? [])])];
-	for await (const s of statements(files)) {
+	yield* eachStatement(files, (s) => {
 		const st = prepare(s);
-		if (!st) continue;
+		if (!st) return;
 		for (const c of classCandidates(st.cls)) if (findWord(st.title, c) !== -1) bump(classSeen, st.cls, c);
 		for (const w of st.title.split(/\s+/).slice(1)) {
 			const word = w.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
@@ -321,7 +326,7 @@ async function main() {
 			for (const pl of valuePlurals(q)) if (findWord(st.title, pl) !== -1) bump(valueSeen, q.v, pl);
 			for (const d of demonym.get(q.v) ?? []) if (findWord(st.title, d) !== -1) bump(formSeen, q.v, d);
 		}
-	}
+	});
 	const classPlural: Labels = new Map(), valuePlural: Labels = new Map(), form: Labels = new Map();
 	for (const [cls, m] of classSeen) { const t = top(m); if (t.best !== null && t.n >= 2) classPlural.set(cls, t.best); }
 	for (const [v, m] of valueSeen) { const t = top(m); if (t.best !== null) valuePlural.set(v, t.best); }
@@ -344,9 +349,9 @@ async function main() {
 	const tally: Tally = new Map(), theSeen: Tally = new Map(), theByWord: Tally = new Map(), namesByWord: Tally = new Map(), slotThe: Tally = new Map(), valueProp: Labels = new Map(), classOf: Tally = new Map(), stats = new Map<string, { n: number; matched: number }>();
 	let total = 0, matched = 0;
 	const usedPlural: Labels = new Map(), usedForm = new Set<string>(), anyTally: Tally = new Map(), templateClasses = new Map<string, Set<string>>(), valueUses = new Map<string, number>();
-	for await (const s of statements(files)) {
+	yield* eachStatement(files, (s) => {
 		const st = prepare(s);
-		if (!st) continue;
+		if (!st) return;
 		total++;
 		const ps = st.quals.map((q) => q.p).sort(byNumber), key = ps.join('+');
 		const stat = stats.getOrInsertComputed(key, () => ({ n: 0, matched: 0 }));
@@ -354,9 +359,9 @@ async function main() {
 		if (ps.length === 1 && s.fromCategory) bump(classOf, key, st.cls);
 		for (const q of st.quals) if (q.item) valueUses.set(q.v, (valueUses.get(q.v) ?? 0) + 1);
 		const spans = spansOf(st, words);
-		if (!spans) continue;
+		if (!spans) return;
 		const { template, the } = templateOf(st, spans, words);
-		if (template.length > 90 || !/\{P/.test(template)) continue;
+		if (template.length > 90 || !/\{P/.test(template)) return;
 		matched++; stat.matched++;
 		for (const [v, article, slot, label] of the) {
 			bump(theSeen, v, article ? 'the' : 'none');
@@ -372,8 +377,8 @@ async function main() {
 		const spread = templateClasses.getOrInsertComputed(`${key}\t${template}`, () => new Set());
 		if (spread.size < 3) spread.add(st.cls);
 		if (template.includes('{C}')) bump(tally, key, template);
-	}
-	console.log(`${matched} of ${total} usable statements gave a template`);
+	});
+	yield* Console.log(`${matched} of ${total} usable statements gave a template`);
 
 	const d: TitleData['d'] = {};
 	for (const [key, m] of classOf) { const best = top(m); if (best.best !== null && best.all >= 5 && best.n / best.all >= 0.8) d[key] = best.best; }
@@ -411,7 +416,7 @@ async function main() {
 		else if (n >= 2 && y === 0 && theProps.has(valueProp.get(v) ?? '')) bareSet.add(v);
 	}
 	const generalThe = new Set(Object.entries(t).filter(([k, tpl]) => /^P\d+$/.test(k) && tpl.includes(`the {${k}`)).map(([k]) => k));
-	const lead = await leadArticles(valueUses, [...Object.keys(t).filter((k) => /^P\d+$/.test(k)), ...Object.keys(d), ...Object.keys(BY_HAND)], theProps, valueProp, generalThe);
+	const lead = yield* leadArticles(valueUses, [...Object.keys(t).filter((k) => /^P\d+$/.test(k)), ...Object.keys(d), ...Object.keys(BY_HAND)], theProps, valueProp, generalThe);
 	for (const v of lead.the) { theSet.add(v); bareSet.delete(v); }
 	for (const v of lead.bare) { theSet.delete(v); if (lead.slotted.has(v) || theWords.includes(lead.labels.get(v)?.split(' ').pop() ?? '')) bareSet.add(v); }
 	const the = [...theSet], bare = [...bareSet];
@@ -435,23 +440,24 @@ async function main() {
 		for (const s of specific.slice(0, k)) templates[s.key] = s.template;
 		const sorted = Object.fromEntries(Object.entries(templates).sort(([a], [b]) => (a < b ? -1 : 1)));
 		return {
-			about: `Built ${new Date().toISOString().slice(0, 10)} by scripts/build-titles.ts. Templates use Wikidata labels and qualified P4224/P360 statements (${matched} of ${total} matched). English Wikipedia intro extracts supply the/bare overrides.`,
+			about: `Built ${today} by scripts/build-titles.ts. Templates use Wikidata labels and qualified P4224/P360 statements (${matched} of ${total} matched). English Wikipedia intro extracts supply the/bare overrides.`,
 			t: sorted, d, plural: pluralOut, form: formOut, the: the.sort(byNumber), bare: bare.sort(byNumber), theWords: theWords.sort(),
 		};
 	};
 	let k = specific.length, json = JSON.stringify(build(k));
 	while (json.length > MAX_BYTES && k > 0) { k = Math.floor(k * 0.9); json = JSON.stringify(build(k)); }
-	await writeFile(TARGET, json + '\n');
-	const size = (await stat(TARGET)).size;
-	console.log(`wrote titles.json, ${size} bytes: ${Object.keys(t).length} property wordings, ${k} of ${specific.length} class-specific wordings, ${Object.keys(d).length} usual classes, ${Object.keys(pluralOut).length} plurals, ${Object.keys(formOut).length} adjectives, ${the.length} names with "the", ${bare.length} without, ${theWords.length} last words that take it`);
+	const fs = yield* FileSystem.FileSystem;
+	yield* fs.writeFileString(TARGET, json + '\n');
+	const { size } = yield* fs.stat(TARGET);
+	yield* Console.log(`wrote titles.json, ${size} bytes: ${Object.keys(t).length} property wordings, ${k} of ${specific.length} class-specific wordings, ${Object.keys(d).length} usual classes, ${Object.keys(pluralOut).length} plurals, ${Object.keys(formOut).length} adjectives, ${the.length} names with "the", ${bare.length} without, ${theWords.length} last words that take it`);
 
 	const summary = [...stats].filter(([key]) => !key.includes('+')).sort((a, b) => b[1].n - a[1].n).slice(0, 40)
 		.map(([key, s]) => `${key.padEnd(7)} ${String(s.n).padStart(7)} ${String(Math.round((100 * s.matched) / s.n)).padStart(3)}%  ${t[key] ?? '-'}  [${[...(anyTally.get(key) ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([tpl, n]) => `${tpl} ${n}`).join(' | ')}]`);
-	console.log('property, statements, share matched, chosen wording, top wordings for any class\n' + summary.join('\n'));
+	yield* Console.log('property, statements, share matched, chosen wording, top wordings for any class\n' + summary.join('\n'));
 	const show = process.argv.find((a) => a.startsWith('--show='))?.slice('--show='.length).split(',') ?? [];
-	for (const key of show) console.log(`${key}: ${[...(anyTally.get(key) ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([tpl, n]) => `${tpl} ${n}`).join(' | ')}`);
-	if (!KEEP) await rm(RAW, { recursive: true, force: true });
-	console.log(`done in ${Math.round((Date.now() - started) / 1000)} s`);
-}
+	for (const key of show) yield* Console.log(`${key}: ${[...(anyTally.get(key) ?? [])].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([tpl, n]) => `${tpl} ${n}`).join(' | ')}`);
+	if (!KEEP) yield* fs.remove(RAW, { recursive: true, force: true });
+	yield* Console.log(`done in ${Math.round(((yield* Clock.currentTimeMillis) - started) / 1000)} s`);
+});
 
-main().catch(fail);
+BunRuntime.runMain(main.pipe(Effect.provide([Wikimedia.layer, BunFileSystem.layer])));

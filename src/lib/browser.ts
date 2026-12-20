@@ -1,9 +1,19 @@
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
+import type * as Layer from 'effect/Layer';
+import type { Connection, PageConnection } from './application.ts';
 import type { Address } from './page.svelte.ts';
-import { start } from './start.ts';
+import { root, start } from './start.ts';
 
-export const engine = { connect: start };
+declare global {
+	interface Window {
+		/** In development, a browser check puts its own root here before the page first connects. */
+		listEngine?: Layer.Layer<Connection>;
+	}
+}
+
+/** Starts the page's program on its root, or in development on the root a browser check chose. */
+export const connectPage = (): PageConnection => start(import.meta.env.DEV ? window.listEngine ?? root : root);
 
 export const address: Address = {
 	read: () => location.hash.slice(1),

@@ -6,6 +6,7 @@ import { STATIC_WEIGHTS } from './weights.ts';
 import { RATING_PROPS } from './static.ts';
 import type { Bits } from './bits.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
+import type { Failure } from './net.ts';
 import type { Ancestors, Brought, Category, Gap, KeptList, Reader, Tested } from './wikidata.ts';
 
 const RATINGS = new Set(RATING_PROPS);
@@ -76,21 +77,22 @@ export const DEFAULTS = {
 
 type SpaceReader = Pick<Reader, 'looks' | 'sharedCategories' | 'things' | 'ancestorsAll' | 'cappedCounts' | 'keptLists' | 'membersMany' | 'testFromThings' | 'fameOf'>;
 
-export const buildSpace = Effect.fnUntraced(function*(read: SpaceReader, named: string[], onProgress: OnProgress = () => Effect.void): Effect.fn.Return<Space | Error> {
+export const buildSpace = Effect.fnUntraced(function*(read: SpaceReader, named: string[], onProgress: OnProgress = () => Effect.void): Effect.fn.Return<Space, Failure> {
 	// What no service answered for, though reading again might bring it. Each read below says what it lacks.
 	const gaps: Gap[] = [];
 	const take = <T>(brought: Brought<T>): T => { gaps.push(...brought.gaps); return brought.got; };
 	const looked = Fiber.join(yield* Effect.forkChild(read.looks(named), { startImmediately: true }));
 	// Lists also come from the Wikipedia categories all named things share.
 	const categories = Fiber.join(yield* Effect.forkChild(Effect.flatMap(looked, l =>
-		read.sharedCategories(named, 1000, new Map(named.filter(id => l.get(id)?.title).map(id => [id, l.get(id)!.title!])))
+		read.sharedCategories(named, 1000, new Map(named.flatMap((id): [string, string][] => { const title = l.got.get(id)?.title; return title ? [[id, title]] : []; })))
 	), { startImmediately: true }));
-	const statements = yield* read.things(named);
-	if (statements instanceof Error) {
-		if (!(yield* categories).got.some((category) => category.members.length > named.length)) return statements;
+	// Without the named things' statements, lists still come from categories that hold more than the named things.
+	const fallBack = (failure: Failure) => Effect.gen(function*() {
+		if (!(yield* categories).got.some((category) => category.members.length > named.length)) return yield* Effect.fail(failure);
 		gaps.push({ what: 'facts', of: named });
-	}
-	const loaded = statements instanceof Error ? new Map<string, Known>() : statements;
+		return new Map<string, Known>();
+	});
+	const loaded = yield* Effect.catchTags(read.things(named), { Transport: fallBack, TooSlow: fallBack, InvalidAnswer: fallBack, Paused: fallBack });
 	const yes = [...loaded.values()];
 	yield* onProgress({ stage: 'things', known: loaded });
 	const values = new Set(yes.flatMap((thing) => [...thing.items.values()].flatMap((s) => [...s])));
@@ -110,8 +112,9 @@ export const buildSpace = Effect.fnUntraced(function*(read: SpaceReader, named: 
 	const at = new Map(index.map((id, i) => [id, i]));
 	yield* onProgress({ stage: 'testing', provisional: plan.provisional, seeds: plan.seeds.length, known: loaded, shared, single, things: index.length, index, fame: quickFame });
 
-	const namedLooks = yield* looked;
-	const unlooked = named.filter((id) => !namedLooks.has(id));
+	const namedLooks = take(yield* looked);
+	// A thing the service answered for without a look is a gap too, unless the read already said it lacks that thing.
+	const unlooked = named.filter((id) => !namedLooks.has(id) && !gaps.some((gap) => gap.what === 'looks' && gap.of.includes(id)));
 	if (unlooked.length) gaps.push({ what: 'looks', of: unlooked });
 	const [tested, rest] = yield* Effect.all([
 		read.testFromThings(shared, index, at, anc, index.length),

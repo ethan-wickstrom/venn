@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import * as Duration from 'effect/Duration';
 import { describe, expect, it, vi } from 'vitest';
 import { decodeSession } from './address.ts';
-import type { Connection } from './application.ts';
+import type { PageConnection } from './application.ts';
 import { Live } from './machine.svelte.ts';
 import { actor, replay, type Machine } from './machine.ts';
 import { notice } from './ui/notice.ts';
@@ -261,13 +262,15 @@ describe('the notice', () => {
 });
 
 describe('the page', () => {
-	type Run = { commands: Command[]; view: (view: View, done: boolean) => void; error: (message: string) => void };
+	type Run = { commands: Command[]; view: (view: View, done: boolean) => void; error: (message: string) => void; retry?: boolean };
 	function world(fragment = '') {
 		const runs: Run[] = [];
 		const previews: { commands: Command[]; view: (view: View) => void }[] = [];
+		const waits: { ms: number; then: () => void }[] = [];
 		const log: string[] = [];
-		const connection: Connection = {
-			session: (commands, view, error) => void runs.push({ commands, view, error }),
+		const connection: PageConnection = {
+			session: (commands, view, error, retry) => void runs.push({ commands, view, error, retry }),
+			after: (delay, then) => void waits.push({ ms: Duration.toMillis(delay), then }),
 			preview: (commands, view) => void (previews.push({ commands, view }), log.push('preview')),
 			cancel: (kind) => void log.push(`cancel ${kind}`),
 			search: () => {},
@@ -277,7 +280,7 @@ describe('the page', () => {
 		const address: Address = { read: () => fragment, write: (next) => void written.push(next), href: () => `https://example.org/#${written.at(-1) ?? fragment}` };
 		let connected = 0;
 		const page = new Page(() => (connected++, connection), address);
-		return { page, runs, previews, log, written, connected: () => connected };
+		return { page, runs, previews, waits, log, written, connected: () => connected };
 	}
 	const io = thing('Q1', 'Io (moon)');
 	const lists = [
@@ -291,27 +294,39 @@ describe('the page', () => {
 		question: { _tag: 'closing', list: 'moons', text: 'Is this your whole list?' }
 	});
 
-	it('stays pending through an inline retry failure and cancels a scheduled retry on stop', () => {
-		vi.useFakeTimers();
-		try {
-			const trace: string[] = [];
-			const page = new Page(() => ({
-				session(_, __, fail, retry) {
-					trace.push(`${retry}:${page.pending}`);
-					fail('bad');
-					trace.push(`returned:${page.pending}`);
-				},
-				close() { trace.push('close'); },
-				preview() {}, cancel() {}, search() {}
-			}), { read: () => '', write() {}, href: () => '' });
-			page.name(io, []);
-			vi.advanceTimersByTime(1000);
-			expect(page.view.status.phase).toBe('error');
-			page.name(thing('Q2', 'Europa'), []);
-			page.stop();
-			vi.runAllTimers();
-			expect(trace).toEqual(['false:true', 'returned:true', 'true:true', 'returned:true', 'false:true', 'returned:true', 'close']);
-		} finally { vi.useRealTimers(); }
+	it('stays pending through an inline retry failure and leaves its one-second wait to the connection, which stop closes', () => {
+		const trace: string[] = [];
+		let waited = () => {};
+		const page = new Page(() => ({
+			session(_, __, fail, retry) {
+				trace.push(`${retry}:${page.pending}`);
+				fail('bad');
+				trace.push(`returned:${page.pending}`);
+			},
+			after(delay, then) {
+				trace.push(`after ${Duration.toMillis(delay)}:${page.pending}`);
+				waited = then;
+			},
+			close() { trace.push('close'); },
+			preview() {}, cancel() {}, search() {}
+		}), { read: () => '', write() {}, href: () => '' });
+		page.name(io, []);
+		waited();
+		expect(page.view.status.phase).toBe('error');
+		page.name(thing('Q2', 'Europa'), []);
+		page.stop();
+		expect(trace).toEqual(['false:true', 'after 1000:true', 'returned:true', 'true:true', 'returned:true', 'false:true', 'after 1000:true', 'returned:true', 'close']);
+	});
+	it('repairs a partial list once, a second later, and never replaces the question on screen', () => {
+		const { page, runs, waits } = world();
+		page.name(io, []);
+		runs[0]!.view({ ...asking, status: { ...asking.status, partial: 'list', gaps: ['categories'] } }, true);
+		expect([runs.length, waits.map((wait) => wait.ms)]).toEqual([1, [1000]]);
+		waits[0]!.then();
+		expect(runs.map((run) => run.retry)).toEqual([false, true]);
+		runs[1]!.view(asking, true);
+		expect([page.view.question, page.view.status.partial, page.recovered]).toEqual([asking.question, 'list', false]);
+		expect(waits.length).toBe(1);
 	});
 	it('withdraws the gas giants result as soon as Earth joins Jupiter and Saturn', () => {
 		const { page, runs } = world();

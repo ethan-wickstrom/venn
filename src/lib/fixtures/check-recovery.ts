@@ -1,8 +1,11 @@
-import { engine } from '../browser.ts';
-import { start } from '../start.ts';
+import * as Effect from 'effect/Effect';
+import * as Layer from 'effect/Layer';
+import { Connection } from '../application.ts';
 import type { Command, View } from '../contract.ts';
 import { theData, titleOf } from '../data/titles.ts';
-import { createSession } from '../engine/index.ts';
+import { createSession, Network } from '../engine/index.ts';
+import { Session } from '../engine/tag.ts';
+import type { Reply } from '../engine/net.ts';
 import { replay, request, type Answer } from '../engine/recording.ts';
 import recording from '../engine/session.recorded.json' with { type: 'json' };
 import type { Page } from '../page.svelte.ts';
@@ -16,45 +19,50 @@ export function beginRecovery(page: Page, outcome: 'partial' | 'recovered') {
 	const replies: { id: number; view: View; done: boolean }[] = [];
 	const errors: string[] = [];
 	const pending: boolean[] = [];
-	const connect = engine.connect;
 	const answers: Record<string, Answer> = recording;
 	let first = true;
-	const connection = start(createSession({
-		wait: async () => {},
-		async fetch(input, init) {
-			const { key, query } = request(input, init);
-			// Lose both routes to a list initially: shared statements and names for article lookup.
-			const names = query?.includes('SAMPLE(?en)') && query.includes('wd:Q3123 wd:Q3143 } OPTIONAL');
-			if (first && (names || query?.includes('VALUES ?p {'))) return new Response(null, { status: 500 });
-			if (outcome === 'partial' && query?.includes('ps:P4224')) return new Response(null, { status: 500 });
-			const answer = answers[key];
-			if (!answer) {
-				// The engine can tolerate missing reads. An incomplete fixture must fail the test instead.
-				errors.push('Unrecorded: ' + key);
-				throw new Error(key);
+	const serve: Reply = async (url, init) => {
+		const { key, query } = request(url, init);
+		// Lose both routes to a list initially: shared statements and names for article lookup.
+		const names = query?.includes('SAMPLE(?en)') && query.includes('wd:Q3123 wd:Q3143 } OPTIONAL');
+		if (first && (names || query?.includes('VALUES ?p {'))) return new Response(null, { status: 500 });
+		if (outcome === 'partial' && query?.includes('ps:P4224')) return new Response(null, { status: 500 });
+		const answer = answers[key];
+		if (!answer) {
+			// The engine can tolerate missing reads. An incomplete fixture must fail the test instead.
+			errors.push('Unrecorded: ' + key);
+			throw new Error(key);
+		}
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		return replay(answer);
+	};
+	// The page's own Connection, watched, on a session whose network answers from the recording and starts each query
+	// at once. It becomes the page's root for the page's first connection, and lives as long as the page's program.
+	const watched = Layer.effect(Connection, Effect.gen(function*() {
+		const connection = yield* Connection;
+		return Connection.of({
+			...connection,
+			session(commands, receive, fail, retry) {
+				const id = requests.length + 1;
+				requests.push({ id, commands, retry });
+				if (retry) first = false;
+				connection.session(commands, (view, done) => {
+					receive(view, done);
+					if (view.status.phase === 'reading') return;
+					replies.push({ id, view, done });
+					if (view.status.phase === 'nothing') pending.push(page.pending && !page.view.question && !page.view.guess && page.view.status.phase !== 'nothing');
+				}, message => { errors.push(message); fail(message); }, retry);
 			}
-			await new Promise((resolve) => setTimeout(resolve, 0));
-			return replay(answer);
-		}
-	}, { titleOf, theData }));
-	engine.connect = () => ({
-		...connection,
-		session(commands, receive, fail, retry) {
-			const id = requests.length + 1;
-			requests.push({ id, commands, retry });
-			if (retry) first = false;
-			connection.session(commands, (view, done) => {
-				receive(view, done);
-				if (view.status.phase === 'reading') return;
-				replies.push({ id, view, done });
-				if (view.status.phase === 'nothing') pending.push(page.pending && !page.view.question && !page.view.guess && page.view.status.phase !== 'nothing');
-			}, message => { errors.push(message); fail(message); }, retry);
-		}
-	});
+		});
+	}));
+	window.listEngine = watched.pipe(Layer.provide(Connection.layer), Layer.provide(Session.loading(Effect.gen(function*() {
+		const network = yield* Layer.build(Network.layerTest(serve));
+		return yield* Effect.provide(createSession({ titleOf, theData }), network);
+	}))));
 	try {
 		page.start({ _tag: 'session', commands: [{ _tag: 'name', id: 'Q3123' }, { _tag: 'name', id: 'Q3143' }], labels: {} });
 	} finally {
-		engine.connect = connect;
+		delete window.listEngine;
 	}
 	return { requests, replies, pending, errors };
 }

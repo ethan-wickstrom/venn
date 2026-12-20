@@ -1,6 +1,8 @@
-import { readFile, writeFile, rm } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import { BunFileSystem, BunRuntime } from '@effect/platform-bun';
+import { Console, DateTime, Effect, FileSystem } from 'effect';
 import * as S from 'effect/Schema';
-import { labelsOf } from './wikimedia.ts';
+import { labelsOf, Wikimedia } from './wikimedia.ts';
 import { titleOf } from '../src/lib/data/titles.ts';
 
 interface Parsed {
@@ -14,16 +16,16 @@ interface Listed extends Parsed {
 	size: number;
 }
 
-const decodeHidden = S.decodeUnknownSync(S.Array(S.Struct({
+const decodeHidden = S.decodeUnknownEffect(S.fromJsonString(S.Array(S.Struct({
 	id: S.String, where: S.String, tags: S.Array(S.String), count: S.Number
-})));
+}))));
 const reading = S.optionalKey(S.NullOr(S.Struct({ facts: S.optionalKey(S.Array(S.String)), size: S.Number })));
-const decodeBaseline = S.decodeUnknownSync(S.Struct({
+const decodeBaseline = S.decodeUnknownEffect(S.fromJsonString(S.Struct({
 	results: S.Array(S.Struct({ id: S.String, final: reading, closestCandidate: reading }))
-}));
+})));
 
 const BENCH = new URL('../../bench/', import.meta.url);
-const TARGET = new URL('../../research/titles-check.md', import.meta.url);
+const TARGET = fileURLToPath(new URL('../../research/titles-check.md', import.meta.url));
 const RAW = '/tmp/titles-check';
 
 const JUDGED: Record<string, [string, 'fluent' | 'awkward' | 'wrong', string?]> = {
@@ -131,9 +133,11 @@ function roundRobin<T>(groups: Map<string, T[]>, n: number): T[] {
 	return out;
 }
 
-async function main() {
-	const hidden = decodeHidden(JSON.parse(await readFile(new URL('hidden-lists.json', BENCH), 'utf8')));
-	const baseline = decodeBaseline(JSON.parse(await readFile(new URL('results-baseline.json', BENCH), 'utf8')));
+const main = Effect.gen(function* () {
+	const fs = yield* FileSystem.FileSystem;
+	const bench = (name: string) => fs.readFileString(fileURLToPath(new URL(name, BENCH)));
+	const hidden = yield* decodeHidden(yield* bench('hidden-lists.json'));
+	const baseline = yield* decodeBaseline(yield* bench('results-baseline.json'));
 
 	const byTag = new Map<string, Listed[]>();
 	for (const h of hidden) {
@@ -159,13 +163,11 @@ async function main() {
 
 	const ids = new Set<string>();
 	for (const l of lists) { if (l.cls) ids.add(l.cls); for (const f of l.facts) { ids.add(f.property); if (/^Q\d+$/.test(f.value)) ids.add(f.value); } }
-	const labels = await labelsOf(RAW, [...ids], 'check');
-	await rm(RAW, { recursive: true, force: true });
-	if (labels instanceof Error) { console.error(labels.message); process.exit(1); }
+	const labels = yield* labelsOf(RAW, [...ids], 'check').pipe(Effect.ensuring(Effect.ignore(fs.remove(RAW, { recursive: true, force: true }))));
 
 	const counts = { fluent: 0, awkward: 0, wrong: 0, 'not judged': 0 };
 	const lines: string[] = [];
-	lists.forEach((l, i) => {
+	for (const [i, l] of lists.entries()) {
 		const out = titleOf(l, labels);
 		const title = out instanceof Error ? `Error: ${out.message}` : out.title, phrase = out instanceof Error ? '' : out.phrase;
 		const words = [l.cls ? `class ${labels.get(l.cls)}` : 'no class', ...l.facts.map((f) => `${labels.get(f.property) ?? f.property} = ${labels.get(f.value) ?? f.value}`)].join('; ');
@@ -175,12 +177,13 @@ async function main() {
 		counts[judgment]++;
 		const cell = (s: string) => String(s).replaceAll('|', '\\|');
 		lines.push(`| ${i + 1} | ${l.source} ${l.id} | ${cell(words)} | ${cell(title)} | ${cell(phrase)} | ${judgment}${judged && judged[0] === title && judged[2] ? `, ${cell(judged[2])}` : ''} |`);
-		if (process.argv.includes('--keys')) console.log(JSON.stringify(key), JSON.stringify(title));
-	});
+		if (process.argv.includes('--keys')) yield* Console.log(JSON.stringify(key), JSON.stringify(title));
+	}
 
+	const today = DateTime.formatIsoDate(yield* DateTime.now);
 	const md = `# Titles from titleOf on 64 candidate lists
 
-Written by site/scripts/check-titles.ts on ${new Date().toISOString().slice(0, 10)}. Lists 1 to 30 are hidden benchmark lists, their defining query read as a class and facts. Lists 31 to 60 are readings the baseline engine produced, final or closest, with their facts as the engine stated them, e.g. "part of" where a hierarchy was walked. Lists 61 to 64 come from live runs of the page whose titles once read badly. Size is the count the benchmark or the engine gave. Labels were read from Wikidata when the script ran.
+Written by site/scripts/check-titles.ts on ${today}. Lists 1 to 30 are hidden benchmark lists, their defining query read as a class and facts. Lists 31 to 60 are readings the baseline engine produced, final or closest, with their facts as the engine stated them, e.g. "part of" where a hierarchy was walked. Lists 61 to 64 come from live runs of the page whose titles once read badly. Size is the count the benchmark or the engine gave. Labels were read from Wikidata when the script ran.
 
 Fluent means a reader would take it for an editor's title. Awkward means it is correct but reads as machine wording. Wrong means it misstates the list or breaks English.
 
@@ -190,8 +193,8 @@ Fluent ${counts.fluent}, awkward ${counts.awkward}, wrong ${counts.wrong}${count
 |---|---|---|---|---|---|
 ${lines.join('\n')}
 `;
-	await writeFile(TARGET, md);
-	console.log(`wrote ${TARGET.pathname}: fluent ${counts.fluent}, awkward ${counts.awkward}, wrong ${counts.wrong}, not judged ${counts['not judged']}`);
-}
+	yield* fs.writeFileString(TARGET, md);
+	yield* Console.log(`wrote ${TARGET}: fluent ${counts.fluent}, awkward ${counts.awkward}, wrong ${counts.wrong}, not judged ${counts['not judged']}`);
+});
 
-main();
+BunRuntime.runMain(main.pipe(Effect.provide([Wikimedia.layer, BunFileSystem.layer])));

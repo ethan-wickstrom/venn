@@ -7,25 +7,25 @@ const text = S.optionalKey(S.String);
 const pageprops = S.optionalKey(S.Struct({ wikibase_item: text, disambiguation: text }));
 const displayed = S.optionalKey(S.Struct({ value: S.String }));
 
-export const categories = S.decodeUnknownSync(S.Struct({
+export const categories = S.Struct({
 	query: pages(S.Struct({ title: S.String, categories: S.optionalKey(S.Array(S.Struct({ title: S.String }))) })),
 	continue: continuation
-}));
-export const categoryMembers = S.decodeUnknownSync(S.Struct({
+});
+export const categoryMembers = S.Struct({
 	query: pages(S.Struct({ title: S.String, pageprops })), continue: continuation
-}));
-export const pageSearch = S.decodeUnknownSync(S.Struct({
+});
+export const pageSearch = S.Struct({
 	query: pages(S.Struct({ index: S.Int, title: S.String, pageprops }))
-}));
-export const propertyNames = S.decodeUnknownSync(S.Struct({
+});
+export const propertyNames = S.Struct({
 	entities: S.Record(S.String, S.Struct({ labels: S.Struct({ en: displayed, mul: displayed }) }))
-}));
-export const entitySearch = S.decodeUnknownSync(S.Struct({
+});
+export const entitySearch = S.Struct({
 	search: S.Array(S.Struct({
 		id: S.String.check(S.isPattern(/^Q\d+$/)), label: text, description: text,
 		display: S.optionalKey(S.Struct({ label: displayed, description: displayed }))
 	}))
-}));
+});
 
 // Only project terms the reader consumes. Blank-node labels cannot identify things across requests.
 const iri = S.Struct({ type: S.Literal('uri'), value: S.NonEmptyString });
@@ -42,4 +42,8 @@ const binding = S.Struct({
 	n: count, f: count, editions: count, v: value, w: value, t: value
 });
 export type Row = typeof binding.Type;
-export const selectResults = S.decodeUnknownSync(S.Struct({ results: S.Struct({ bindings: S.Array(binding) }) }));
+export const selectResults = S.Struct({ results: S.Struct({ bindings: S.Array(binding) }) });
+
+// The Action API refuses with an error object in a 200 answer. Two of its codes ask the client to slow down.
+export const refusal = S.Struct({ error: S.Unknown });
+export const throttled = S.Struct({ error: S.Struct({ code: S.Literals(['maxlag', 'ratelimited']) }) });

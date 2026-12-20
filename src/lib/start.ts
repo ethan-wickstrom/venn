@@ -1,31 +1,29 @@
-import * as Effect from 'effect/Effect';
 import * as BrowserRuntime from '@effect/platform-browser/BrowserRuntime';
-import { application } from './application.ts';
-import { queryPacer } from './engine/wdqs.ts';
+import * as Effect from 'effect/Effect';
+import * as Layer from 'effect/Layer';
+import { connect, Connection, type PageConnection } from './application.ts';
+import { Session } from './engine/tag.ts';
 
-const load = Effect.gen(function*() {
-	if (import.meta.env.VITE_FIXTURES === '1') {
-		const fixture = yield* Effect.promise(() => import('./fixtures/session.ts'));
-		return fixture.createSession();
-	}
-	const [engine, data] = yield* Effect.all([
+/** The engine on the live network. Its modules load when the program starts, so they stay out of the first bundle. */
+const live = Session.loading(Effect.gen(function*() {
+	const [engine, net, data] = yield* Effect.all([
 		Effect.promise(() => import('./engine/index.ts')),
+		Effect.promise(() => import('./engine/net.ts')),
 		Effect.promise(() => import('./data/titles.ts'))
 	], { concurrency: 'unbounded' });
-	const timers = new Set<ReturnType<typeof setTimeout>>();
-	const wait = (ms: number) => new Promise<void>(resolve => {
-		const timer = setTimeout(() => { timers.delete(timer); resolve(); }, ms);
-		timers.add(timer);
-	});
-	yield* Effect.addFinalizer(() => Effect.sync(() => {
-		for (const timer of timers) clearTimeout(timer);
-		timers.clear();
-	}));
-	return yield* engine.createSession({ beforeQuery: queryPacer(wait), fetch: (...request) => fetch(...request), wait }, data);
-});
+	// The session and its network belong to the page's scope, so their reads and pauses end with the page.
+	return yield* Effect.provide(engine.createSession(data), yield* Layer.build(net.Network.live));
+}));
 
-export function start(make = load) {
-	const { connection, program } = application(make);
+/** The recorded engine that a build made with VITE_FIXTURES=1 replays. */
+const fixture = Session.loading(Effect.map(Effect.promise(() => import('./fixtures/session.ts')), (module) => module.createSession()));
+
+/** The page's requests on the engine this build chose. */
+export const root: Layer.Layer<Connection> = Connection.layer.pipe(Layer.provide(import.meta.env.VITE_FIXTURES === '1' ? fixture : live));
+
+/** Starts the one program, when the page first needs the engine, and gives the page its handle on it. */
+export function start(app: Layer.Layer<Connection> = root): PageConnection {
+	const { connection, program } = connect(app);
 	BrowserRuntime.runMain(program);
 	return connection;
 }

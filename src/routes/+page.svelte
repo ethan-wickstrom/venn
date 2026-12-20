@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { mount, onMount, tick, unmount, untrack } from 'svelte';
-	import { address, copyText, engine, saveCsv } from '#lib/browser.ts';
+	import { address, connectPage, copyText, saveCsv } from '#lib/browser.ts';
 	import { still } from '#lib/motion.ts';
 	import { Page } from '#lib/page.svelte.ts';
 	import { opening } from '#lib/source.ts';
@@ -16,7 +16,7 @@
 	import Work from '#lib/ui/Work.svelte';
 	import { announcement } from '#lib/words.ts';
 
-	const page = new Page(() => engine.connect(), address);
+	const page = new Page(connectPage, address);
 
 	let naming: Naming | undefined = $state();
 	let question: Question | undefined = $state();

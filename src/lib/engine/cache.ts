@@ -5,22 +5,23 @@ import type * as Scope from 'effect/Scope';
 /**
  * What a session has read, by key. `get` answers at once with a value that has arrived. `load` reads the keys that no
  * read has covered, all in one call, and settles when the read of every key it was given has ended, whoever started
- * it. A key its read brings no value for is not kept, so the next load reads it again.
+ * it. A key its read brings no value for is not kept, so the next load reads it again. A read that fails keeps
+ * nothing, and every load waiting on it fails with it.
  */
-export interface Cache<K, V extends {}> {
+export interface Cache<K, V extends {}, E = never> {
 	get(key: K): V | undefined;
-	load(keys: readonly K[], read: (missing: K[]) => Effect.Effect<(key: K) => V | undefined>): Effect.Effect<void>;
+	load(keys: readonly K[], read: (missing: K[]) => Effect.Effect<(key: K) => V | undefined, E>): Effect.Effect<void, E>;
 }
 
 /** A cache to read from and not to fill. */
 export type Reads<K, V extends {}> = Pick<Cache<K, V>, 'get'>;
 
-export function cache<K, V extends {}>(owner: Scope.Scope): Cache<K, V> {
+export function cache<K, V extends {}, E = never>(owner: Scope.Scope): Cache<K, V, E> {
 	const values = new Map<K, V>();
-	const reads = new Map<K, Fiber.Fiber<void>>();
+	const reads = new Map<K, Fiber.Fiber<void, E>>();
 	return {
 		get: (key) => values.get(key),
-		load: Effect.fnUntraced(function*(keys: readonly K[], read: (missing: K[]) => Effect.Effect<(key: K) => V | undefined>) {
+		load: Effect.fnUntraced(function*(keys: readonly K[], read: (missing: K[]) => Effect.Effect<(key: K) => V | undefined, E>) {
 			const wanted = [...new Set(keys)];
 			const missing = wanted.filter((key) => !values.has(key) && !reads.has(key));
 			const pending = new Set(wanted.map(key => reads.get(key)));

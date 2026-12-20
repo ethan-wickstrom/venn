@@ -1,14 +1,9 @@
-import { createReadStream, createWriteStream } from 'node:fs';
-import { access, mkdir, rename, rm, open, readFile, writeFile } from 'node:fs/promises';
-import { createInterface } from 'node:readline';
-import { pipeline } from 'node:stream/promises';
+import { BunFileSystem } from '@effect/platform-bun';
+import { Context, Duration, Effect, Exit, FileSystem, Layer, Match, type PlatformError, Schedule, Semaphore, Stream } from 'effect';
 import * as S from 'effect/Schema';
+import { FetchHttpClient, HttpClient, HttpClientError, HttpClientRequest, type HttpClientResponse } from 'effect/http';
 
-import { queryPacer, SITE_AGENT as USER_AGENT, SPARQL } from '../src/lib/engine/wdqs.ts';
-
-const pace = queryPacer();
-const IN_FLIGHT = 1;
-const DEADLINE_MS = 75_000;
+import { Pacer, QUERY_GAP, SITE_AGENT, SPARQL } from '../src/lib/engine/wdqs.ts';
 
 export const PREFIXES = `PREFIX wd: <http://www.wikidata.org/entity/>
 PREFIX wdt: <http://www.wikidata.org/prop/direct/>
@@ -22,99 +17,169 @@ PREFIX ontolex: <http://www.w3.org/ns/lemon/ontolex#>
 PREFIX schema: <http://schema.org/>
 `;
 
-type Row = Record<string, string | undefined>;
+const WDQS_DEADLINE = Duration.seconds(75);
+const WIKIPEDIA = 'https://en.wikipedia.org/w/api.php';
+const WIKIPEDIA_GAP = Duration.millis(400);
+const WIKIPEDIA_DEADLINE = Duration.seconds(30);
+const WIKIPEDIA_RETRIES = 5;
 
-type Posted =
-	| 'ok'
-	| { wait: number | null; why?: undefined; fatal?: undefined }
-	| { why: string; fatal?: boolean; wait?: undefined };
+export type Row = Readonly<Record<string, string | undefined>>;
 
 const link = S.Struct({ from: S.String, to: S.String });
-const decodeLead = S.decodeUnknownSync(S.Struct({
+const Lead = S.Struct({
 	error: S.optionalKey(S.Struct({ code: S.String, info: S.String })),
 	query: S.optionalKey(S.Struct({
 		pages: S.optionalKey(S.Array(S.Struct({ title: S.String, extract: S.optionalKey(S.String) }))),
 		normalized: S.optionalKey(S.Array(link)), redirects: S.optionalKey(S.Array(link))
 	})),
 	continue: S.optionalKey(S.Record(S.String, S.Union([S.String, S.flip(S.FiniteFromString)])))
+});
+const decodeLead = S.decodeUnknownEffect(S.fromJsonString(Lead));
+export type Answer = Omit<typeof Lead.Type, 'error'>;
+
+export class RequestFailed extends S.TaggedError<RequestFailed>()('RequestFailed', { status: S.optionalKey(S.Number), detail: S.String }) {}
+/** The answer ended before its last row did. */
+export class AnswerCutOff extends S.TaggedError<AnswerCutOff>()('AnswerCutOff', {}) {}
+/** Wikipedia's replicas lagged past `maxlag` on every try. */
+export class DatabaseLagged extends S.TaggedError<DatabaseLagged>()('DatabaseLagged', {}) {}
+export class ApiRefused extends S.TaggedError<ApiRefused>()('ApiRefused', { code: S.String, info: S.String }) {}
+export class AnswerUndecodable extends S.TaggedError<AnswerUndecodable>()('AnswerUndecodable', { cause: S.Defect() }) {}
+export class FileFailed extends S.TaggedError<FileFailed>()('FileFailed', { cause: S.Defect() }) {}
+
+const Reason = S.Union([RequestFailed, AnswerCutOff, DatabaseLagged, ApiRefused, AnswerUndecodable, FileFailed]);
+
+const describe = (reason: typeof Reason.Type) => Match.value(reason).pipe(Match.tagsExhaustive({
+	RequestFailed: ({ status, detail }) => (status === undefined ? detail : `${status} ${detail}`),
+	AnswerCutOff: () => 'answer cut off',
+	DatabaseLagged: () => `database lagged on all ${WIKIPEDIA_RETRIES + 1} tries`,
+	ApiRefused: ({ code, info }) => `${code} ${info}`,
+	AnswerUndecodable: ({ cause }) => String(cause),
+	FileFailed: ({ cause }) => String(cause),
 }));
 
-let active = 0;
-const queue: (() => void)[] = [];
-const acquire = () => (active < IN_FLIGHT ? (active++, Promise.resolve()) : new Promise<void>((go) => queue.push(go)));
-const release = () => { const next = queue.shift(); if (next) next(); else active--; };
-const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
-const exists = (file: string) => access(file).then(() => true, () => false);
-
-const retryAfter = (value: string | null) => {
-	if (!value) return null;
-	const s = Number(value);
-	if (Number.isFinite(s)) return s;
-	const at = Date.parse(value);
-	return Number.isFinite(at) ? Math.max(0, (at - Date.now()) / 1000) : null;
-};
-
-async function complete(file: string) {
-	const handle = await open(file, 'r');
-	try {
-		const { size } = await handle.stat();
-		if (size === 0) return false;
-		const { buffer } = await handle.read(Buffer.alloc(1), 0, 1, size - 1);
-		return buffer[0] === 0x0a;
-	} finally { await handle.close(); }
+/** Why one named download failed. */
+export class WikimediaError extends S.TaggedError<WikimediaError>()('WikimediaError', { download: S.String, reason: Reason }) {
+	override get message() { return `${this.download}: ${describe(this.reason)}`; }
 }
 
-async function post(query: string, file: string): Promise<Posted> {
-	const body = new URLSearchParams({ query, timeout: '60s' });
-	let res: Response;
-	try {
-		res = await fetch(SPARQL, {
-			method: 'POST', body, signal: AbortSignal.timeout(DEADLINE_MS),
-			headers: { 'User-Agent': USER_AGENT, Accept: 'text/tab-separated-values' },
-		});
-	} catch (error) {
-		if (!(error instanceof Error)) return { why: String(error) };
-		if (error.name === 'TimeoutError') return { why: 'timeout' };
-		const { cause } = error;
-		const code = cause && typeof cause === 'object' && 'code' in cause ? cause.code : undefined;
-		return { why: String(code ?? error.message) };
-	}
-	if (res.status === 429 || res.status === 503) { await res.body?.cancel(); return { wait: retryAfter(res.headers.get('retry-after')) }; }
-	if (res.status !== 200) {
-		const text = (await res.text().catch(() => '')).slice(0, 300).replace(/\s+/g, ' ');
-		return { why: `${res.status} ${text}`, fatal: res.status < 500 || res.status === 504 };
-	}
-	const part = file + '.part';
-	try {
-		if (!res.body) throw new Error('missing body');
-		await pipeline(res.body, createWriteStream(part));
-	} catch (error) {
-		await rm(part, { force: true });
-		return { why: 'cut off: ' + (error instanceof Error ? error.message : String(error)) };
-	}
-	if (!(await complete(part))) { await rm(part, { force: true }); return { why: 'answer cut off' }; }
-	await rename(part, file);
-	return 'ok';
+// The status text of a failed request is the only explanation WDQS gives for a malformed query.
+const requestFailed = Effect.fnUntraced(function* (error: HttpClientError.HttpClientError) {
+	const { response } = error;
+	if (!response) return new RequestFailed({ detail: error.message });
+	const text = yield* Effect.orElseSucceed(response.text, () => '');
+	return new RequestFailed({ status: response.status, detail: text.slice(0, 300).replace(/\s+/g, ' ') });
+});
+
+/** Gives every failure of one download a reason, so callers handle a single error type. */
+const named = <A, R>(download: string, effect: Effect.Effect<A, HttpClientError.HttpClientError | AnswerCutOff | DatabaseLagged | ApiRefused | S.SchemaError | PlatformError.PlatformError, R>) =>
+	effect.pipe(Effect.catchTags({
+		HttpClientError: (error) => Effect.flatMap(requestFailed(error), (reason) => Effect.fail(new WikimediaError({ download, reason }))),
+		AnswerCutOff: (reason) => Effect.fail(new WikimediaError({ download, reason })),
+		DatabaseLagged: (reason) => Effect.fail(new WikimediaError({ download, reason })),
+		ApiRefused: (reason) => Effect.fail(new WikimediaError({ download, reason })),
+		SchemaError: (cause) => Effect.fail(new WikimediaError({ download, reason: new AnswerUndecodable({ cause }) })),
+		PlatformError: (cause) => Effect.fail(new WikimediaError({ download, reason: new FileFailed({ cause }) })),
+	}));
+
+/**
+ * Writes `file.part`, then renames it to `file`. The part is a resource: any failure or interruption before the
+ * rename removes it, so a saved answer is always whole.
+ */
+const writeAtomically = <E, R>(fs: FileSystem.FileSystem, file: string, write: (part: string) => Effect.Effect<void, E, R>) =>
+	Effect.scoped(Effect.gen(function* () {
+		const part = yield* Effect.acquireRelease(
+			Effect.succeed(`${file}.part`),
+			(part, exit) => (Exit.isSuccess(exit) ? Effect.void : Effect.ignore(fs.remove(part, { force: true })))
+		);
+		yield* write(part);
+		yield* fs.rename(part, file);
+	}));
+
+// WDQS: a query that timed out at the gateway (504) would only time out again.
+const gatewayTimeout = (input: unknown) => HttpClientError.isHttpClientError(input) && input.response?.status === 504;
+const wdqsRetry = Schedule.spaced('5 seconds').pipe(Schedule.while(({ input }) => !gatewayTimeout(input)));
+
+/**
+ * Wikidata Query Service and English Wikipedia downloads, saved as files and reused when present.
+ * One request is in flight at a time. Every attempt, retries included, waits for its service's pacer.
+ */
+export class Wikimedia extends Context.Service<Wikimedia, {
+	/** Saves the TSV answer to `dir/name.tsv` and returns that path. */
+	readonly tsv: (dir: string, name: string, query: string) => Effect.Effect<string, WikimediaError>;
+	/** Saves the Action API answer to `dir/name.json` and returns it decoded. */
+	readonly wikipedia: (dir: string, name: string, params: Readonly<Record<string, string>>) => Effect.Effect<Answer, WikimediaError>;
+}>()('venn/scripts/Wikimedia') {
+	static readonly layerNoDeps: Layer.Layer<Wikimedia, never, HttpClient.HttpClient | FileSystem.FileSystem> = Layer.effect(Wikimedia, Effect.gen(function* () {
+		const fs = yield* FileSystem.FileSystem;
+		const inFlight = yield* Semaphore.make(1);
+		const wdqsPacer = yield* Pacer.make(QUERY_GAP);
+		const wikipediaPacer = yield* Pacer.make(WIKIPEDIA_GAP);
+		const client = (yield* HttpClient.HttpClient).pipe(
+			HttpClient.mapRequest(HttpClientRequest.setHeader('User-Agent', SITE_AGENT)),
+			HttpClient.filterStatusOk
+		);
+		// maxlag answers carry HTTP 200 and the MediaWiki-API-Error header.
+		const wikipediaClient = client.pipe(
+			HttpClient.tap((response) => (response.headers['mediawiki-api-error'] === 'maxlag' ? Effect.fail(new DatabaseLagged()) : Effect.void)),
+			HttpClient.tap((response) => response.text),
+			HttpClient.timeout(WIKIPEDIA_DEADLINE),
+			HttpClient.transformResponse((send) => wikipediaPacer.paced(send)),
+			HttpClient.retryTransient({ schedule: Schedule.exponential('5 seconds'), times: WIKIPEDIA_RETRIES, while: (error) => error._tag === 'DatabaseLagged' })
+		);
+
+		const save = (file: string) => (response: HttpClientResponse.HttpClientResponse) => writeAtomically(fs, file, (part) => Effect.gen(function* () {
+			let last: number | undefined;
+			yield* response.stream.pipe(
+				Stream.tap((chunk) => Effect.sync(() => { last = chunk.at(-1) ?? last; })),
+				Stream.run(fs.sink(part))
+			);
+			if (last !== 0x0a) return yield* new AnswerCutOff();
+		}));
+
+		const tsv = Effect.fn('Wikimedia.tsv')(function* (dir: string, name: string, query: string) {
+			const file = `${dir}/${name}.tsv`;
+			if (yield* fs.exists(file)) return file;
+			yield* fs.makeDirectory(dir, { recursive: true });
+			const request = HttpClientRequest.post(SPARQL).pipe(
+				HttpClientRequest.setHeader('Accept', 'text/tab-separated-values'),
+				HttpClientRequest.bodyUrlParams({ query: PREFIXES + query, timeout: '60s' })
+			);
+			yield* inFlight.withPermit(client.pipe(
+				HttpClient.tap(save(file)),
+				HttpClient.timeout(WDQS_DEADLINE),
+				HttpClient.transformResponse((send) => wdqsPacer.paced(send)),
+				HttpClient.retryTransient({ schedule: wdqsRetry, times: 1, while: (error) => error._tag === 'AnswerCutOff' })
+			).execute(request));
+			return file;
+		}, (effect, _dir, name) => named(name, effect));
+
+		const wikipedia = Effect.fn('Wikimedia.wikipedia')(function* (dir: string, name: string, params: Readonly<Record<string, string>>) {
+			const file = `${dir}/${name}.json`;
+			const cached = yield* fs.exists(file);
+			const text = cached
+				? yield* fs.readFileString(file)
+				: yield* inFlight.withPermit(Effect.flatMap(
+					wikipediaClient.execute(HttpClientRequest.get(WIKIPEDIA).pipe(
+						HttpClientRequest.setUrlParams({ ...params, format: 'json', formatversion: '2', maxlag: '5' })
+					)),
+					(response) => response.text
+				));
+			const { error, ...answer } = yield* decodeLead(text);
+			if (error) return yield* new ApiRefused(error);
+			if (!cached) {
+				yield* fs.makeDirectory(dir, { recursive: true });
+				yield* writeAtomically(fs, file, (part) => fs.writeFileString(part, text));
+			}
+			return answer;
+		}, (effect, _dir, name) => named(name, effect));
+
+		return Wikimedia.of({ tsv, wikipedia });
+	}));
+
+	static readonly layer = this.layerNoDeps.pipe(Layer.provide(FetchHttpClient.layer), Layer.provide(BunFileSystem.layer));
 }
 
-export async function fetchTsv(dir: string, name: string, query: string): Promise<string | Error> {
-	const file = `${dir}/${name}.tsv`;
-	if (await exists(file)) return file;
-	await mkdir(dir, { recursive: true });
-	await acquire();
-	try {
-		for (let attempt = 0; ; attempt++) {
-			await pace();
-			const r = await post(PREFIXES + query, file);
-			if (r === 'ok') return file;
-			if (r.fatal) return new Error(`${name}: ${r.why}`);
-			if (!attempt || r.wait !== undefined) await sleep(1000 * (r.wait || 5));
-			if (attempt) return new Error(`${name}: ${r.why ?? 'query service busy'}`);
-		}
-	} finally { release(); }
-}
-
-const escapes: Record<string, string | undefined> = { t: '\t', n: '\n', r: '\r' };
+const escapes: Readonly<Record<string, string | undefined>> = { t: '\t', n: '\n', r: '\r' };
 const term = (cell: string | undefined) => {
 	if (cell === undefined || cell === '') return undefined;
 	if (cell[0] === '<') return cell.slice(cell.lastIndexOf('/') + 1, -1);
@@ -125,63 +190,38 @@ const term = (cell: string | undefined) => {
 	return cell;
 };
 
-export async function* rows(file: string): AsyncGenerator<Row> {
-	const lines = createInterface({ input: createReadStream(file, 'utf8'), crlfDelay: Infinity });
-	let head: string[] | null = null;
-	for await (const line of lines) {
-		if (!line) continue;
+/** Parses a TSV answer into rows keyed by variable name, with IRIs shortened to their last segment. */
+export const parseTsv = (text: string): ReadonlyArray<Row> => {
+	const [head, ...lines] = text.split(/\r?\n/).filter((line) => line !== '');
+	if (head === undefined) return [];
+	const names = head.split('\t').map((name) => name.replace(/^\?/, ''));
+	return lines.map((line) => {
 		const cells = line.split('\t');
-		if (!head) { head = cells.map((h) => h.replace(/^\?/, '')); continue; }
-		const row: Row = {};
-		for (let i = 0; i < head.length; i++) row[head[i]] = term(cells[i]);
-		yield row;
-	}
-}
+		return Object.fromEntries(names.map((name, i) => [name, term(cells[i])]));
+	});
+};
 
-export async function labelsOf(dir: string, ids: string[], tag = 'labels'): Promise<Map<string, string> | Error> {
-	const out = new Map<string, string>(), list = [...new Set(ids)].sort();
-	const batches: string[][] = [];
+/** Reads a saved TSV answer. */
+export const rows = Effect.fn('rows')(function* (file: string): Effect.fn.Return<ReadonlyArray<Row>, PlatformError.PlatformError, FileSystem.FileSystem> {
+	const fs = yield* FileSystem.FileSystem;
+	return parseTsv(yield* fs.readFileString(file));
+});
+
+export const labelsOf = Effect.fn('labelsOf')(function* (dir: string, ids: ReadonlyArray<string>, tag: string): Effect.fn.Return<
+	Map<string, string>, WikimediaError | PlatformError.PlatformError, Wikimedia | FileSystem.FileSystem
+> {
+	const wikimedia = yield* Wikimedia;
+	const list = [...new Set(ids)].sort(), batches: string[][] = [];
 	for (let i = 0; i < list.length; i += 400) batches.push(list.slice(i, i + 400));
-	const files = await Promise.all(batches.map((batch, i) => fetchTsv(dir, `${tag}-${i}`, `SELECT ?x ?en ?mul WHERE {
+	const files = yield* Effect.forEach(batches, (batch, i) => wikimedia.tsv(dir, `${tag}-${i}`, `SELECT ?x ?en ?mul WHERE {
   VALUES ?x { ${batch.map((id) => 'wd:' + id).join(' ')} }
   OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = "en") }
   OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = "mul") }
-}`)));
-	for (const file of files) {
-		if (file instanceof Error) return file;
-		for await (const r of rows(file)) {
-			const label = r.en ?? r.mul;
-			if (r.x && label && !out.get(r.x)) out.set(r.x, label);
-		}
+}`), { concurrency: 'unbounded' });
+	const out = new Map<string, string>();
+	for (const file of files) for (const r of yield* rows(file)) {
+		const label = r.en ?? r.mul;
+		if (r.x && label && !out.get(r.x)) out.set(r.x, label);
 	}
 	return out;
-}
-
-let lastAction = 0;
-
-export async function fetchWikipedia(dir: string, name: string, params: Record<string, string>) {
-	const file = `${dir}/${name}.json`;
-	if (await exists(file)) return decodeLead(JSON.parse(await readFile(file, 'utf8')));
-	await mkdir(dir, { recursive: true });
-	const url = 'https://en.wikipedia.org/w/api.php?' + new URLSearchParams({ ...params, format: 'json', formatversion: '2', maxlag: '5' });
-	await acquire();
-	try {
-		for (let attempt = 0; attempt < 6; attempt++) {
-			const now = Date.now(), at = Math.max(now, lastAction + 400);
-			lastAction = at;
-			if (at > now) await sleep(at - now);
-			let res: Response;
-			try { res = await fetch(url, { headers: { 'User-Agent': USER_AGENT }, signal: AbortSignal.timeout(30_000) }); }
-			catch { await sleep(5000 * 2 ** attempt); continue; }
-			if (res.status === 429 || res.status >= 500) { await res.body?.cancel(); await sleep(1000 * (retryAfter(res.headers.get('retry-after')) ?? 5 * 2 ** attempt)); continue; }
-			const body = await res.text();
-			if (res.status !== 200) return new Error(`${name}: ${res.status} ${body.slice(0, 200)}`);
-			const json = decodeLead(JSON.parse(body));
-			if (json.error?.code === 'maxlag') { await sleep(5000); continue; }
-			if (json.error) return new Error(`${name}: ${json.error.code} ${json.error.info}`);
-			await writeFile(file, body);
-			return json;
-		}
-		return new Error(`${name}: no answer after 6 tries`);
-	} finally { release(); }
-}
+});

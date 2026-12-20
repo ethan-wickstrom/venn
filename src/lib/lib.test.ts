@@ -1,17 +1,32 @@
+import { it as effect } from '@effect/vitest';
+import * as Deferred from 'effect/Deferred';
+import * as Duration from 'effect/Duration';
+import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
-import { describe, expect, it } from 'vitest';
+import * as Fiber from 'effect/Fiber';
+import * as Layer from 'effect/Layer';
+import * as Match from 'effect/Match';
+import * as PubSub from 'effect/PubSub';
+import * as Queue from 'effect/Queue';
+import * as Ref from 'effect/Ref';
+import * as S from 'effect/Schema';
+import * as HttpClient from 'effect/http/HttpClient';
+import * as HttpClientResponse from 'effect/http/HttpClientResponse';
+import * as TestClock from 'effect/testing/TestClock';
+import { describe, expect, it } from '@effect/vitest';
 import { decodeSession, encodeSession } from './address.ts';
-import { application } from './application.ts';
+import { connect, Connection } from './application.ts';
+import * as Tag from './engine/tag.ts';
 import { answerTo, namedIn, pastOf, revised, subjectOf } from './commands.ts';
 import { arrowStep, cellsOf, combobox, shown, type Event, type State as Box } from './ui/combobox.ts';
 import { mergeRows, showing } from './page/showing.ts';
-import type { Command, Phase, Question, View } from './contract.ts';
+import type { Command, Phase, Question, Suggestion, View } from './contract.ts';
 import type { Fact } from './engine/facts.ts';
 import { fold } from './engine/fold.ts';
-import { createClient, observe } from './engine/testing.ts';
-import { TooSlow, type Platform } from './engine/net.ts';
+import { Network, TooSlow, Transport } from './engine/net.ts';
+import { categories, categoryMembers, entitySearch, selectResults, type Row } from './engine/responses.ts';
 import { createReader } from './engine/wikidata.ts';
-import { SPARQL } from './engine/wdqs.ts';
+import { Pacer, SPARQL } from './engine/wdqs.ts';
 import { tableText, toCsv, toTsv } from './export.ts';
 import { scenes, sceneView } from './fixtures/scenes.ts';
 import { createSession, viewOf } from './fixtures/session.ts';
@@ -31,7 +46,6 @@ const every: Command[] = [
 	{ _tag: 'uncolumn', property: 'P57' }
 ];
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const view = (note: string): View => ({ ...sceneView(scenes.empty!), status: { phase: 'asking', note } });
 
 describe('the address', () => {
@@ -119,233 +133,360 @@ describe('the engine’s reading of the commands', () => {
 });
 
 describe('the engine’s requests', () => {
-	const rows = { results: { bindings: [{ n: { type: 'literal', value: '39' } }] } };
-	type Reply = { status: number; retryAfter?: string; json?: unknown } | Error;
-	function scripted(reply: (url: string, nth: number, query: string) => Reply) {
-		const asked: string[] = [];
-		const waited: number[] = [];
-		const platform: Platform = {
-			fetch: async (input, init) => {
-				const url = String(input);
-				asked.push(url);
-				const answer = reply(url, asked.length - 1, init?.body instanceof URLSearchParams ? (init.body.get('query') ?? '') : '');
-				if (answer instanceof Error) throw answer;
-				return new Response(JSON.stringify(answer.json), { status: answer.status, headers: answer.retryAfter ? { 'retry-after': answer.retryAfter } : {} });
-			},
-			wait: async (ms) => void waited.push(ms)
-		};
-		return { platform, asked, waited };
-	}
+	const select = (...bindings: Row[]) => ({ results: { bindings } }) satisfies typeof selectResults.Encoded;
+	const rows = select({ n: { type: 'literal', value: '39' } });
+	const entity = (id: string): NonNullable<Row['x']> => ({ type: 'uri', value: `http://www.wikidata.org/entity/${id}` });
+	/** How a stand-in service treats one request: it answers, or it never answers. */
+	type Reply =
+		| { readonly _tag: 'Answer'; readonly status: number; readonly retryAfter?: string | undefined; readonly json?: unknown }
+		| { readonly _tag: 'Silent' };
+	const answer = (status: number, rest: { retryAfter?: string | undefined; json?: unknown } = {}): Reply => ({ _tag: 'Answer', status, ...rest });
+	const silent: Reply = { _tag: 'Silent' };
 
-	it('waits as long as a busy service asks, then asks it again', async () => {
-		const { platform, asked, waited } = scripted((_, nth) => (nth === 0 ? { status: 429, retryAfter: '2' } : { status: 200, json: rows }));
-		expect(await createClient(platform).sparql('SELECT ?n {}', ['n'])).toEqual([{ n: { type: 'literal', value: '39' } }]);
-		expect(waited).toEqual([2000]);
-		expect(asked).toEqual([SPARQL, SPARQL]);
-	});
-	it.each([
+	/** What the stand-in services were asked, in order, and each request once it is answered or left unanswered. */
+	class Wire extends Context.Service<Wire, { readonly asked: Ref.Ref<readonly string[]>; readonly handled: Queue.Queue<string> }>()('venn/test/Wire') {}
+	const asked = Effect.gen(function*() { return yield* Ref.get((yield* Wire).asked); });
+	/** Waits until the stand-ins have handled one more request. */
+	const handled = Effect.gen(function*() { return yield* Queue.take((yield* Wire).handled); });
+
+	/** The engine's client, unpaced, talking to stand-ins for WDQS and the MediaWiki APIs that treat the nth request as `reply` says. */
+	const serving = (reply: (url: string, nth: number, query: string) => Reply) => {
+		const wire = Layer.effect(Wire, Effect.gen(function*() {
+			return Wire.of({ asked: yield* Ref.make<readonly string[]>([]), handled: yield* Queue.unbounded<string>() });
+		}));
+		const services = Layer.effect(HttpClient.HttpClient, Effect.gen(function*() {
+			const { asked, handled } = yield* Wire;
+			return HttpClient.make((request, url) => Effect.gen(function*() {
+				const before = yield* Ref.getAndUpdate(asked, (urls) => [...urls, url.href]);
+				const form = request.body._tag === 'Raw' && request.body.body instanceof URLSearchParams ? request.body.body : undefined;
+				const given = reply(url.href, before.length, form?.get('query') ?? '');
+				return yield* Match.value(given).pipe(Match.tagsExhaustive({
+					Answer: ({ status, retryAfter, json }) => Effect.gen(function*() {
+						const response = HttpClientResponse.fromWeb(request, new Response(JSON.stringify(json), { status, headers: retryAfter ? { 'retry-after': retryAfter } : {} }));
+						// The body is read before the answer is handed over, so the client never waits on it.
+						yield* Effect.ignore(response.text);
+						yield* Queue.offer(handled, url.href);
+						return response;
+					}),
+					Silent: () => Effect.andThen(Queue.offer(handled, url.href), Effect.never)
+				}));
+			}));
+		}));
+		return Network.layer.pipe(Layer.provideMerge(Layer.mergeAll(services, Pacer.layerTest)), Layer.provideMerge(wire));
+	};
+	const API = 'https://www.wikidata.org/w/api.php';
+	const WIKIPEDIA = 'https://en.wikipedia.org/w/api.php';
+	const anything = S.Struct({});
+
+	it.effect('waits as long as a busy service asks, then asks it again', () => Effect.gen(function*() {
+		const read = yield* Effect.forkChild((yield* Network).sparql('SELECT ?n {}', ['n']));
+		yield* handled;
+		yield* TestClock.adjust(Duration.millis(1999));
+		expect(yield* asked).toEqual([SPARQL]);
+		yield* TestClock.adjust(Duration.millis(1));
+		expect(yield* Fiber.join(read)).toEqual([{ n: { type: 'literal', value: '39' } }]);
+		expect(yield* asked).toEqual([SPARQL, SPARQL]);
+	}).pipe(Effect.provide(serving((_, nth) => (nth === 0 ? answer(429, { retryAfter: '2' }) : answer(200, { json: rows }))))));
+	it.effect.each([
 		{ status: 429, delay: 5000 },
 		{ status: 503, retryAfter: 'invalid', delay: 5000 },
 		{ status: 200, json: { error: { code: 'maxlag' } }, delay: 5000 },
 		{ status: 200, json: { error: { code: 'ratelimited' } }, retryAfter: '17', delay: 17000 }
-	])('resumes search and reads after a shared host pause: %o', async (reply) => {
-		const { platform, asked } = scripted((_, n) => n ? { status: 200, json: {} } : reply);
-		const resume = Promise.withResolvers<void>();
-		const waits: number[] = [];
-		const client = createClient({ ...platform, wait: (ms) => { waits.push(ms); return resume.promise; } });
-		const url = 'https://www.wikidata.org/w/api.php';
-		expect(await client.api({ search: 'Io' }, () => true)).toBeInstanceOf(Error);
-		expect(await client.get(url, () => true)).toBeInstanceOf(Error);
-		expect(await client.search(url, () => true)).toBeInstanceOf(Error);
-		expect(await client.search('https://en.wikipedia.org/w/api.php', () => true)).toBe(true);
-		expect(asked).toHaveLength(2);
-		expect(waits).toEqual([reply.delay]);
-		resume.resolve();
-		await new Promise<void>((done) => setImmediate(done));
-		expect(await client.get(url, () => true)).toBe(true);
-		expect(await client.search(url, () => true)).toBe(true);
-		expect(asked).toHaveLength(4);
-	});
-	it('keeps the label without exposing uncredited thumbnails or decoding malformed file URLs', async () => {
-		const page = { index: 1, title: 'Io', pageprops: { wikibase_item: 'Q3123' }, thumbnail: { source: 'https://example.org/io.jpg' } };
-		const binding = { x: { type: 'uri', value: 'http://www.wikidata.org/entity/Q3123' }, english: { type: 'literal', value: 'Io' }, picture: { type: 'uri', value: 'https://example.org/%zz' } };
-		const { platform } = scripted((url, _, query) => ({ status: 200, json: query
-			? { results: { bindings: [binding] } }
-			: url.includes('wikipedia.org') ? { query: { pages: [page] } } : { search: [] } }));
-		const reader = createReader(createClient(platform).client);
-		expect(await observe(reader.searchNames('Io'))).toEqual([{ id: 'Q3123', label: 'Io', description: '' }]);
-		const look = (await observe(reader.looks(['Q3123']))).get('Q3123');
+	])('resumes search and reads after a shared host pause: %o', ({ delay, ...reply }) => Effect.gen(function*() {
+		const client = yield* Network;
+		expect(yield* Effect.flip(client.api({ search: 'Io' }, anything))).toBeInstanceOf(Error);
+		expect(yield* Effect.flip(client.get(API, anything))).toMatchObject({ _tag: 'Paused' });
+		expect(yield* Effect.flip(client.search(API, anything))).toMatchObject({ _tag: 'Paused' });
+		expect(yield* client.search(WIKIPEDIA, anything)).toEqual({});
+		expect(yield* asked).toHaveLength(2);
+		yield* TestClock.adjust(Duration.millis(delay - 1));
+		expect(yield* Effect.flip(client.get(API, anything))).toMatchObject({ _tag: 'Paused' });
+		yield* TestClock.adjust(Duration.millis(1));
+		expect(yield* client.get(API, anything)).toEqual({});
+		expect(yield* client.search(API, anything)).toEqual({});
+		expect(yield* asked).toHaveLength(4);
+	}).pipe(Effect.provide(serving((_, n) => (n ? answer(200, { json: {} }) : answer(reply.status, reply))))));
+	it.effect('keeps the label without exposing uncredited thumbnails or decoding malformed file URLs', () => Effect.gen(function*() {
+		const reader = createReader(yield* Network);
+		expect(yield* reader.searchNames('Io')).toEqual([{ id: 'Q3123', label: 'Io', description: '' }]);
+		const look = (yield* reader.looks(['Q3123'])).got.get('Q3123');
 		expect(look?.label).toBe('Io');
 		expect(look).not.toHaveProperty('image');
-	});
-	it('honors maxlag in an HTTP success and retries only once', async () => {
-		const { platform, waited, asked } = scripted(() => ({ status: 200, json: { error: { code: 'maxlag' } } }));
-		const client = createClient(platform);
-		expect(await client.get('https://www.wikidata.org/w/api.php', () => [])).toBeInstanceOf(Error);
-		expect(asked).toHaveLength(2);
-		expect(waited).toEqual([5000, 5000]);
-	});
-	it('pauses the whole rate-limited host without blocking unrelated reads', async () => {
-		const { platform, asked } = scripted((_, n) => n ? { status: 200, json: rows } : { status: 429, retryAfter: '60' });
-		const resume = Promise.withResolvers<void>();
-		const client = createClient({ ...platform, wait: () => resume.promise });
-		await client.sparql('first', []);
-		await client.sparql('second', []);
-		const other = 'https://en.wikipedia.org/w/api.php';
-		expect(await client.get(other, () => true)).toBe(true);
-		expect(asked).toEqual([SPARQL, other]);
-		resume.resolve();
-	});
-	it('reports a refused query without switching graphs', async () => {
-		const said: string[] = [];
-		const { platform, asked } = scripted((url) => (url === SPARQL ? { status: 500 } : { status: 200, json: rows }));
-		const client = createClient(platform, { onSlow: (text) => said.push(text) });
-		expect(await client.sparql('SELECT ?n {}', ['n'])).toBeInstanceOf(Error);
-		expect(asked).toEqual([SPARQL]);
-		expect(said.at(-1)).toContain('One lookup failed');
-	});
-	it.each([true, false])('stops on timeout but allows a later retry (optional: %s)', async (optional) => {
-		const late = Object.assign(new Error('late'), { name: 'TimeoutError' });
-		const { platform, asked } = scripted((_, nth) => (nth === 0 ? late : { status: 200, json: rows }));
-		const client = createClient(platform);
-		expect(await client.sparql('SELECT ?n {}', ['n'], 100, optional)).toBeInstanceOf(TooSlow);
-		expect(asked).toEqual([SPARQL]);
-		expect(await client.sparql('SELECT ?n {}', ['n'], 100, optional)).toEqual([{ n: { type: 'literal', value: '39' } }]);
-		expect(asked).toEqual([SPARQL, SPARQL]);
-	});
-	it('gives a thing with no value no cells, and leaves out the things whose cells it could not read', async () => {
+	}).pipe(Effect.provide(serving((url, _, query) => {
+		// The thumbnail and the picture are what a service sends that the reader must not pass on.
+		const page = { index: 1, title: 'Io', pageprops: { wikibase_item: 'Q3123' }, thumbnail: { source: 'https://example.org/io.jpg' } };
+		const binding = { x: entity('Q3123'), english: { type: 'literal', value: 'Io' }, picture: { type: 'uri', value: 'https://example.org/%zz' } };
+		return answer(200, { json: query
+			? { results: { bindings: [binding] } }
+			: url.includes('wikipedia.org') ? { query: { pages: [page] } } : { search: [] } satisfies typeof entitySearch.Encoded });
+	}))));
+	it.effect('honors maxlag in an HTTP success and retries only once', () => Effect.gen(function*() {
+		const client = yield* Network;
+		const read = yield* Effect.forkChild(Effect.flip(client.get(API, S.Unknown)));
+		yield* handled;
+		yield* TestClock.adjust(Duration.millis(4999));
+		expect(yield* asked).toHaveLength(1);
+		yield* TestClock.adjust(Duration.millis(1));
+		expect(yield* Fiber.join(read)).toMatchObject({ _tag: 'Paused' });
+		expect(yield* asked).toHaveLength(2);
+		// The second maxlag pauses the host for five seconds more, and nothing asks it a third time until then.
+		yield* TestClock.adjust(Duration.millis(4999));
+		expect(yield* Effect.flip(client.search(API, S.Unknown))).toMatchObject({ _tag: 'Paused' });
+		yield* TestClock.adjust(Duration.millis(1));
+		expect(yield* Effect.flip(client.search(API, S.Unknown))).toBeInstanceOf(Error);
+		expect(yield* asked).toHaveLength(3);
+	}).pipe(Effect.provide(serving(() => answer(200, { json: { error: { code: 'maxlag' } } })))));
+	it.effect('pauses the whole rate-limited host without blocking unrelated reads', () => Effect.gen(function*() {
+		const client = yield* Network;
+		expect(yield* Effect.flip(client.sparql('first', []))).toMatchObject({ _tag: 'Paused' });
+		expect(yield* Effect.flip(client.sparql('second', []))).toMatchObject({ _tag: 'Paused' });
+		expect(yield* client.get(WIKIPEDIA, S.Unknown)).toEqual(rows);
+		expect(yield* asked).toEqual([SPARQL, WIKIPEDIA]);
+	}).pipe(Effect.provide(serving((_, n) => (n ? answer(200, { json: rows }) : answer(429, { retryAfter: '60' }))))));
+	it.effect('reports a refused query without switching graphs', () => Effect.gen(function*() {
+		const client = yield* Network;
+		const heard = yield* PubSub.subscribe(client.notices);
+		expect(yield* Effect.flip(client.sparql('SELECT ?n {}', ['n']))).toBeInstanceOf(Error);
+		expect(yield* asked).toEqual([SPARQL]);
+		expect((yield* PubSub.takeAll(heard)).at(-1)?.text).toContain('One lookup failed');
+	}).pipe(Effect.provide(serving((url) => (url === SPARQL ? answer(500) : answer(200, { json: rows }))))));
+	it.effect.each([true, false])('stops on timeout but allows a later retry (optional: %s)', (optional) => Effect.gen(function*() {
+		const read = (yield* Network).sparql('SELECT ?n {}', ['n'], 100, optional);
+		const late = yield* Effect.forkChild(Effect.flip(read));
+		yield* handled;
+		yield* TestClock.adjust(Duration.millis(100));
+		expect(yield* Fiber.join(late)).toBeInstanceOf(TooSlow);
+		expect(yield* asked).toEqual([SPARQL]);
+		expect(yield* read).toEqual([{ n: { type: 'literal', value: '39' } }]);
+		expect(yield* asked).toEqual([SPARQL, SPARQL]);
+	}).pipe(Effect.provide(serving((_, nth) => (nth === 0 ? silent : answer(200, { json: rows }))))));
+	it.effect('gives a thing with no value no cells, and fails the column when it could not read the cells of some things', () => Effect.gen(function*() {
 		// 401 things are read in two requests: the first 400 by id are answered, and the last one, Q99, is refused.
+		const read = createReader(yield* Network);
 		const ids = Array.from({ length: 401 }, (_, at) => `Q${at + 1}`);
-		const entity = (id: string) => ({ type: 'uri', value: `http://www.wikidata.org/entity/${id}` });
-		const { platform } = scripted((_, nth) => (nth === 0 ? { status: 200, json: { results: { bindings: [{ x: entity('Q1'), v: entity('Q5') }] } } } : { status: 500 }));
-		const cells = await observe(createReader(createClient(platform).client).fill(ids, { shape: 'out', key: ['P31'] }));
-		expect([cells.get('Q1')?.map((cell) => cell.value), cells.get('Q2'), cells.has('Q99'), cells.size]).toEqual([['Q5'], [], false, 400]);
-	});
-	it('says which sets of members it could not read, and nothing of a set it read at the second try', async () => {
+		const cells = yield* read.fill(ids.filter((id) => id !== 'Q99'), { shape: 'out', key: ['P31'] });
+		expect([cells.get('Q1')?.map((cell) => cell.value), cells.get('Q2'), cells.size]).toEqual([['Q5'], [], 400]);
+		expect((yield* Effect.flip(read.fill(ids, { shape: 'out', key: ['P31'] })))._tag).toBe('Transport');
+	}).pipe(Effect.provide(serving((_, __, query) => (query.includes('wd:Q99 ') ? answer(500) : answer(200, { json: select({ x: entity('Q1'), v: entity('Q5') }) }))))));
+	it.effect('says which sets of members it could not read, and nothing of a set it read at the second try', () => Effect.gen(function*() {
 		// The query for both sets at once is refused. Asked for alone, the first set is answered and the second is refused again.
 		const part = (whole: string): Fact => ({ kind: 'item', p: 'P361', t: 'P279', v: whole });
-		const { platform } = scripted((_, __, query) => (query.includes('BIND(') || query.includes('wd:Q2 ') ? { status: 500 } : { status: 200, json: { results: { bindings: [{ x: { type: 'uri', value: 'http://www.wikidata.org/entity/Q7' } }] } } }));
-		const { got, gaps } = await observe(createReader(createClient(platform).client).membersMany([[part('Q1')], [part('Q2')]], 10));
+		const { got, gaps } = yield* createReader(yield* Network).membersMany([[part('Q1')], [part('Q2')]], 10);
 		expect([got.members, gaps]).toEqual([[['Q7'], []], [{ what: 'members', of: ['P361/P279*=Q2'] }]]);
-	});
-	it('says what it could not read of fame, counts, ancestors and categories when every service refuses', async () => {
-		const reader = () => createReader(createClient(scripted(() => ({ status: 500 })).platform).client);
+	}).pipe(Effect.provide(serving((_, __, query) => (query.includes('BIND(') || query.includes('wd:Q2 ') ? answer(500) : answer(200, { json: select({ x: entity('Q7') }) }))))));
+	it.effect('says what it could not read of fame, counts, ancestors and categories when every service refuses', () => Effect.gen(function*() {
+		const reader = createReader(yield* Network);
 		const director: Fact = { kind: 'item', p: 'P57', t: 'P279', v: 'Q56005' };
-		expect((await observe(reader().fameOf(['Q1', 'Q2']))).gaps).toEqual([{ what: 'fame', of: ['Q1', 'Q2'] }]);
-		expect((await observe(reader().cappedCounts([director], 10, () => true))).gaps).toEqual([{ what: 'counts', of: ['P57/P279*=Q56005'] }]);
-		expect((await observe(reader().ancestorsAll(['Q1']))).gaps.map((gap) => [gap.what, gap.of.at(-1)])).toContainEqual(['ancestors', 'Q1']);
-		expect((await observe(reader().sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']])))).gaps).toEqual([{ what: 'categories', of: ['Io', 'Europa'] }]);
-	});
-	it('keeps unlinked articles separate from matched identities and transport failures', async () => {
-		const pages = ['Io', 'Europa'].map((title, i) => ({ title, categories: [{ title: 'Category:Galilean moons' }], pageprops: { wikibase_item: `Q${i + 1}` } }));
-		const { platform } = scripted((url) => ({ status: 200, json: { query: { pages: url.includes('categorymembers')
-			? [...pages, { title: 'Galilean moons' }, { title: 'Unlinked' }, { title: 'Alias', pageprops: { wikibase_item: 'Q1' } }] : pages } } }));
-		const reader = createReader(createClient(platform).client);
-		expect(await observe(reader.sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']])))).toMatchObject({
+		expect((yield* reader.fameOf(['Q1', 'Q2'])).gaps).toEqual([{ what: 'fame', of: ['Q1', 'Q2'] }]);
+		expect((yield* reader.cappedCounts([director], 10, () => true)).gaps).toEqual([{ what: 'counts', of: ['P57/P279*=Q56005'] }]);
+		expect((yield* reader.ancestorsAll(['Q1'])).gaps.map((gap) => [gap.what, gap.of.at(-1)])).toContainEqual(['ancestors', 'Q1']);
+		expect((yield* reader.sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']]))).gaps).toEqual([{ what: 'categories', of: ['Io', 'Europa'] }]);
+	}).pipe(Effect.provide(serving(() => answer(500)))));
+	it.effect('keeps unlinked articles separate from matched identities and transport failures', () => Effect.gen(function*() {
+		const reader = createReader(yield* Network);
+		expect(yield* reader.sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']]))).toMatchObject({
 			got: [{ members: ['Q1', 'Q2'], unmatched: 1 }], gaps: []
 		});
-	});
-	it('says which category it could not read the members of', async () => {
+	}).pipe(Effect.provide(serving((url) => {
+		const pages = ['Io', 'Europa'].map((title, i) => ({ title, categories: [{ title: 'Category:Galilean moons' }], pageprops: { wikibase_item: `Q${i + 1}` } }));
+		return answer(200, { json: url.includes('categorymembers')
+			? { query: { pages: [...pages, { title: 'Galilean moons' }, { title: 'Unlinked' }, { title: 'Alias', pageprops: { wikibase_item: 'Q1' } }] } } satisfies typeof categoryMembers.Encoded
+			: { query: { pages } } satisfies typeof categories.Encoded });
+	}))));
+	it.effect('says which category it could not read the members of', () => Effect.gen(function*() {
+		const read = createReader(yield* Network);
+		expect(yield* read.sharedCategories(['Q3123', 'Q3143'], 100, new Map([['Q3123', 'Io'], ['Q3143', 'Europa']]))).toEqual({ got: [], gaps: [{ what: 'categories', of: ['Category:Galilean moons'] }] });
+	}).pipe(Effect.provide(serving((url) => {
 		const inMoons = (title: string) => ({ title, categories: [{ title: 'Category:Galilean moons' }] });
-		const { platform } = scripted((url) => (url.includes('categorymembers') ? { status: 500 } : { status: 200, json: { query: { pages: [inMoons('Io'), inMoons('Europa')] } } }));
-		const read = createReader(createClient(platform).client);
-		expect(await observe(read.sharedCategories(['Q3123', 'Q3143'], 100, new Map([['Q3123', 'Io'], ['Q3143', 'Europa']])))).toEqual({ got: [], gaps: [{ what: 'categories', of: ['Category:Galilean moons'] }] });
-	});
-	it('reports the missing rules whether the service timed out or refused the query', async () => {
-		const late = Object.assign(new Error('late'), { name: 'TimeoutError' });
-		const rulesWhen = async (reply: Reply) => observe(createReader(createClient(scripted(() => reply).platform).client).keptLists([{ p: 'P57', v: 'Q56005' }]));
-		for (const reply of [late, { status: 500 }])
-			expect(await rulesWhen(reply)).toEqual({ got: [], gaps: [{ what: 'rules', of: ['P57=Q56005'] }] });
-	});
-	it('counts the properties things have, without the ones that describe Wikidata’s record of them', async () => {
+		return url.includes('categorymembers') ? answer(500) : answer(200, { json: { query: { pages: [inMoons('Io'), inMoons('Europa')] } } satisfies typeof categories.Encoded });
+	}))));
+	it.effect('reports the missing rules whether the service timed out or refused the query', () => Effect.gen(function*() {
+		const rulesWhen = (reply: Reply) => Effect.gen(function*() {
+			const rules = yield* Effect.forkChild(createReader(yield* Network).keptLists([{ p: 'P57', v: 'Q56005' }]));
+			yield* handled;
+			// The rules query has eight seconds.
+			yield* TestClock.adjust(Duration.seconds(8));
+			return yield* Fiber.join(rules);
+		}).pipe(Effect.provide(serving(() => reply)));
+		for (const reply of [silent, answer(500)])
+			expect(yield* rulesWhen(reply)).toEqual({ got: [], gaps: [{ what: 'rules', of: ['P57=Q56005'] }] });
+	}));
+	it.effect('counts the properties things have, without the ones that describe Wikidata’s record of them', () => Effect.gen(function*() {
+		expect(yield* createReader(yield* Network).commonProperties(['Q3123', 'Q3143', 'Q3169', 'Q3134'])).toEqual([{ p: 'P2067', n: 3, kind: 'amount' }]);
+	}).pipe(Effect.provide(serving(() => {
 		// Topic has template (P1424) is about the record. Mass (P2067) is about the thing.
-		const count = (property: string, n: number) => ({ p: { type: 'uri', value: `http://www.wikidata.org/entity/${property}` }, type: { type: 'uri', value: 'http://wikiba.se/ontology#Quantity' }, n: { type: 'literal', value: String(n) } });
-		const { platform } = scripted(() => ({ status: 200, json: { results: { bindings: [count('P1424', 4), count('P2067', 3)] } } }));
-		expect(await observe(createReader(createClient(platform).client).commonProperties(['Q3123', 'Q3143', 'Q3169', 'Q3134']))).toEqual([{ p: 'P2067', n: 3, kind: 'amount' }]);
-	});
+		const count = (property: string, n: number): Row => ({ p: entity(property), type: { type: 'uri', value: 'http://wikiba.se/ontology#Quantity' }, n: { type: 'literal', value: String(n) } });
+		return answer(200, { json: select(count('P1424', 4), count('P2067', 3)) });
+	}))));
 });
 
 describe('the page program', () => {
-	function open(session: Session) {
-		const { program, connection } = application(Effect.succeed(session));
-		const ended = observe(program);
-		return { ...connection, async stop() { connection.close(); await ended; } };
-	}
+	/** The page's connection to an engine that loads with `load`. */
+	const connected = (load: Effect.Effect<Session>) => connect(Connection.layer.pipe(Layer.provide(Tag.Session.loading(load))));
+	/** Starts the program in the test's scope. `stop` closes the connection and waits for the program to end. */
+	const open = (session: Session) => Effect.gen(function*() {
+		const { program, connection } = connected(Effect.succeed(session));
+		const ended = yield* Effect.forkScoped(program);
+		return { ...connection, stop: Effect.gen(function*() { connection.close(); yield* Fiber.join(ended); }) };
+	});
+	const quiet = (run: Session['run']): Session => ({ search: () => Effect.succeed([]), run });
 
-	it('delivers reading immediately, marks only the last view final and gives previews just that view', async () => {
+	effect.effect('delivers reading immediately, marks only the last view final and gives previews just that view', () => Effect.gen(function*() {
 		const reading: View = { ...view('Reading'), status: { phase: 'reading', note: 'Reading' } };
 		const seen: string[] = [];
-		const final = Promise.withResolvers<void>();
-		const preview = Promise.withResolvers<string>();
-		const app = open({ search: () => Effect.succeed([]), run: (_, retry, emit) => Effect.gen(function*() {
+		const final = yield* Deferred.make<void, string>();
+		const preview = yield* Deferred.make<string>();
+		const app = yield* open(quiet((_, retry, emit) => Effect.gen(function*() {
 			yield* emit(reading);
 			if (retry) expect(seen).toEqual(['Reading false']);
 			yield* emit(view('First'));
 			yield* emit(view('Last'));
-		}) });
-		try {
-			app.session([], (shown, done) => {
-				seen.push(`${shown.status.note} ${done}`);
-				if (done) final.resolve();
-			}, final.reject, true);
-			app.preview([], shown => preview.resolve(shown.status.note));
-			await final.promise;
-			expect(await preview.promise).toBe('Last');
-			expect(seen).toEqual(['Reading false', 'First false', 'Last true']);
-		} finally { await app.stop(); }
-	});
+		})));
+		app.session([], (shown, done) => {
+			seen.push(`${shown.status.note} ${done}`);
+			if (done) Deferred.doneUnsafe(final, Effect.void);
+		}, (message) => Deferred.doneUnsafe(final, Effect.fail(message)), true);
+		app.preview([], (shown) => Deferred.doneUnsafe(preview, Effect.succeed(shown.status.note)));
+		yield* Deferred.await(final);
+		expect(yield* Deferred.await(preview)).toBe('Last');
+		expect(seen).toEqual(['Reading false', 'First false', 'Last true']);
+		yield* app.stop;
+	}));
 
-	it('keeps search independent when a session is replaced and a preview is cancelled', async () => {
-		const app = open(createSession({ pace: 0 }));
+	effect.effect('keeps search independent when a session is replaced and a preview is cancelled', () => Effect.gen(function*() {
+		const app = yield* open(createSession({ pace: 0 }));
 		const seen: string[] = [];
-		const final = Promise.withResolvers<void>();
-		const search = Promise.withResolvers<unknown>();
-		try {
-			app.session([], () => seen.push('stale'), final.reject);
-			app.preview([], () => seen.push('preview'));
-			app.search('Ali', ['Q184843'], items => search.resolve(items[0]), search.reject);
-			app.session(scenes.asking.commands, (shown, done) => {
-				if (done) { seen.push(shown.status.phase); final.resolve(); }
-			}, final.reject);
-			app.cancel('preview');
-			await final.promise;
-			expect(await search.promise).toMatchObject({ label: 'Alien', shared: ['directed by Ridley Scott', 'made in the United States'] });
-			expect(seen).toEqual(['asking']);
-		} finally { await app.stop(); }
-	});
+		const final = yield* Deferred.make<void, string>();
+		const search = yield* Deferred.make<Suggestion | undefined, string>();
+		app.session([], () => seen.push('stale'), (message) => Deferred.doneUnsafe(final, Effect.fail(message)));
+		app.preview([], () => seen.push('preview'));
+		app.search('Ali', ['Q184843'], (items) => Deferred.doneUnsafe(search, Effect.succeed(items[0])), (message) => Deferred.doneUnsafe(search, Effect.fail(message)));
+		app.session(scenes.asking.commands, (shown, done) => {
+			if (!done) return;
+			seen.push(shown.status.phase);
+			Deferred.doneUnsafe(final, Effect.void);
+		}, (message) => Deferred.doneUnsafe(final, Effect.fail(message)));
+		app.cancel('preview');
+		yield* Deferred.await(final);
+		expect(yield* Deferred.await(search)).toMatchObject({ label: 'Alien', shared: ['directed by Ridley Scott', 'made in the United States'] });
+		expect(seen).toEqual(['asking']);
+		yield* app.stop;
+	}));
 
-	it.each(['cancel', 'replace', 'close'])('interrupts an active request on %s and ignores late completion', async action => {
-		const started = Promise.withResolvers<AbortSignal>();
-		const gate = Promise.withResolvers<void>();
+	effect.effect.each(['cancel', 'replace', 'close'])('interrupts an active request on %s and ignores late completion', (action) => Effect.gen(function*() {
+		const started = yield* Deferred.make<void>();
+		const interrupted = yield* Deferred.make<void>();
+		const gate = yield* Deferred.make<void>();
 		const seen: string[] = [];
-		const app = open({ search: () => Effect.succeed([]), run: (_, retry, emit) => Effect.gen(function*() {
-			if (!retry) yield* Effect.promise(signal => { started.resolve(signal); return gate.promise; });
+		const app = yield* open(quiet((_, retry, emit) => Effect.gen(function*() {
+			if (!retry) yield* Deferred.succeed(started, undefined).pipe(
+				Effect.andThen(Deferred.await(gate)),
+				Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined))
+			);
 			yield* emit(view(retry ? 'replacement' : 'stale'));
-		}) });
+		})));
 		const receive = (shown: View) => seen.push(shown.status.note);
-		app.session([], receive, message => seen.push(message));
-		const signal = await started.promise;
-		if (action === 'close') await app.stop();
+		app.session([], receive, (message) => seen.push(message));
+		yield* Deferred.await(started);
+		if (action === 'close') yield* app.stop;
 		else if (action === 'cancel') app.cancel('session');
-		else app.session([], receive, message => seen.push(message), true);
-		await new Promise<void>(resolve => signal.aborted ? resolve() : signal.addEventListener('abort', () => resolve()));
-		gate.resolve();
-		await settle();
-		await app.stop();
+		else app.session([], receive, (message) => seen.push(message), true);
+		yield* Deferred.await(interrupted);
+		yield* Deferred.succeed(gate, undefined);
+		yield* Effect.yieldNow;
+		yield* app.stop;
 		expect(seen).toEqual(action === 'replace' ? ['replacement'] : []);
-	});
+	}));
 
-	it('reports a defect without losing the next request', async () => {
-		const app = open({ search: () => Effect.succeed([]), run: (_, retry, emit) => retry ? emit(view('Ready')) : Effect.die(new Error('No service answered.')) });
-		const failure = Promise.withResolvers<string>();
-		const ready = Promise.withResolvers<string>();
-		try {
-			app.session([], failure.reject, failure.resolve);
-			expect(await failure.promise).toBe('No service answered.');
-			app.session([], shown => ready.resolve(shown.status.note), ready.reject, true);
-			expect(await ready.promise).toBe('Ready');
-		} finally { await app.stop(); }
-	});
+	effect.effect('stops a request replaced from inside its own callback, even one the engine cannot interrupt, before it calls back again', () => Effect.gen(function*() {
+		const seen: string[] = [];
+		const done = yield* Deferred.make<void>();
+		const app = yield* open(quiet((commands, _, emit) => Effect.uninterruptible(Effect.gen(function*() {
+			yield* emit(view(`${commands.length} first`));
+			yield* emit(view(`${commands.length} second`));
+			yield* emit(view(`${commands.length} last`));
+		}))));
+		app.session([], (shown) => {
+			seen.push(shown.status.note);
+			app.session([{ _tag: 'name', id: 'Q1' }], (next, final) => {
+				seen.push(next.status.note);
+				if (final) Deferred.doneUnsafe(done, Effect.void);
+			}, () => {});
+		}, () => {});
+		yield* Deferred.await(done);
+		yield* app.stop;
+		expect(seen).toEqual(['0 first', '1 first', '1 second', '1 last']);
+	}));
+
+	effect.effect('ends a request closed from inside its own callback before it calls back again', () => Effect.gen(function*() {
+		const seen: string[] = [];
+		const { program, connection } = connected(Effect.succeed(quiet((_, __, emit) => Effect.gen(function*() {
+			yield* emit(view('first'));
+			yield* emit(view('second'));
+			yield* emit(view('last'));
+		}))));
+		connection.session([], (shown) => {
+			seen.push(shown.status.note);
+			connection.close();
+		}, (message) => seen.push(message));
+		yield* program;
+		expect(seen).toEqual(['first']);
+	}));
+
+	effect.effect('tells a typed failure in its own words and a defect in full, without losing the next request', () => Effect.gen(function*() {
+		const app = yield* open({
+			search: () => Effect.fail(new Transport({ message: 'Wikidata did not answer.' })),
+			run: (_, retry, emit) => retry ? emit(view('Ready')) : Effect.die(new Error('No service answered.'))
+		});
+		const refused = yield* Deferred.make<string>();
+		const defect = yield* Deferred.make<string>();
+		const ready = yield* Deferred.make<string>();
+		app.search('Io', [], () => {}, (message) => Deferred.doneUnsafe(refused, Effect.succeed(message)));
+		expect(yield* Deferred.await(refused)).toBe('Wikidata did not answer.');
+		app.session([], () => {}, (message) => Deferred.doneUnsafe(defect, Effect.succeed(message)));
+		expect(yield* Deferred.await(defect)).toMatch(/^Error: No service answered\.\n\s+at /);
+		app.session([], (shown) => Deferred.doneUnsafe(ready, Effect.succeed(shown.status.note)), () => {}, true);
+		expect(yield* Deferred.await(ready)).toBe('Ready');
+		yield* app.stop;
+	}));
+
+	effect.effect('queues requests made before it starts, keeping the last in each slot, and loads nothing once closed', () => Effect.gen(function*() {
+		const seen: string[] = [];
+		const loads: string[] = [];
+		const shown = yield* Deferred.make<void>();
+		const session = quiet((commands, _, emit) => emit(view(`${commands.length}`)));
+		const first = connected(Effect.sync(() => { loads.push('first'); return session; }));
+		first.connection.session([], (stale) => seen.push(`stale ${stale.status.note}`), () => {});
+		first.connection.preview([], () => seen.push('cancelled preview'));
+		first.connection.cancel('preview');
+		first.connection.session([{ _tag: 'name', id: 'Q1' }], (last) => {
+			seen.push(`session ${last.status.note}`);
+			Deferred.doneUnsafe(shown, Effect.void);
+		}, () => {});
+		const running = yield* Effect.forkScoped(first.program);
+		yield* Deferred.await(shown);
+		first.connection.close();
+		yield* Fiber.join(running);
+		const closed = connected(Effect.sync(() => { loads.push('closed'); return session; }));
+		closed.connection.session([], (shown) => seen.push(`closed ${shown.status.note}`), () => {});
+		closed.connection.close();
+		yield* closed.program;
+		expect([seen, loads]).toEqual([['session 1'], ['first']]);
+	}));
+
+	effect.effect.each(['none', 'session', 'cancel', 'close'] as const)('waits in the session slot until %s replaces it', (action) => Effect.gen(function*() {
+		const seen: string[] = [];
+		const app = yield* open(quiet((_, __, emit) => emit(view('Read'))));
+		app.after(Duration.seconds(1), () => seen.push('waited'));
+		yield* TestClock.adjust(Duration.millis(999));
+		expect(seen).toEqual([]);
+		if (action === 'session') app.session([], (shown) => seen.push(shown.status.note), () => {});
+		else if (action === 'cancel') app.cancel('session');
+		else if (action === 'close') yield* app.stop;
+		yield* TestClock.adjust(Duration.seconds(1));
+		yield* app.stop;
+		expect(seen).toEqual(action === 'none' ? ['waited'] : action === 'session' ? ['Read'] : []);
+	}));
 });
 
 describe('the fixtures', () => {

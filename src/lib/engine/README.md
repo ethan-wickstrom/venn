@@ -4,7 +4,9 @@ The engine guesses the list a person means from a few things they name. It runs 
 
 ## How the page uses it
 
-`../start.ts` starts one scoped program with `BrowserRuntime.runMain` when the page first needs the engine. `../application.ts` gives the session, preview and search separate slots. A replacement interrupts its predecessor and ignores late callbacks. Component teardown closes the connection; a non-persisted pagehide interrupts the root.
+`../start.ts` starts one scoped program with `BrowserRuntime.runMain` when the page first needs the engine. The program builds one layer tree: `Connection` (`../application.ts`) needs the `Engine`, which loads this folder's code and builds `Session.layer` (`session.ts`) on `Network` (`net.ts`), which needs an `HttpClient` (the browser's fetch) and the query `Pacer` (`wdqs.ts`). Each layer's scope owns what it starts, so closing the root ends every read, pause and wait.
+
+`Connection` gives the session, preview and search separate slots, one fiber each. A new request in a slot interrupts the one before it, and a result is handed to the page only at an interruption point, so a replaced, cancelled or closed request cannot call back. The one-second wait before the page's retry or repair runs in the session slot and holds it, so a new session request replaces the wait. Component teardown closes the connection; a non-persisted pagehide interrupts the root.
 
 `run(commands, retry, emit)` emits Views. The last View ends this run, even if `status.partial` reports missing reads or `status.limit` reports a sample or unmatched articles. Neither a successful read nor confirmation proves that the source covers the intended set. A retry joins an active refresh rather than returning the cached partial space.
 
@@ -18,11 +20,11 @@ await (await import('/src/lib/fixtures/check-recovery.ts')).checkRecovery(listPa
 
 The test reproduces the observed message sequence with recorded Io and Europa reads, not live film data. One session runs the engine from naming through confirmation. It injects HTTP failures and skips network backoff. Only the partial run continues to refuse the P4224 read. An unexpected request fails the check. The control tests recovery of these reads, not completeness of Wikidata.
 
-`search(text, named)` combines English Wikipedia and Wikidata search, omitting items already named. Only cached facts and labels contribute to shared-fact hints and ranking. A keystroke never waits for a graph query.
+`search(text, named)` combines English Wikipedia and Wikidata search, omitting items already named. If either service cannot answer, the search fails with that `Failure`, so the page offers a retry rather than a shorter list. Only cached facts and labels contribute to shared-fact hints and ranking. A keystroke never waits for a graph query.
 
-The platform is required: `fetch` sends every request, and `wait` is the pause before a busy service is asked again and before a list is read again. A test gives a `fetch` that answers from a recording and a `wait` that returns at once, or one that returns when the test says so.
+The engine reaches the network only through the `Network` service in `net.ts`. It needs an `HttpClient` and the query `Pacer` from `wdqs.ts`. `Network.live` sends with the browser's fetch and starts queries 350 ms apart. In a test, `Network.layerTest(reply)` answers every request with `reply`, and `Pacer.layerTest` starts each query at once. Time is Effect's `Clock`. The pause before a busy host is asked again, and before a list is read again, is an `Effect.sleep`, which a test moves forward with `TestClock`.
 
-`net.ts` decodes the JSON body once using the Effect schemas in `responses.ts`. The schemas describe the fields the reader uses, not the entire protocol. An unbound variable is absent. A null binding, blank node in an identity slot, or missing required variable fails the read before caching. Keep term types until the reader knows whether a value is an item, date or text. A literal containing `Q5` is not a link to a human.
+`net.ts` decodes each SELECT answer once with the Effect schemas in `responses.ts`. It keeps an Action API body and decodes it for each reader. A body that does not decode is not kept. The schemas describe the fields the reader uses, not the entire protocol. An unbound variable is absent. A null binding, blank node in an identity slot, or missing required variable fails the read before caching. Keep term types until the reader knows whether a value is an item, date or text. A literal containing `Q5` is not a link to a human.
 
 The page may set two options.
 
@@ -33,7 +35,7 @@ The page may set two options.
 
 Use the [WDQS v2](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/WDQS_backend_update/Migrate) main graph for both inference and exported queries. Do not retry on a different graph: the [scholarly split](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/WDQS_graph_split) affects which entities and paths exist. A missing edge is not evidence against a real-world relationship. `wdt:` reads best-rank values without qualifiers. The list-rule query separately joins P360/P4224 statements and qualifiers. Wikipedia category membership is editorial evidence, not a Wikidata edge.
 
-The live session spaces query starts by 350 ms and shares three slots between inference and queued Action API reads. This limits one session, not an IP or multiple tabs. The deadline starts after pacing. Cancelling a view detaches the subscriber; other views can share the underlying read. A 429 or 503 pauses that host, using Retry-After when visible and five seconds otherwise. A timeout ends that attempt. Autocomplete separately combines Wikipedia prefix and disambiguation results with Wikidata `wbsearchentities`. REST item search and prefix suggestions have distinct ranking and payloads.
+The live session spaces query starts by 350 ms and shares three slots between inference and queued Action API reads. This limits one session, not an IP or multiple tabs. The deadline starts after pacing. Cancelling a view detaches the subscriber; other views can share the underlying read. A 429 or 503, or a `maxlag` or `ratelimited` error in a 200 answer, pauses that host, using Retry-After when visible and five seconds otherwise. While a host is paused, its reads and searches fail at once with `Paused`. The read that met the pause asks once more after it, unless the pause outlasts that read's limit. A timeout ends that attempt. Autocomplete separately combines Wikipedia prefix and disambiguation results with Wikidata `wbsearchentities`. REST item search and prefix suggestions have distinct ranking and payloads.
 
 Before release, recheck [limits and response codes](https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/API), browser preflight with `Api-User-Agent`, and a two-ID query for labels and a known path. Check that an unavailable service still reports gaps through confirmation and export. Offline replays accept historical v1 answers for identical query text; they do not validate v2 coverage. Recording uses the real endpoint and can generate substantial traffic. Do not run it as a routine test.
 
@@ -101,10 +103,10 @@ The next question is the one expected to do the most to tell apart lists that wo
 - `decide.ts` works out the guess, the phase and each answer's outcome.
 - `view.ts` builds the View, the table, the columns and the query from what was read. It reads nothing itself: `needs` says what a View still waits for, as data, and the session reads it.
 - `words.ts` words facts and lists when the page gives no `titleOf`.
-- `wikidata.ts` holds every query the engine sends. `net.ts` sends them. A read returns an Error when it brought nothing, or what it got together with its gaps: the parts no service answered for. A timeout leaves a gap unless another query supplied the missing data.
+- `wikidata.ts` holds every query the engine sends. `net.ts` sends them. A read fails with a `Failure` (`Transport`, `TooSlow`, `InvalidAnswer` or `Paused`) when it brought nothing. Otherwise it returns what it got together with its gaps: the parts no service answered for. A failed read is never stood in for by an empty answer. A timeout leaves a gap unless another query supplied the missing data, such as the step-by-step query that `test` asks when its one-step query runs out of time.
 - `facts.ts` and `bits.ts` are small pure helpers. Labels supply the same initial in the diagram and the table. The offline label answers are projections of the original recording with the image column removed.
 - `weights.ts` and `static.ts` are tables written by a benchmark, `bench/`, that is not in this project. They cannot be regenerated here.
 
 `session.test.ts` looks up each request by exact text in `session.recorded.json`. The original compact fixture kept values but discarded RDF term types. Its restored bindings use synthetic types (HTTP(S) strings as IRIs, other strings as literals, with xsd:dateTime inferred for full UTC timestamps in ?d and ?v). They test replay, not live RDF metadata. New recordings retain the response JSON including language and datatype. `bun run record` makes live requests for missing keys only.
 
-A benchmark or a test measures the engine from outside: it gives the platform, so it can count and time every request, and it can time each `run` itself.
+A benchmark or a test measures the engine from outside: it provides `Network.layerTest`, so it can count and time every request, and it can time each `run` itself.

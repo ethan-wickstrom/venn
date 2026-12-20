@@ -3,9 +3,10 @@
 // events, carries one machine's effects to another, and performs
 // the effects that leave the page through the two things it is made with.
 
+import * as Duration from 'effect/Duration';
 import * as Match from 'effect/Match';
 import { encodeSession, type Opening } from './address.ts';
-import type { Connection } from './application.ts';
+import type { PageConnection } from './application.ts';
 import { answerTo, askedIn, namedIn, pastOf } from './commands.ts';
 import { Live } from './machine.svelte.ts';
 import { peek } from './page/peek.ts';
@@ -15,6 +16,12 @@ import type { Answer, Command, ItemId, ListKey, PropertyId, Question, Status, Su
 import { guessOf, labelsIn } from './view.ts';
 
 export type { ShownRow } from './page/showing.ts';
+
+/**
+ * How long a failed or partial list waits before it is read again. The wait holds the session slot, so the next
+ * session request, cancel or close ends it.
+ */
+const PAUSE = Duration.seconds(1);
 
 export interface Address {
 	read(): string;
@@ -26,10 +33,9 @@ export class Page {
 	/** The answer the person is pointing at, so the drawing can preview what it would do. */
 	aim = $state<'yes' | 'no' | null>(null);
 
-	readonly #connect: () => Connection;
+	readonly #connect: () => PageConnection;
 	readonly #address: Address;
-	#connection: Connection | undefined;
-	#repairTimer: ReturnType<typeof setTimeout> | undefined;
+	#connection: PageConnection | undefined;
 	#repairAttempted = false;
 	recovered = $state(false);
 
@@ -70,12 +76,12 @@ export class Page {
 				if (this.#showing.state.work._tag !== 'idle' || !this.commands.length) return;
 				this.recovered = effect.before.status.partial === 'list' && !effect.view.status.partial;
 				if (effect.view.status.partial && !this.#repairAttempted) {
-					this.#repairTimer = setTimeout(() => {
+					this.#engine().after(PAUSE, () => {
 						this.#repairAttempted = true;
 						this.#engine().session(this.commands, (view, done) => {
 							if (done) send({ _tag: 'repaired', view });
 						}, () => {}, true);
-					}, 1000);
+					});
 				}
 			}),
 			Match.exhaustive
@@ -95,7 +101,7 @@ export class Page {
 	});
 
 	/** `connect` reaches the engine and is called when the first request goes out. */
-	constructor(connect: () => Connection, address: Address) {
+	constructor(connect: () => PageConnection, address: Address) {
 		this.#connect = connect;
 		this.#address = address;
 	}
@@ -170,7 +176,6 @@ export class Page {
 		);
 	}
 	stop(): void {
-		clearTimeout(this.#repairTimer);
 		this.#connection?.close();
 		this.#connection = undefined;
 	}
@@ -236,7 +241,7 @@ export class Page {
 	}
 	#failed(retried: boolean): void {
 		if (!retried) {
-			this.#repairTimer = setTimeout(() => this.#run(this.commands, true), 1000);
+			this.#engine().after(PAUSE, () => this.#run(this.commands, true));
 			return;
 		}
 		this.#showing.send({ _tag: 'failed', message: 'I couldn’t finish checking this list. Your examples are saved in the link. Change an example or reopen the link later.' });
@@ -270,11 +275,10 @@ export class Page {
 	#titleOf(key: ListKey): string | undefined {
 		return this.view.lists.find((entry) => entry.key === key)?.title;
 	}
-	#engine(): Connection {
+	#engine(): PageConnection {
 		return (this.#connection ??= this.#connect());
 	}
 	#run(commands: Command[], retry = false): void {
-		clearTimeout(this.#repairTimer);
 		this.recovered = false;
 		this.#peek.send({ _tag: 'left' });
 		const ids = namedIn(commands);
