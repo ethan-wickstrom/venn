@@ -237,7 +237,7 @@ jobs:
           if len(jobs) != 1 or type(jobs[0].get('run_id')) is not int or str(jobs[0]['run_id']) != run or jobs[0].get('conclusion') != 'success':
               raise SystemExit(f'Run {run}: cannot identify the successful publish job')
           path = f"{base}/jobs/{jobs[0]['id']}/logs"
-          log = subprocess.check_output(['gh', 'api', path], timeout=60).decode('utf-8-sig')
+          log = subprocess.check_output(['gh', 'api', '--allow-escape-sequences', path], timeout=60).decode('utf-8-sig')
           lines = [re.sub(r'^\d{4}-\d\d-\d\dT[\d:.]+Z ', '', line).strip() for line in log.splitlines()]
           markers = [i for i, line in enumerate(lines) if line == 'Creating Pages deployment with payload:']
           if len(markers) != 1 or markers[0] + 1 >= len(lines) or lines[markers[0] + 1] != '{':

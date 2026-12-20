@@ -24,7 +24,8 @@ class PagesGate(unittest.TestCase):
         def check(text=log, jobs=(job,), pages=None, attempt='1', expected='123', valid=False):
             env = dict(GITHUB_RUN_ID='4', GITHUB_RUN_ATTEMPT=attempt, GITHUB_REPOSITORY='a/b', EXPECTED_ID=expected)
             def api(command, timeout):
-                if command[2] == 'repos/a/b/actions/jobs/6/logs':
+                if len(command) >= 3 and command[2] == '--allow-escape-sequences':
+                    self.assertEqual(command, ['gh', 'api', '--allow-escape-sequences', 'repos/a/b/actions/jobs/6/logs'])
                     if text is None:
                         raise subprocess.CalledProcessError(1, 'gh')
                     return text.encode()
