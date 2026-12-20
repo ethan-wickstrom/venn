@@ -1,58 +1,131 @@
+import * as Arr from 'effect/Array';
 import * as Effect from 'effect/Effect';
 import * as Fiber from 'effect/Fiber';
-import { and, empty as emptyBits, getBit, hash, same, setBit, sizeOf, subset } from './bits.ts';
-import { factsOf, INSTANCE_OF, keyOf, keyOfList, order } from './facts.ts';
-import { STATIC_WEIGHTS } from './weights.ts';
-import { RATING_PROPS } from './static.ts';
-import type { Bits } from './bits.ts';
-import type { Fact, ItemFact, Known } from './facts.ts';
+import * as Function from 'effect/Function';
+import * as Num from 'effect/Number';
+import * as Option from 'effect/Option';
+import * as Order from 'effect/Order';
+import * as Rec from 'effect/Record';
+import { and, builder, empty as emptyBits, getBit, hash, same, sizeOf, subset, type Bits } from './bits.ts';
+import { factsOf, INSTANCE_OF, keyOf, keyOfList, order, type Fact, type ItemFact, type Known } from './facts.ts';
 import type { Failure } from './net.ts';
+import { RATING_PROPS } from './static.ts';
+import { STATIC_WEIGHTS } from './weights.ts';
 import type { Ancestors, Brought, Category, Gap, KeptList, Reader, Tested } from './wikidata.ts';
 
 const RATINGS = new Set(RATING_PROPS);
 
-export interface Kept { label: string; url: string | null; conditions?: Fact[] }
+export interface Kept { readonly label: string; readonly url: string | null; readonly conditions?: ReadonlyArray<Fact> }
 
 export type ListParts =
-	| { base: number; props: number; obscure: number; unkept: number; category?: undefined }
-	| { base: number; props: number; category: true; obscure?: undefined; unkept?: undefined };
+	| { readonly base: number; readonly props: number; readonly obscure: number; readonly unkept: number; readonly category?: undefined }
+	| { readonly base: number; readonly props: number; readonly category: true; readonly obscure?: undefined; readonly unkept?: undefined };
 
 export interface ListDef {
-	key: string; facts: Fact[]; implied: Fact[]; set: Bits; size: number; loaded: boolean;
-	prior: number; sampling: number; ranks: number[]; parts: ListParts; kept: Kept | null; kind: Fact | null;
-	group: 'kept' | 'mixed' | 'other'; category?: { title: string; url: string; size: number; unmatched?: number }; memberIds?: Set<string>;
+	readonly key: string;
+	readonly facts: ReadonlyArray<Fact>;
+	readonly implied: ReadonlyArray<Fact>;
+	readonly set: Bits;
+	readonly size: number;
+	readonly loaded: boolean;
+	readonly prior: number;
+	readonly sampling: number;
+	readonly ranks: ReadonlyArray<number>;
+	readonly parts: ListParts;
+	readonly kept: Kept | null;
+	readonly kind: Fact | null;
+	readonly group: 'kept' | 'mixed' | 'other';
+	readonly category?: { readonly title: string; readonly url: string; readonly size: number; readonly unmatched?: number };
+	readonly memberIds?: ReadonlySet<string>;
 }
 
-export interface SpaceNotes { index: number; lists: number; truncated: boolean; untested: number; seeds: number; large: number; kept: number; rules: number; categories: string[] }
+export interface SpaceNotes {
+	readonly index: number;
+	readonly lists: number;
+	readonly truncated: boolean;
+	readonly untested: number;
+	readonly seeds: number;
+	readonly large: number;
+	readonly kept: number;
+	readonly rules: number;
+	readonly categories: ReadonlyArray<string>;
+}
 
 export interface Space {
-	named: string[]; known: Map<string, Known>; shared: Fact[]; single: Map<Fact, number>;
-	index: string[]; at: Map<string, number>; fame: Map<string, number>; has: Map<Fact, Bits>;
-	usable: Fact[]; lists: ListDef[]; kinds: Fact[]; cost: (f: Fact) => number; natural?: (f: Fact) => number; notes: Partial<SpaceNotes>;
+	readonly named: ReadonlyArray<string>;
+	readonly known: ReadonlyMap<string, Known>;
+	readonly shared: ReadonlyArray<Fact>;
+	readonly single: ReadonlyMap<Fact, number>;
+	readonly index: ReadonlyArray<string>;
+	readonly at: ReadonlyMap<string, number>;
+	readonly fame: ReadonlyMap<string, number>;
+	readonly has: ReadonlyMap<Fact, Bits>;
+	readonly usable: ReadonlyArray<Fact>;
+	readonly lists: ReadonlyArray<ListDef>;
+	readonly kinds: ReadonlyArray<Fact>;
+	readonly cost: (f: Fact) => number;
+	readonly natural?: (f: Fact) => number;
+	readonly notes: Readonly<Partial<SpaceNotes>>;
 	/** Unanswered reads. An empty set says nothing about coverage of the source itself. */
-	gaps: Gap[];
+	readonly gaps: ReadonlyArray<Gap>;
 }
 
-export interface ProvisionalList { key: string; facts: Fact[]; size: number; kind: ItemFact | null; kept: null; score: number }
+export interface ProvisionalList {
+	readonly key: string;
+	readonly facts: ReadonlyArray<Fact>;
+	readonly size: number;
+	readonly kind: ItemFact | null;
+	readonly kept: null;
+	readonly score: number;
+}
 
-interface AtStart { stage: 'start'; known?: undefined; shared?: undefined; single?: undefined; provisional?: undefined; seeds?: undefined; things?: undefined; index?: undefined; fame?: undefined }
-interface AtThings extends Omit<AtStart, 'stage' | 'known'> { stage: 'things'; known: Map<string, Known> }
-interface AtShared extends Omit<AtThings, 'stage' | 'shared'> { stage: 'shared'; shared: Fact[] }
-interface AtLoading extends Omit<AtShared, 'stage' | 'single' | 'provisional' | 'seeds'> { stage: 'loading'; single: Map<Fact, number>; provisional: () => ProvisionalList[]; seeds: number }
-interface AtTesting extends Omit<AtLoading, 'stage' | 'things' | 'index' | 'fame'> { stage: 'testing'; things: number; index: string[]; fame: Map<string, number> }
+interface AtStart {
+	readonly stage: 'start';
+	readonly known?: undefined;
+	readonly shared?: undefined;
+	readonly single?: undefined;
+	readonly provisional?: undefined;
+	readonly seeds?: undefined;
+	readonly things?: undefined;
+	readonly index?: undefined;
+	readonly fame?: undefined;
+}
+interface AtThings extends Omit<AtStart, 'stage' | 'known'> { readonly stage: 'things'; readonly known: ReadonlyMap<string, Known> }
+interface AtShared extends Omit<AtThings, 'stage' | 'shared'> { readonly stage: 'shared'; readonly shared: ReadonlyArray<Fact> }
+interface AtLoading extends Omit<AtShared, 'stage' | 'single' | 'provisional' | 'seeds'> {
+	readonly stage: 'loading';
+	readonly single: ReadonlyMap<Fact, number>;
+	readonly provisional: () => ReadonlyArray<ProvisionalList>;
+	readonly seeds: number;
+}
+interface AtTesting extends Omit<AtLoading, 'stage' | 'things' | 'index' | 'fame'> {
+	readonly stage: 'testing';
+	readonly things: number;
+	readonly index: ReadonlyArray<string>;
+	readonly fame: ReadonlyMap<string, number>;
+}
 export type Progress = AtStart | AtThings | AtShared | AtLoading | AtTesting;
 
 export type OnProgress = (progress: Progress) => Effect.Effect<void>;
 
-type Extent = Pick<ListDef, 'facts' | 'set' | 'size' | 'loaded'>;
-interface KeptBy { rule: KeptList; leads: Fact[]; set: Bits; conditionLeads: Fact[]; conditionFacts: ItemFact[] }
+type Extent = Pick<ListDef, 'facts' | 'implied' | 'set' | 'size' | 'loaded'>;
+interface KeptBy {
+	readonly rule: KeptList;
+	readonly leads: ReadonlyArray<Fact>;
+	readonly set: Bits;
+	readonly conditionLeads: ReadonlyArray<Fact>;
+	readonly conditionFacts: ReadonlyArray<ItemFact>;
+}
 
 export const DEFAULTS = {
 	// A space is read in about six round trips of batched, bounded queries. Facts with more than factCap members are never
 	// counted or loaded, since a list that large is never the one a person names two things from.
-	factCap: 3000, // a fact with at most this many members can be loaded whole
-	universeCap: 1500, // at most this many things are loaded in all
-	readingCap: 3000, // at most this many candidate lists are kept
+	// a fact with at most this many members can be loaded whole
+	factCap: 3000,
+	// at most this many things are loaded in all
+	universeCap: 1500,
+	// at most this many candidate lists are kept
+	readingCap: 3000,
 	// The prior favors lists people keep on Wikipedia. A list costs what it takes to state it (its kind, how many
 	// conditions, and each condition), less a bonus when people made such a list: keptBits when a Wikipedia list or
 	// category states its rule, mixedBits when each of its conditions appears in some such rule (an intersection of two
@@ -60,81 +133,113 @@ export const DEFAULTS = {
 	// has a fixed share beside them.
 	keptBits: 3,
 	mixedBits: 2,
-	alpha: 0.1, // how strongly a property's use in Wikipedia's rules decides the cost of a condition
-	generalized: 2, // bits for a condition the named things reach only through a hierarchy, e.g. an award's superclass
-	vagueBits: 0, // bits for a condition too common to count, e.g. "award received: concrete object"
-	keptBonus: 8, // for loading order only: bits taken off a fact that some kept rule uses
+	// how strongly a property's use in Wikipedia's rules decides the cost of a condition
+	alpha: 0.1,
+	// bits for a condition the named things reach only through a hierarchy, e.g. an award's superclass
+	generalized: 2,
+	// bits for a condition too common to count, e.g. "award received: concrete object"
+	vagueBits: 0,
+	// for loading order only: bits taken off a fact that some kept rule uses
+	keptBonus: 8,
 	// How named things are drawn from a list: mostly the best-known members first, the r-th best known with weight 1/r,
 	// and with a small share (uniformShare) drawn uniformly. So two famous films are as likely from 40 films as from 8, as
 	// long as they are among the best known of each, which is what people do when they name a few things (D4).
 	uniformShare: 0.1,
-	categoryBits: 2, // the cost of stating a category's rule, beyond its kind and one condition
-	tinyBits: 3, // charged to a list with only one member beyond the named things
-	obscureBits: 0, // charged for each condition that no kept rule names, beside unkeptBits
-	unkeptBits: 1, // charged for each condition that no Wikipedia list or category states as a rule
-	ratingBits: 20, // charged for each condition on a content rating property (static.js RATING_PROPS)
+	// the cost of stating a category's rule, beyond its kind and one condition
+	categoryBits: 2,
+	// charged to a list with only one member beyond the named things
+	tinyBits: 3,
+	// charged for each condition that no kept rule names, beside unkeptBits
+	obscureBits: 0,
+	// charged for each condition that no Wikipedia list or category states as a rule
+	unkeptBits: 1,
+	// charged for each condition on a content rating property (static.js RATING_PROPS)
+	ratingBits: 20,
 };
 
-type SpaceReader = Pick<Reader, 'looks' | 'sharedCategories' | 'things' | 'ancestorsAll' | 'cappedCounts' | 'keptLists' | 'membersMany' | 'testFromThings' | 'fameOf'>;
+type SpaceReader = Readonly<Pick<Reader, 'looks' | 'sharedCategories' | 'things' | 'ancestorsAll' | 'cappedCounts' | 'keptLists' | 'membersMany' | 'testFromThings' | 'fameOf'>>;
 
-export const buildSpace = Effect.fnUntraced(function*(read: SpaceReader, named: string[], onProgress: OnProgress = () => Effect.void): Effect.fn.Return<Space, Failure> {
+export const buildSpace = Effect.fnUntraced(function*(read: SpaceReader, named: ReadonlyArray<string>, onProgress: OnProgress = () => Effect.void): Effect.fn.Return<Space, Failure> {
 	// What no service answered for, though reading again might bring it. Each read below says what it lacks.
-	const gaps: Gap[] = [];
-	const take = <T>(brought: Brought<T>): T => { gaps.push(...brought.gaps); return brought.got; };
-	const looked = Fiber.join(yield* Effect.forkChild(read.looks(named), { startImmediately: true }));
+	const gaps: Array<Gap> = [];
+	const take = <T>(brought: Brought<T>): T => {
+		gaps.push(...brought.gaps);
+		return brought.got;
+	};
+	const lookedFiber = yield* Effect.forkChild(read.looks(named), { startImmediately: true });
+	const looked = Fiber.join(lookedFiber);
 	// Lists also come from the Wikipedia categories all named things share.
-	const categories = Fiber.join(yield* Effect.forkChild(Effect.flatMap(looked, l =>
-		read.sharedCategories(named, 1000, new Map(named.flatMap((id): [string, string][] => { const title = l.got.get(id)?.title; return title ? [[id, title]] : []; })))
-	), { startImmediately: true }));
+	const categoriesFiber = yield* Effect.forkChild(Effect.flatMap(looked, (l) =>
+		read.sharedCategories(named, 1000, new Map(Arr.getSomes(Function.pipe(named, Arr.map((id) => {
+			const title = l.got.get(id)?.title;
+			return title === undefined || title === null || title === '' ? Option.none() : Option.some([id, title] as const);
+		})))))
+	), { startImmediately: true });
+	const categories = Fiber.join(categoriesFiber);
 	// Without the named things' statements, lists still come from categories that hold more than the named things.
-	const fallBack = (failure: Failure) => Effect.gen(function*() {
-		if (!(yield* categories).got.some((category) => category.members.length > named.length)) return yield* Effect.fail(failure);
+	const loaded = yield* read.things(named).pipe(Effect.catch((failure) => Effect.gen(function*() {
+		const categoryRead = yield* categories;
+		if (!Arr.some(categoryRead.got, (category) => category.members.length > named.length)) return yield* failure;
 		gaps.push({ what: 'facts', of: named });
 		return new Map<string, Known>();
-	});
-	const loaded = yield* Effect.catchTags(read.things(named), { Transport: fallBack, TooSlow: fallBack, InvalidAnswer: fallBack, Paused: fallBack });
+	})));
 	const yes = [...loaded.values()];
 	yield* onProgress({ stage: 'things', known: loaded });
-	const values = new Set(yes.flatMap((thing) => [...thing.items.values()].flatMap((s) => [...s])));
-	const anc = take(yield* read.ancestorsAll([...values]));
+	const values = new Set(Function.pipe(yes, Arr.flatMap((thing) => Function.pipe([...thing.items.values()], Arr.flatMap((s) => [...s])))));
+	const ancBrought = yield* read.ancestorsAll([...values]);
+	const anc = take(ancBrought);
 	const shared = sharedFacts(yes, anc);
 	yield* onProgress({ stage: 'shared', known: loaded, shared });
 	// An empty intersection of statements says nothing about shared editorial categories.
-	const outright = (f: Fact) => f.kind === 'item' && yes.every((thing) => thing.items.get(f.p)?.has(f.v));
-	const single = take(yield* read.cappedCounts(shared, DEFAULTS.factCap, outright));
-	const rulesLater = yield* Effect.forkChild(read.keptLists(shared.flatMap((f) => f.kind === 'item' && f.p !== INSTANCE_OF && (outright(f) || Number.isFinite(single.get(f))) ? [{ p: f.p, v: f.v }] : [])), { startImmediately: true });
+	const outright = (f: Fact) => f.kind === 'item' && Arr.every(yes, (thing) => thing.items.get(f.p)?.has(f.v) === true);
+	const singleBrought = yield* read.cappedCounts(shared, DEFAULTS.factCap, outright);
+	const single = take(singleBrought);
+	const rulesLater = yield* Effect.forkChild(read.keptLists(Function.pipe(shared, Arr.flatMap((f) =>
+		f.kind === 'item' && f.p !== INSTANCE_OF && (outright(f) || Number.isFinite(single.get(f))) ? [{ p: f.p, v: f.v }] : []
+	))), { startImmediately: true });
 	const facts = { shared, single, outright };
 	const plan = planReads(facts);
 	yield* onProgress({ stage: 'loading', known: loaded, shared, single, provisional: plan.provisional, seeds: plan.seeds.length });
-	const { members: seedMembers, fame: quickFame } = take(yield* read.membersMany(plan.seeds, DEFAULTS.factCap + 1));
-	const shelves = take(yield* categories);
-	const index = [...new Set([...named, ...seedMembers.flat(), ...shelves.flatMap((c) => c.members)])].sort();
-	const at = new Map(index.map((id, i) => [id, i]));
+	const membersBrought = yield* read.membersMany(plan.seeds, DEFAULTS.factCap + 1);
+	const { members: seedMembers, fame: quickFame } = take(membersBrought);
+	const shelvesBrought = yield* categories;
+	const shelves = take(shelvesBrought);
+	const index = [...new Set([...named, ...Arr.flatten(seedMembers), ...Arr.flatMap(shelves, (c) => c.members)])].sort();
+	const at = new Map(Arr.map(index, (id, i) => [id, i] as const));
 	yield* onProgress({ stage: 'testing', provisional: plan.provisional, seeds: plan.seeds.length, known: loaded, shared, single, things: index.length, index, fame: quickFame });
 
-	const namedLooks = take(yield* looked);
+	const looksBrought = yield* looked;
+	const namedLooks = take(looksBrought);
 	// A thing the service answered for without a look is a gap too, unless the read already said it lacks that thing.
-	const unlooked = named.filter((id) => !namedLooks.has(id) && !gaps.some((gap) => gap.what === 'looks' && gap.of.includes(id)));
-	if (unlooked.length) gaps.push({ what: 'looks', of: unlooked });
+	const unlooked = Arr.filter(named, (id) => !namedLooks.has(id) && !Arr.some(gaps, (gap) => gap.what === 'looks' && Arr.contains(gap.of, id)));
+	if (unlooked.length > 0) gaps.push({ what: 'looks', of: unlooked });
 	const [tested, rest] = yield* Effect.all([
 		read.testFromThings(shared, index, at, anc, index.length),
-		read.fameOf(index.filter((id) => !quickFame.has(id) && !namedLooks.has(id))),
+		read.fameOf(Arr.filter(index, (id) => !quickFame.has(id) && !namedLooks.has(id))),
 	], { concurrency: 'unbounded' });
-	const fame = new Map([...take(rest), ...quickFame, ...[...namedLooks].map(([id, l]): [string, number] => [id, l.fame ?? 0])]);
-	if (tested.failed.size) gaps.push({ what: 'facts', of: [...tested.failed].map(x => keyOf(x)) });
-	const rules = take(yield* Fiber.join(rulesLater));
+	const fame = new Map([...take(rest), ...quickFame, ...Arr.map([...namedLooks], ([id, l]) => [id, l.fame] as const)]);
+	if (tested.failed.size > 0) gaps.push({ what: 'facts', of: Arr.map([...tested.failed], (x) => keyOf(x)) });
+	const rulesBrought = yield* Fiber.join(rulesLater);
+	const rules = take(rulesBrought);
 	return assembleSpace({ ...facts, named, known: loaded, index, at, fame, gaps, anc, tested, rules, shelves }, plan);
 });
 
-interface SharedFacts extends Pick<Space, 'shared' | 'single'> { outright: (fact: Fact) => boolean }
-const listed = new Map(Object.entries(STATIC_WEIGHTS));
-const COUNT_BITS = [1.2, 1.3, 3.1, 5, 7, 9, 11, 13];
+interface SharedFacts extends Pick<Space, 'shared' | 'single'> { readonly outright: (fact: Fact) => boolean }
+const listed = new Map(Rec.toEntries(STATIC_WEIGHTS));
+const COUNT_BITS: ReadonlyArray<number> = [1.2, 1.3, 3.1, 5, 7, 9, 11, 13];
 
-function factCost(yes: Known[], anc: Ancestors, span: Tested['span']) {
+function factCost(yes: ReadonlyArray<Known>, anc: Ancestors, span: Tested['span']) {
 	const byProperty = new Map<string, Set<string>>();
-	const offer = (p: string, k: string) => (byProperty.get(p) ?? byProperty.set(p, new Set()).get(p)!).add(k);
-	for (const thing of yes) { for (const [k, f] of factsOf(thing, anc)) offer(f.p, k); for (const p of thing.years.keys()) offer(p, p); }
-	const mass = [...byProperty.keys()].reduce((sum, p) => sum + (listed.get(p) ?? 0) + 1, 0);
+	const offer = (p: string, k: string) => {
+		const existing = byProperty.get(p);
+		if (existing === undefined) byProperty.set(p, new Set([k]));
+		else existing.add(k);
+	};
+	for (const thing of yes) {
+		for (const [k, f] of factsOf(thing, anc)) offer(f.p, k);
+		for (const p of thing.years.keys()) offer(p, p);
+	}
+	const mass = Arr.reduce([...byProperty.keys()], 0, (sum, p) => sum + (listed.get(p) ?? 0) + 1);
 	const nameBits = (f: Fact) => Math.log2(mass / ((listed.get(f.p) ?? 0) + 1)) + Math.log2(byProperty.get(f.p)?.size ?? 1);
 	return (f: Fact) => {
 		if (f.kind === 'item') return nameBits(f);
@@ -144,208 +249,406 @@ function factCost(yes: Known[], anc: Ancestors, span: Tested['span']) {
 	};
 }
 
-function rankFacts({ shared, single, outright }: SharedFacts, span: Tested['span'], keptValues: Set<string>) {
+function rankFacts({ shared, single, outright }: SharedFacts, span: Tested['span'], keptValues: ReadonlySet<string>) {
 	const sizeOfFact = (f: Fact) => single.get(f) ?? Infinity;
 	const isKeptValue = (f: Fact) => f.kind === 'item' && keptValues.has(f.p + '=' + f.v);
-	const conditionUses = [...listed].reduce((sum, [p, n]) => sum + (p === INSTANCE_OF ? 0 : n), 0) || 1;
-	const perProperty = new Map<string, number>(); for (const f of shared) perProperty.set(f.p, (perProperty.get(f.p) ?? 0) + 1);
-	const sharedClassCount = shared.filter((f) => f.kind === 'item' && f.p === INSTANCE_OF).length;
+	const totalUses = Arr.reduce([...listed], 0, (sum, [p, n]) => sum + (p === INSTANCE_OF ? 0 : n));
+	const conditionUses = totalUses === 0 ? 1 : totalUses;
+	const perProperty = new Map<string, number>();
+	for (const f of shared) perProperty.set(f.p, (perProperty.get(f.p) ?? 0) + 1);
+	const sharedClassCount = Arr.filter(shared, (f) => f.kind === 'item' && f.p === INSTANCE_OF).length;
 	const kindCost = Math.log2(Math.max(2, sharedClassCount));
 	const conditionParts = (f: Fact) => {
 		const uses = f.p === INSTANCE_OF ? 1500 : listed.get(f.p) ?? 0;
 		let rest = Math.log2(Math.max(1, perProperty.get(f.p) ?? 1));
-		if (f.kind === 'year') { const [lo, hi] = span.get(f) ?? [f.lo, f.hi]; const y = hi - lo + 1; rest += Math.log2(Math.max(2, (y * (y + 1)) / 2)); }
-		else if (!outright(f)) rest += DEFAULTS.generalized;
+		if (f.kind === 'year') {
+			const [lo, hi] = span.get(f) ?? [f.lo, f.hi];
+			const y = hi - lo + 1;
+			rest += Math.log2(Math.max(2, (y * (y + 1)) / 2));
+		} else if (!outright(f)) rest += DEFAULTS.generalized;
 		if (!Number.isFinite(sizeOfFact(f))) rest += DEFAULTS.vagueBits;
 		if (RATINGS.has(f.p)) rest += DEFAULTS.ratingBits;
 		return { props: Math.log2(conditionUses / (uses + 1)), rest };
 	};
-	const conditionCost = (f: Fact) => { const c = conditionParts(f); return DEFAULTS.alpha * c.props + c.rest; };
+	const conditionCost = (f: Fact) => {
+		const c = conditionParts(f);
+		return DEFAULTS.alpha * c.props + c.rest;
+	};
 	const natural = (f: Fact) => (f.kind === 'item' && f.p === INSTANCE_OF ? kindCost : conditionCost(f) - (isKeptValue(f) ? DEFAULTS.keptBonus : 0));
 
 	return { sizeOfFact, natural, kindCost, conditionParts, isKeptValue };
 }
 
-export function planReads(facts: SharedFacts) {
+export interface ReadPlan {
+	readonly seeds: ReadonlyArray<ReadonlyArray<Fact>>;
+	readonly rareFirst: ReadonlyArray<Fact>;
+	readonly large: ReadonlyArray<Fact>;
+	readonly counted: ReadonlyArray<Fact>;
+	readonly provisional: () => ReadonlyArray<ProvisionalList>;
+}
+
+export function planReads(facts: SharedFacts): ReadPlan {
 	const { shared, single } = facts;
 	const { sizeOfFact, natural } = rankFacts(facts, new Map(), new Set());
-	const loadFirst = [...shared].sort((a, b) => natural(a) - natural(b) || sizeOfFact(a) - sizeOfFact(b) || order(keyOf(a), keyOf(b)));
-	const rareFirst = [...shared].sort((a, b) => sizeOfFact(a) - sizeOfFact(b) || 0);
+	const loadFirst = Arr.sort(shared, Order.make((a: Fact, b: Fact) => {
+		const diff = natural(a) - natural(b) || sizeOfFact(a) - sizeOfFact(b);
+		return diff === 0 ? order(keyOf(a), keyOf(b)) : diff < 0 ? -1 : 1;
+	}));
+	const rareFirst = Arr.sort(shared, Order.mapInput(Order.Number, sizeOfFact));
 	let room = DEFAULTS.universeCap;
-	const seeds: Fact[][] = [];
-	for (const f of loadFirst) { const n = sizeOfFact(f); if (n <= DEFAULTS.factCap && n <= room) { seeds.push([f]); room -= n; } }
-	const large = rareFirst.filter((f) => !seeds.some((s) => s[0] === f));
-	const counted = large.filter((f) => Number.isFinite(sizeOfFact(f)));
+	const seeds: Array<ReadonlyArray<Fact>> = [];
+	for (const f of loadFirst) {
+		const n = sizeOfFact(f);
+		if (n <= DEFAULTS.factCap && n <= room) {
+			seeds.push([f]);
+			room -= n;
+		}
+	}
+	const large = Arr.filter(rareFirst, (f) => !Arr.some(seeds, (s) => s[0] === f));
+	const counted = Arr.filter(large, (f) => Number.isFinite(sizeOfFact(f)));
 	return { seeds, rareFirst, large, counted, provisional: () => provisional(shared, single, natural) };
 }
 
 interface Evidence extends SharedFacts, Pick<Space, 'named' | 'known' | 'index' | 'at' | 'fame' | 'gaps'> {
-	anc: Ancestors; tested: Tested; rules: KeptList[]; shelves: Category[];
+	readonly anc: Ancestors;
+	readonly tested: Tested;
+	readonly rules: ReadonlyArray<KeptList>;
+	readonly shelves: ReadonlyArray<Category>;
 }
 
-export function assembleSpace(evidence: Evidence, { seeds, rareFirst, large, counted }: ReturnType<typeof planReads>): Space {
+const byFactKey = (a: Fact, b: Fact): -1 | 0 | 1 => order(keyOf(a), keyOf(b));
+
+export const assembleSpace: {
+	(plan: ReadPlan): (evidence: Evidence) => Space;
+	(evidence: Evidence, plan: ReadPlan): Space;
+} = Function.dual(2, (evidence: Evidence, { seeds, rareFirst, large, counted }: ReadPlan): Space => {
 	const { named, known: loaded, shared, single, outright, index, at, fame, gaps, anc, tested, rules, shelves } = evidence;
 	const { bits: has, span, failed } = tested;
+	const emptySet = emptyBits(index.length);
+	const bitsOf = (f: Fact): Bits => has.get(f) ?? emptySet;
 	const cost = factCost([...loaded.values()], anc, span);
-	const keptValues = new Set(rules.flatMap((r) => r.conditions.map((c) => c.p + '=' + c.v)));
+	const keptValues = new Set(Function.pipe(rules, Arr.flatMap((r) => Arr.map(r.conditions, (c) => c.p + '=' + c.v))));
 	const { sizeOfFact, natural, kindCost, conditionParts, isKeptValue } = rankFacts(evidence, span, keptValues);
 
-	const classes = new Map<string, Fact[]>();
-	for (const f of rareFirst.filter((g) => !failed.has(g))) { const k = has.get(f)!.join(); (classes.get(k) ?? classes.set(k, []).get(k)!).push(f); }
-	const leadIn = (c: Fact[]) => [...c].sort((x, y) => natural(x) - natural(y) || Number(outright(y)) - Number(outright(x)))[0];
-	const twins = new Map([...classes.values()].map((c) => { const lead = leadIn(c); return [lead, c.filter((f) => f !== lead)]; }));
+	const classes = new Map<string, Array<Fact>>();
+	for (const f of Arr.filter(rareFirst, (g) => !failed.has(g))) {
+		const k = Arr.join(Arr.map([...bitsOf(f)], String), ',');
+		const existing = classes.get(k);
+		if (existing === undefined) classes.set(k, [f]);
+		else existing.push(f);
+	}
+	const leadIn = (c: ReadonlyArray<Fact>): Option.Option<Fact> => Arr.head(Arr.sort(c, Order.make((x: Fact, y: Fact) => {
+		const diff = natural(x) - natural(y) || Number(outright(y)) - Number(outright(x));
+		return diff === 0 ? byFactKey(x, y) : diff < 0 ? -1 : 1;
+	})));
+	const twins = new Map(Arr.getSomes(Function.pipe([...classes.values()], Arr.map((c) => Option.map(leadIn(c), (lead) => [lead, Arr.filter(c, (f) => f !== lead)] as const)))));
 	const usable = [...twins.keys()];
-	const leadOf = new Map<Fact, Fact>(); for (const [lead, rest] of twins) for (const f of [lead, ...rest]) leadOf.set(f, lead);
-	const liveSeeds = seeds.filter((s) => s.every((f) => !failed.has(f))).map((s) => [...new Set(s.map((f) => leadOf.get(f)!))]);
-	const meet = (facts: Fact[]) => facts.map((f) => has.get(f)!).reduce(and);
+	const leadOf = new Map<Fact, Fact>();
+	for (const [lead, rest] of twins) for (const f of [lead, ...rest]) leadOf.set(f, lead);
+	const liveSeeds = Function.pipe(
+		seeds,
+		Arr.filter((s) => Arr.every(s, (f) => !failed.has(f))),
+		Arr.map((s) => [...new Set(Arr.getSomes(Arr.map(s, (f) => Option.fromUndefinedOr(leadOf.get(f)))))])
+	);
+	const meet = (facts: ReadonlyArray<Fact>): Bits => {
+		const bitsets = Arr.map(facts, bitsOf);
+		return Arr.isReadonlyArrayNonEmpty(bitsets) ? Arr.reduce(Arr.tailNonEmpty(bitsets), Arr.headNonEmpty(bitsets), (acc, next) => and(acc, next)) : emptySet;
+	};
 
-	const buckets = new Map<number, Bits[]>(), extents: Bits[] = [];
+	const buckets = new Map<number, Array<Bits>>();
+	const extents: Array<Bits> = [];
 	const admit = (e: Bits) => {
-		const h = hash(e), bucket = buckets.get(h) ?? buckets.set(h, []).get(h)!;
-		if (bucket.some((x) => same(x, e))) return true;
+		const h = hash(e);
+		const bucket = buckets.get(h) ?? [];
+		if (!buckets.has(h)) buckets.set(h, bucket);
+		if (Arr.some(bucket, (x) => same(x, e))) return true;
 		if (extents.length >= DEFAULTS.readingCap) return false;
 		const copy = e.slice();
-		bucket.push(copy); extents.push(copy); return true;
+		bucket.push(copy);
+		extents.push(copy);
+		return true;
 	};
 	let truncated = false;
 	for (const s of liveSeeds) admit(meet(s));
 	const scratch = new Uint32Array(Math.ceil(index.length / 32) || 1);
-	grow: for (const f of [...usable].sort((x, y) => natural(x) - natural(y))) {
-		const m = has.get(f)!;
+	const sortedUsable = Arr.sort(usable, Order.mapInput(Order.Number, natural));
+	grow: for (const f of sortedUsable) {
+		const m = bitsOf(f);
 		for (let i = 0, n = extents.length; i < n; i++) {
 			const e = extents[i];
-			let any = 0, whole = true;
-			for (let w = 0; w < e.length; w++) { const v = e[w] & m[w]; scratch[w] = v; any |= v; if (v !== e[w]) whole = false; }
-			if (!any || whole) continue;
-			if (!admit(scratch)) { truncated = true; break grow; }
+			if (e === undefined) continue;
+			let any = 0;
+			let whole = true;
+			for (let w = 0; w < e.length; w++) {
+				const ew = e[w] ?? 0;
+				const v = ew & (m[w] ?? 0);
+				scratch[w] = v;
+				any |= v;
+				if (v !== ew) whole = false;
+			}
+			if (any === 0 || whole) continue;
+			if (!admit(scratch)) {
+				truncated = true;
+				break grow;
+			}
 		}
 	}
 
-	const costlyFirst = [...usable].sort((x, y) => natural(y) - natural(x));
-	const reaches = (facts: Fact[], skip: Fact, e: Bits) => {
+	const costlyFirst = Arr.sort(usable, Order.mapInput(Order.flip(Order.Number), natural));
+	const reaches = (facts: ReadonlyArray<Fact>, skip: Fact, e: Bits) => {
 		let run: Bits | null = null;
-		for (const g of facts) { if (g === skip) continue; run = run ? and(run, has.get(g)!) : has.get(g)!; if (same(run, e)) return true; }
+		for (const g of facts) {
+			if (g === skip) continue;
+			run = run === null ? bitsOf(g) : and(run, bitsOf(g));
+			if (same(run, e)) return true;
+		}
 		return false;
 	};
-	const exact = extents.map((e) => {
-		const intent = usable.filter((f) => subset(e, has.get(f)!));
-		let facts = intent;
+	const exact: ReadonlyArray<Extent> = Arr.map(extents, (e) => {
+		const intent = Arr.filter(usable, (f) => subset(e, bitsOf(f)));
+		let facts: ReadonlyArray<Fact> = intent;
 		for (const f of costlyFirst) {
-			if (!facts.includes(f) || facts.length === 1) continue;
-			const rest = facts.filter((g) => g !== f);
-			if (liveSeeds.some((s) => s.every((g) => rest.includes(g))) && reaches(facts, f, e)) facts = rest;
+			if (!Arr.contains(facts, f) || facts.length === 1) continue;
+			const rest = Arr.filter(facts, (g) => g !== f);
+			if (Arr.some(liveSeeds, (s) => Arr.every(s, (g) => Arr.contains(rest, g))) && reaches(facts, f, e)) facts = rest;
 		}
-		return { facts, implied: intent.filter((f) => !facts.includes(f)), set: e, size: sizeOf(e), loaded: true };
+		return { facts, implied: Arr.filter(intent, (f) => !Arr.contains(facts, f)), set: e, size: sizeOf(e), loaded: true };
 	});
-	const coarse = counted.filter((f) => usable.includes(f))
-		.map((f) => ({ facts: [f], implied: [], set: has.get(f)!, size: sizeOfFact(f), loaded: false }));
+	const coarse: ReadonlyArray<Extent> = Function.pipe(
+		counted,
+		Arr.filter((f) => Arr.contains(usable, f)),
+		Arr.map((f): Extent => ({ facts: [f], implied: [], set: bitsOf(f), size: sizeOfFact(f), loaded: false }))
+	);
 
-	const sharedClasses = shared.filter((f) => f.kind === 'item' && f.p === INSTANCE_OF && !failed.has(f)).sort((a, b) => cost(a) - cost(b));
-	const classesOf = (set: Bits) => sharedClasses.filter((k) => subset(set, has.get(k)!));
+	const sharedClasses = Function.pipe(
+		shared,
+		Arr.filter((f): f is ItemFact => f.kind === 'item' && f.p === INSTANCE_OF && !failed.has(f)),
+		Arr.sort(Order.mapInput(Order.Number, cost))
+	);
+	const classesOf = (set: Bits) => Arr.filter(sharedClasses, (k) => subset(set, bitsOf(k)));
 	const ofOneKind = (set: Bits) => sharedClasses.length === 0 || classesOf(set).length > 0;
-	const kindOf = (r: Extent) => r.facts.find((f) => f.kind === 'item' && f.p === INSTANCE_OF) ?? classesOf(r.set)[0] ?? null;
+	const kindOf = (r: Extent): Fact | null =>
+		Option.getOrNull(Arr.findFirst(r.facts, (f) => f.kind === 'item' && f.p === INSTANCE_OF))
+		?? Option.getOrNull(Arr.head(classesOf(r.set)));
 
-	const factFor = (p: string, v: string) => {
-		const fact = usable.find((f) => f.kind === 'item' && f.p === p && f.v === v)
-			?? shared.find((f) => f.kind === 'item' && f.p === p && f.v === v && leadOf.has(f));
-		return fact?.kind === 'item' ? fact : undefined;
+	const factFor = (p: string, v: string): Option.Option<ItemFact> => {
+		const fromUsable = Arr.findFirst(usable, (f): f is ItemFact => f.kind === 'item' && f.p === p && f.v === v);
+		if (Option.isSome(fromUsable)) return fromUsable;
+		return Arr.findFirst(shared, (f): f is ItemFact => f.kind === 'item' && f.p === p && f.v === v && leadOf.has(f));
 	};
-	const kindFor = (v: string) => factFor(INSTANCE_OF, v) ?? shared.find((f) => f.kind === 'item' && f.v === v && leadOf.has(f));
-	const keptBy: KeptBy[] = [];
+	const kindFor = (v: string): Option.Option<ItemFact> => {
+		const exactKind = factFor(INSTANCE_OF, v);
+		if (Option.isSome(exactKind)) return exactKind;
+		return Arr.findFirst(shared, (f): f is ItemFact => f.kind === 'item' && f.v === v && leadOf.has(f));
+	};
+	const keptBy: Array<KeptBy> = [];
 	for (const rule of rules) {
-		const parts = [kindFor(rule.kind), ...rule.conditions.map((c) => factFor(c.p, c.v))];
-		if (parts.some((f) => !f)) continue;
-		const leads = [...new Set(parts.map((f) => leadOf.get(f!)!))];
-		keptBy.push({ rule, leads, set: meet(leads), conditionLeads: [...new Set(rule.conditions.map((c) => leadOf.get(factFor(c.p, c.v)!)!))], conditionFacts: rule.conditions.map((c) => factFor(c.p, c.v)!) });
+		const kindPart = kindFor(rule.kind);
+		const condParts = Arr.map(rule.conditions, (c) => factFor(c.p, c.v));
+		if (Option.isNone(kindPart) || !Arr.every(condParts, Option.isSome)) continue;
+		const conditionFacts = Arr.getSomes(condParts);
+		const allFacts: ReadonlyArray<ItemFact> = [kindPart.value, ...conditionFacts];
+		const leads = [...new Set(Arr.getSomes(Arr.map(allFacts, (f) => Option.fromUndefinedOr(leadOf.get(f)))))];
+		const conditionLeads = [...new Set(Arr.getSomes(Arr.map(conditionFacts, (f) => Option.fromUndefinedOr(leadOf.get(f)))))];
+		keptBy.push({ rule, leads, set: meet(leads), conditionLeads, conditionFacts });
 	}
 	const statesAll = (k: KeptBy, r: Extent) => {
-		const conditions = r.facts.filter((f) => !(f.kind === 'item' && f.p === INSTANCE_OF));
-		if (!conditions.length) return k.rule.conditions.length === 0 && r.facts.some((f) => f.kind === 'item' && f.p === INSTANCE_OF && f.v === k.rule.kind);
-		return conditions.every((f) => f.kind === 'item' && k.conditionFacts.some((g) => g === f || (g.p === f.p && g.v === f.v)));
+		const conditions = Arr.filter(r.facts, (f) => !(f.kind === 'item' && f.p === INSTANCE_OF));
+		if (conditions.length === 0) return k.rule.conditions.length === 0 && Arr.some(r.facts, (f) => f.kind === 'item' && f.p === INSTANCE_OF && f.v === k.rule.kind);
+		return Arr.every(conditions, (f) => f.kind === 'item' && Arr.some(k.conditionFacts, (g) => g === f || (g.p === f.p && g.v === f.v)));
 	};
-	const keptFor = (r: Extent) => {
-		const hits = keptBy.filter((k) => (r.loaded
-			? same(k.set, r.set) && statesAll(k, r)
-			: r.facts.length === 1 && k.conditionLeads.length === 1 && k.conditionLeads[0] === r.facts[0] && subset(r.set, k.set)));
-		hits.sort((a, b) => Number(!!b.rule.url) - Number(!!a.rule.url) || Number(/^list of/i.test(b.rule.label)) - Number(/^list of/i.test(a.rule.label)) || order(a.rule.item, b.rule.item));
-		return hits[0] ? { label: hits[0].rule.label, url: hits[0].rule.url, conditions: hits[0].conditionFacts } : null;
+	const keptFor = (r: Extent): Kept | null => {
+		const hits = Arr.sort(
+			Arr.filter(keptBy, (k) => (r.loaded
+				? same(k.set, r.set) && statesAll(k, r)
+				: r.facts.length === 1 && k.conditionLeads.length === 1 && k.conditionLeads[0] === r.facts[0] && subset(r.set, k.set))),
+			Order.make((a: KeptBy, b: KeptBy) => {
+				const urlDiff = Number(b.rule.url !== null && b.rule.url !== '') - Number(a.rule.url !== null && a.rule.url !== '');
+				if (urlDiff !== 0) return urlDiff < 0 ? -1 : 1;
+				const listDiff = Number(/^list of/iu.test(b.rule.label)) - Number(/^list of/iu.test(a.rule.label));
+				if (listDiff !== 0) return listDiff < 0 ? -1 : 1;
+				return order(a.rule.item, b.rule.item);
+			})
+		);
+		return Option.match(Arr.head(hits), {
+			onNone: () => null,
+			onSome: (best) => ({ label: best.rule.label, url: best.rule.url, conditions: best.conditionFacts })
+		});
 	};
 
-	const better = named.map((id) => { const f = fame.get(id) ?? 0, b = emptyBits(index.length); for (let i = 0; i < index.length; i++) if ((fame.get(index[i]) ?? 0) > f) setBit(b, i); return b; });
-	const ranksOf = (r: Extent) => better.map((b) => { const rank = 1 + sizeOf(and(r.set, b)); return !r.loaded && rank > 40 ? Math.max(41, r.size / 2) : rank; });
-	const enough = named.length + 1; // a list that holds nothing beyond the named things is left out
+	const better = Arr.map(named, (id) => {
+		const f = fame.get(id) ?? 0;
+		const w = builder(index.length);
+		for (let i = 0; i < index.length; i++) {
+			const otherId = index[i];
+			if (otherId !== undefined && (fame.get(otherId) ?? 0) > f) w.set(i);
+		}
+		return w.bits();
+	});
+	const ranksOf = (r: Extent) => Arr.map(better, (b) => {
+		const rank = 1 + sizeOf(and(r.set, b));
+		return !r.loaded && rank > 40 ? Math.max(41, r.size / 2) : rank;
+	});
+	// a list that holds nothing beyond the named things is left out
+	const enough = named.length + 1;
 
 	const obscure = (f: Fact) => f.kind === 'item' && f.p !== INSTANCE_OF && !isKeptValue(f);
-	const partsOf = (conditions: Fact[]) => {
-		let props = 0, rest = 0, dim = 0, unkept = 0;
+	const partsOf = (conditions: ReadonlyArray<Fact>): ListParts => {
+		let dim = 0;
+		let props = 0;
+		let rest = 0;
+		let unkept = 0;
 		for (const f of conditions) {
-			const c = conditionParts(f); props += c.props; rest += c.rest;
+			const c = conditionParts(f);
+			props += c.props;
+			rest += c.rest;
 			if (obscure(f)) dim++;
 			if (f.kind === 'item' && f.p !== INSTANCE_OF && !isKeptValue(f)) unkept++;
 		}
-		return { base: kindCost + COUNT_BITS[Math.min(conditions.length, COUNT_BITS.length - 1)] + rest, props, obscure: dim, unkept };
+		const countBits = COUNT_BITS[Math.min(conditions.length, COUNT_BITS.length - 1)] ?? 0;
+		return { base: kindCost + countBits + rest, props, obscure: dim, unkept };
 	};
-	const statedConditions = (r: { facts: Fact[] }) => { const kinds = r.facts.filter((f) => f.kind === 'item' && f.p === INSTANCE_OF); return r.facts.filter((f) => f !== kinds[0]); };
+	const statedConditions = (r: { readonly facts: ReadonlyArray<Fact> }) => {
+		const firstKind = Arr.findFirst(r.facts, (f) => f.kind === 'item' && f.p === INSTANCE_OF);
+		return Arr.filter(r.facts, (f) => !Option.exists(firstKind, (k) => k === f));
+	};
 	const seen = new Set<string>();
-	const lists: ListDef[] = [...exact, ...coarse].filter((r) => r.size >= enough && ofOneKind(r.set)).map((r): ListDef => {
+	const lists: Array<ListDef> = [];
+	for (const r of [...exact, ...coarse]) {
+		if (r.size < enough || !ofOneKind(r.set)) continue;
+		const key = keyOfList(r.facts);
+		if (seen.has(key)) continue;
+		seen.add(key);
 		const kept = keptFor(r);
-		const conditions = r.facts.filter((f) => !(f.kind === 'item' && f.p === INSTANCE_OF));
-		const group = kept ? 'kept' : conditions.length && conditions.every(isKeptValue) ? 'mixed' : 'other';
-		const parts = partsOf(kept ? kept.conditions : statedConditions(r));
-		return { key: keyOfList(r.facts), facts: r.facts, implied: r.implied, set: r.set, size: r.size, loaded: r.loaded, prior: 0, sampling: 0, ranks: ranksOf(r), parts, kept, kind: kindOf(r), group };
-	}).filter((l) => !seen.has(l.key) && seen.add(l.key));
-	const narrowest = [...sharedClasses].sort((a, b) => sizeOfFact(a) - sizeOfFact(b))[0] ?? null;
+		const conditions = Arr.filter(r.facts, (f) => !(f.kind === 'item' && f.p === INSTANCE_OF));
+		const group = kept === null ? (conditions.length > 0 && Arr.every(conditions, isKeptValue) ? 'mixed' : 'other') : 'kept';
+		const parts = partsOf(kept?.conditions ?? statedConditions(r));
+		lists.push({ key, facts: r.facts, implied: r.implied, set: r.set, size: r.size, loaded: r.loaded, prior: 0, sampling: 0, ranks: ranksOf(r), parts, kept, kind: kindOf(r), group });
+	}
+	const narrowest = Option.getOrNull(Arr.head(Arr.sort(sharedClasses, Order.mapInput(Order.Number, sizeOfFact))));
 	for (const c of shelves) {
-		const set = emptyBits(index.length);
-		for (const id of c.members) setBit(set, at.get(id)!);
-		let best: Fact | null = null, bestHeld = 0;
-		for (const k of sharedClasses) { const held = sizeOf(and(set, has.get(k)!)); if (held > bestHeld || (held === bestHeld && best && sizeOfFact(k) < sizeOfFact(best))) { best = k; bestHeld = held; } }
+		const w = builder(index.length);
+		for (const id of c.members) {
+			const pos = at.get(id);
+			if (pos !== undefined) w.set(pos);
+		}
+		const set = w.bits();
+		let best: Fact | null = null;
+		let bestHeld = 0;
+		for (const k of sharedClasses) {
+			const held = sizeOf(and(set, bitsOf(k)));
+			if (held > bestHeld || (held === bestHeld && best !== null && sizeOfFact(k) < sizeOfFact(best))) {
+				best = k;
+				bestHeld = held;
+			}
+		}
 		const size = sizeOf(set);
 		if (size < enough) continue;
-		const shelf = { title: c.title, url: c.url, size: c.members.length, unmatched: c.unmatched };
-		const related = best ? and(set, has.get(best)!) : set;
+		const shelf = {
+			title: c.title,
+			url: c.url,
+			size: c.members.length,
+			...(c.unmatched === undefined ? {} : { unmatched: c.unmatched })
+		};
+		const related = best === null ? set : and(set, bitsOf(best));
 		// A broader topic (e.g. discoveries by Galileo) adds little evidence when a
 		// category already names exactly the objects of this kind (the Galilean moons).
-		const broader = best && bestHeld < size && shelves.some((other) =>
-			other.members.length === bestHeld && other.members.every((id) => getBit(related, at.get(id)!)));
+		const broader = best !== null && bestHeld < size && Arr.some(shelves, (other) =>
+			other.members.length === bestHeld && Arr.every(other.members, (id) => {
+				const pos = at.get(id);
+				return pos !== undefined && getBit(related, pos) === 1;
+			})
+		);
 		// Overlap is evidence for a rule, not permission to give it the category’s name or members.
-		for (const list of lists) {
-			if (!list.loaded || list.memberIds) continue;
+		for (let i = 0; i < lists.length; i++) {
+			const list = lists[i];
+			if (list === undefined || !list.loaded || list.memberIds !== undefined) continue;
 			const both = sizeOf(and(list.set, set));
-			if (both / (list.size + size - both) >= 0.9) list.group = 'kept';
+			if (both / (list.size + size - both) >= 0.9) lists[i] = { ...list, group: 'kept' };
 		}
-		const twin = lists.find((l) => l.loaded && !l.memberIds && same(l.set, set));
-		if (twin) {
-			twin.category = shelf;
-			twin.kept ??= { label: c.title, url: c.url, conditions: statedConditions(twin) };
-			twin.group = 'kept';
+		const twinIndex = Arr.findFirstIndex(lists, (l) => l.loaded && l.memberIds === undefined && same(l.set, set));
+		if (Option.isSome(twinIndex)) {
+			const twin = lists[twinIndex.value];
+			if (twin !== undefined) {
+				lists[twinIndex.value] = {
+					...twin,
+					category: shelf,
+					kept: twin.kept ?? { label: c.title, url: c.url, conditions: statedConditions(twin) },
+					group: 'kept'
+				};
+			}
 			continue;
 		}
-		const r = { facts: [], set, size, loaded: true };
+		const r: Extent = { facts: [], implied: [], set, size, loaded: true };
 		lists.push({
-			key: 'cat:' + c.title, facts: [], implied: [], set, size, loaded: true, kept: { label: c.title, url: c.url }, kind: best ?? narrowest, group: broader ? 'other' : 'kept', category: shelf,
-			memberIds: new Set(c.members), prior: 0, sampling: 0, ranks: ranksOf(r), parts: { base: kindCost + COUNT_BITS[1], props: 0, category: true },
+			key: 'cat:' + c.title,
+			facts: [],
+			implied: [],
+			set,
+			size,
+			loaded: true,
+			kept: { label: c.title, url: c.url },
+			kind: best ?? narrowest,
+			group: broader ? 'other' : 'kept',
+			category: shelf,
+			memberIds: new Set(c.members),
+			prior: 0,
+			sampling: 0,
+			ranks: ranksOf(r),
+			parts: { base: kindCost + (COUNT_BITS[1] ?? 0), props: 0, category: true },
 		});
 	}
 	let more = false;
-	for (const l of lists) if (l.category && !l.memberIds) for (const f of statedConditions(l)) if (f.kind === 'item' && !isKeptValue(f)) { keptValues.add(f.p + '=' + f.v); more = true; }
-	if (more) for (const l of lists) {
-		if (l.memberIds) continue;
-		const conditions = l.facts.filter((f) => !(f.kind === 'item' && f.p === INSTANCE_OF));
-		if (l.group !== 'kept') l.group = conditions.length && conditions.every(isKeptValue) ? 'mixed' : 'other';
-		l.parts = partsOf(l.kept?.conditions ?? statedConditions(l));
+	for (const l of lists) {
+		if (l.category === undefined || l.memberIds !== undefined) continue;
+		for (const f of statedConditions(l)) {
+			if (f.kind === 'item' && !isKeptValue(f)) {
+				keptValues.add(f.p + '=' + f.v);
+				more = true;
+			}
+		}
 	}
-	price(lists);
-	const unique = lists;
-	const shownCost = (f: Fact) => (f.kind === 'item' && f.p === INSTANCE_OF ? kindCost : conditionParts(f).props + conditionParts(f).rest + (obscure(f) ? 3 : 0));
-	return {
-		named, known: loaded, shared, single, index, at, fame, has, usable, lists: unique, kinds: sharedClasses, cost, natural: shownCost,
-		gaps,
-		notes: { index: index.length, lists: unique.length, truncated, untested: failed.size, seeds: seeds.length, large: large.length, kept: keptBy.length, rules: rules.length, categories: shelves.map((c) => c.title) },
+	const updatedLists = more ? Arr.map(lists, (l): ListDef => {
+		if (l.memberIds !== undefined) return l;
+		const conditions = Arr.filter(l.facts, (f) => !(f.kind === 'item' && f.p === INSTANCE_OF));
+		const group = l.group === 'kept' ? 'kept' : conditions.length > 0 && Arr.every(conditions, isKeptValue) ? 'mixed' : 'other';
+		const parts = partsOf(l.kept?.conditions ?? statedConditions(l));
+		return { ...l, group, parts };
+	}) : lists;
+	const priced = price(updatedLists);
+	const shownCost = (f: Fact) => {
+		if (f.kind === 'item' && f.p === INSTANCE_OF) return kindCost;
+		const c = conditionParts(f);
+		return c.props + c.rest + (obscure(f) ? 3 : 0);
 	};
-}
-
-// Wikidata's upper ontology (2024 to 2026) puts nearly every concrete thing under classes such as "continuant
+	return {
+		named,
+		known: loaded,
+		shared,
+		single,
+		index,
+		at,
+		fame,
+		has,
+		usable,
+		lists: priced,
+		kinds: sharedClasses,
+		cost,
+		natural: shownCost,
+		gaps,
+		notes: {
+			index: index.length,
+			lists: priced.length,
+			truncated,
+			untested: failed.size,
+			seeds: seeds.length,
+			large: large.length,
+			kept: keptBy.length,
+			rules: rules.length,
+			categories: Arr.map(shelves, (c) => c.title),
+		},
+	};
+});
 // particular", "concrete object" and "endurant". Two things always share them, and no one means them as a list.
 const UPPER_ONTOLOGY = new Set([
 	'Q35120', 'Q223557', 'Q4406616', 'Q123139280', 'Q132907471', 'Q103940464', 'Q141183644', 'Q141493485', 'Q141681465', 'Q141159271',
@@ -353,53 +656,84 @@ const UPPER_ONTOLOGY = new Set([
 	'Q142364219', 'Q142342718', 'Q111360549', 'Q125598382', 'Q141222018',
 ]);
 
-function sharedFacts(yes: Known[], anc: Ancestors): Fact[] {
-	if (!yes.length) return [];
-	const perThing = yes.map((thing) => factsOf(thing, anc));
-	let shared = [...perThing[0].values()].filter((f) => perThing.every((m) => m.has(keyOf(f))) && !(f.p === INSTANCE_OF && f.t !== 'P279')
-		&& !(f.kind === 'item' && UPPER_ONTOLOGY.has(f.v)));
-	const isAbove = (t: string, low: string, high: string) => anc.get(t)?.get(low)?.has(high);
-	shared = shared.filter((f) => !shared.some((g) => g !== f && g.p === f.p && g.t === f.t && isAbove(g.t, g.v, f.v) && !isAbove(g.t, f.v, g.v)));
-	const all: Fact[] = [...shared];
-	for (const p of [...yes[0].years.keys()].filter((q) => yes.every((thing) => thing.years.has(q)))) {
-		const years = yes.flatMap((thing) => thing.years.get(p)!);
-		all.push({ kind: 'year', p, lo: Math.min(...years), hi: Math.max(...years) });
+function sharedFacts(yes: ReadonlyArray<Known>, anc: Ancestors): ReadonlyArray<Fact> {
+	const firstThing = yes[0];
+	if (firstThing === undefined) return [];
+	const perThing = Arr.map(yes, (thing) => factsOf(thing, anc));
+	const firstFacts = perThing[0];
+	if (firstFacts === undefined) return [];
+	const initial = Arr.filter([...firstFacts.values()], (f) =>
+		Arr.every(perThing, (m) => m.has(keyOf(f)))
+		&& !(f.p === INSTANCE_OF && f.t !== 'P279')
+		&& !UPPER_ONTOLOGY.has(f.v)
+	);
+	const isAbove = (t: string, low: string, high: string) => anc.get(t)?.get(low)?.has(high) === true;
+	const shared = Arr.filter(initial, (f) => !Arr.some(initial, (g) => g !== f && g.p === f.p && g.t === f.t && isAbove(g.t, g.v, f.v) && !isAbove(g.t, f.v, g.v)));
+	const all: Array<Fact> = [...shared];
+	for (const p of Arr.filter([...firstThing.years.keys()], (q) => Arr.every(yes, (thing) => thing.years.has(q)))) {
+		const years = Arr.flatMap(yes, (thing) => thing.years.get(p) ?? []);
+		if (!Arr.isReadonlyArrayNonEmpty(years)) continue;
+		all.push({ kind: 'year', p, lo: Arr.min(years, Num.Order), hi: Arr.max(years, Num.Order) });
 	}
-	return all.sort((f, g) => order(keyOf(f), keyOf(g)));
+	return Arr.sort(all, Order.make((f: Fact, g: Fact) => order(keyOf(f), keyOf(g))));
 }
 
 /** Omit unresolved lists. A single known counterexample settles a conjunction even if another fact failed. */
-export const membershipOf = Effect.fnUntraced(function*(read: Pick<Reader, 'test'>, space: { usable: Fact[]; lists: Pick<ListDef, 'key' | 'facts' | 'memberIds'>[] }, id: string): Effect.fn.Return<Map<string, boolean>> {
+export const membershipOf = Effect.fnUntraced(function*(
+	read: Readonly<Pick<Reader, 'test'>>,
+	space: { readonly usable: ReadonlyArray<Fact>; readonly lists: ReadonlyArray<Pick<ListDef, 'key' | 'facts' | 'memberIds'>> },
+	id: string
+): Effect.fn.Return<Map<string, boolean>> {
 	const at = new Map([[id, 0]]);
 	const { bits, failed } = yield* read.test(space.usable, [id], at);
 	const known = new Map<string, boolean>();
 	for (const { key, memberIds, facts } of space.lists) {
-		if (memberIds) known.set(key, memberIds.has(id));
-		else if (facts.some((f) => !failed.has(f) && !getBit(bits.get(f)!, 0))) known.set(key, false);
-		else if (!facts.some((f) => failed.has(f))) known.set(key, true);
+		if (memberIds !== undefined) known.set(key, memberIds.has(id));
+		else if (Arr.some(facts, (f) => {
+			if (failed.has(f)) return false;
+			const set = bits.get(f);
+			return set !== undefined && getBit(set, 0) === 0;
+		})) known.set(key, false);
+		else if (!Arr.some(facts, (f) => failed.has(f))) known.set(key, true);
 	}
 	return known;
 });
 
-export function price(lists: ListDef[]) {
-	if (lists.length) {
-		const n = lists[0]?.ranks?.length ?? 2;
-		for (const l of lists) {
-			l.prior = l.parts.base + DEFAULTS.alpha * l.parts.props + (l.parts.category ? DEFAULTS.categoryBits : 0) + DEFAULTS.obscureBits * (l.parts.obscure ?? 0) + DEFAULTS.unkeptBits * (l.parts.unkept ?? 0) - (l.group === 'kept' ? DEFAULTS.keptBits : l.group === 'mixed' ? DEFAULTS.mixedBits : 0);
-			if (l.size <= n + 1) l.prior += DEFAULTS.tinyBits;
-		}
-		const low = Math.min(...lists.map((l) => l.prior));
-		const z = Math.log2(lists.reduce((sum, l) => sum + 2 ** (low - l.prior), 0));
-		for (const l of lists) l.prior = l.prior - low + z;
-	}
-	const harmonic = (n: number) => (n < 1 ? 1 : Math.log(n) + 0.5772 + 1 / (2 * n));
-	for (const l of lists) l.sampling = l.ranks.reduce((sum, rank) => sum - Math.log2(DEFAULTS.uniformShare / l.size + (1 - DEFAULTS.uniformShare) / (rank * harmonic(l.size))), 0);
+export function price(lists: ReadonlyArray<ListDef>): ReadonlyArray<ListDef> {
+	if (lists.length === 0) return lists;
+	const n = lists[0]?.ranks.length ?? 2;
+	const rawPriors = Arr.map(lists, (l) => {
+		const base = l.parts.base
+			+ DEFAULTS.alpha * l.parts.props
+			+ (l.parts.category === true ? DEFAULTS.categoryBits : 0)
+			+ DEFAULTS.obscureBits * (l.parts.obscure ?? 0)
+			+ DEFAULTS.unkeptBits * (l.parts.unkept ?? 0)
+			- (l.group === 'kept' ? DEFAULTS.keptBits : l.group === 'mixed' ? DEFAULTS.mixedBits : 0);
+		return l.size <= n + 1 ? base + DEFAULTS.tinyBits : base;
+	});
+	if (!Arr.isReadonlyArrayNonEmpty(rawPriors)) return lists;
+	const low = Arr.min(rawPriors, Num.Order);
+	const z = Math.log2(Arr.reduce(rawPriors, 0, (sum, prior) => sum + 2 ** (low - prior)));
+	const harmonic = (size: number) => (size < 1 ? 1 : Math.log(size) + 0.5772 + 1 / (2 * size));
+	return Arr.map(lists, (l, index): ListDef => {
+		const prior = (rawPriors[index] ?? low) - low + z;
+		const sampling = Arr.reduce(l.ranks, 0, (sum, rank) => sum - Math.log2(DEFAULTS.uniformShare / l.size + (1 - DEFAULTS.uniformShare) / (rank * harmonic(l.size))));
+		return { ...l, prior, sampling };
+	});
 }
 
-function provisional(shared: Fact[], single: Map<Fact, number>, natural: (f: Fact) => number): ProvisionalList[] {
-	const kinds = shared.filter((f) => f.kind === 'item').filter((f) => f.p === INSTANCE_OF);
-	const kind = [...kinds].sort((a, b) => (single.get(a) ?? Infinity) - (single.get(b) ?? Infinity))[0] ?? null;
-	return shared.filter((f) => Number.isFinite(single.get(f)) && single.get(f)! > 2 && single.get(f)! <= DEFAULTS.factCap)
-		.map((f) => ({ key: keyOfList([f]), facts: [f], size: single.get(f)!, kind, kept: null, score: natural(f) + 2 * Math.log2(single.get(f)!) }))
-		.sort((a, b) => a.score - b.score).slice(0, 6);
+function provisional(shared: ReadonlyArray<Fact>, single: ReadonlyMap<Fact, number>, natural: (f: Fact) => number): ReadonlyArray<ProvisionalList> {
+	const kinds = Arr.filter(shared, (f): f is ItemFact => f.kind === 'item' && f.p === INSTANCE_OF);
+	const kind = Option.getOrNull(Arr.head(Arr.sort(kinds, Order.mapInput(Order.Number, (f: Fact) => single.get(f) ?? Infinity))));
+	return Function.pipe(
+		shared,
+		Arr.map((f): Option.Option<ProvisionalList> => {
+			const size = single.get(f);
+			if (size === undefined || !Number.isFinite(size) || size <= 2 || size > DEFAULTS.factCap) return Option.none();
+			return Option.some({ key: keyOfList([f]), facts: [f], size, kind, kept: null, score: natural(f) + 2 * Math.log2(size) });
+		}),
+		Arr.getSomes,
+		Arr.sort(Order.mapInput(Order.Number, (item: ProvisionalList) => item.score)),
+		Arr.take(6)
+	);
 }

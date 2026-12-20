@@ -12,8 +12,10 @@
 
 	/* The rolling digits */
 	const DIGITS = {
-		roll: { duration: 600, delay: TIMING.numbers, easing: SETTLE }, // digits and their box
-		fade: { duration: 240, delay: TIMING.numbers, easing: SETTLE } // digits that appear or leave
+		/* digits and their box */
+		roll: { duration: 600, delay: TIMING.numbers, easing: SETTLE },
+		/* digits that appear or leave */
+		fade: { duration: 240, delay: TIMING.numbers, easing: SETTLE }
 	};
 
 	let { value, animated = true }: { value: number; animated?: boolean } = $props();

@@ -34,23 +34,32 @@
 	import { unfold } from './unfold.ts';
 
 	const TIMING = {
-		questionOut: ANSWER.questionOut, // the question text starts to fade out
-		answerLands: 0, // the answer starts to travel to the line of past answers
-		questionIn: ANSWER.questionIn, // the next question starts to fade in
-		working: 400 // a line says what the engine is doing, if it still is
+		/* the question text starts to fade out */
+		questionOut: ANSWER.questionOut,
+		/* the answer starts to travel to the line of past answers */
+		answerLands: 0,
+		/* the next question starts to fade in */
+		questionIn: ANSWER.questionIn,
+		/* a line says what the engine is doing, if it still is */
+		working: 400
 	};
 
 	/* The question text */
 	const TEXT = {
-		out: 120, // ms to fade out and sink
-		in: 200, // ms to fade in and rise
-		shift: 4 // px it sinks and rises
+		/* ms to fade out and sink */
+		out: 120,
+		/* ms to fade in and rise */
+		in: 200,
+		/* px it sinks and rises */
+		shift: 4
 	};
 
 	/* A past answer */
 	const PAST = {
-		travel: 260, // ms to travel from the question to the line
-		appear: 160 // ms to fade in when there is no name to travel from
+		/* ms to travel from the question to the line */
+		travel: 260,
+		/* ms to fade in when there is no name to travel from */
+		appear: 160
 	};
 
 	/* The keys that answer while focus is in the question (WCAG 2.1.4) */
@@ -137,7 +146,7 @@
 		will: string;
 		press: () => void;
 	}
-	const choices = $derived.by((): Choice[] => {
+	const choices = $derived.by((): Array<Choice> => {
 		const question = shown;
 		if (!question) return [];
 		return Match.value(question).pipe(
@@ -198,7 +207,7 @@
 		press(index);
 	}
 
-	const answers: Answer[] = ['yes', 'no', 'unsure'];
+	const answers: Array<Answer> = ['yes', 'no', 'unsure'];
 	const WORD: Record<Answer, string> = { yes: 'yes', no: 'no', unsure: 'not sure' };
 	function words({ command, label }: Past): string {
 		return Match.value(command).pipe(

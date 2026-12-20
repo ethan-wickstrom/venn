@@ -23,7 +23,7 @@
 		tone?: string;
 	}
 
-	let { parts, end = '', still }: { parts: Part[]; end?: string; still: boolean } = $props();
+	let { parts, end = '', still }: { parts: Array<Part>; end?: string; still: boolean } = $props();
 
 	interface Word {
 		id: number;
@@ -32,10 +32,10 @@
 	}
 
 	let next = 0;
-	let previous: Word[] = [];
+	let previous: Array<Word> = [];
 
-	const split = (list: Part[]) =>
-		list.flatMap((part) => part.text.split(/\s+/).filter((value) => Boolean(value)).map((text) => ({ text, tone: part.tone ?? '' })));
+	const split = (list: Array<Part>) =>
+		list.flatMap((part) => part.text.split(/\s+/u).filter(Boolean).map((text) => ({ text, tone: part.tone ?? '' })));
 
 	const words = $derived.by(() => {
 		const fresh = split(parts);
@@ -43,13 +43,29 @@
 		const n = old.length;
 		const m = fresh.length;
 		const table = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0));
-		for (let i = n - 1; i >= 0; i--)
-			for (let j = m - 1; j >= 0; j--)
-				table[i][j] = old[i].text === fresh[j].text && old[i].tone === fresh[j].tone ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
+		const cell = (row: number, col: number): number => table[row]?.[col] ?? 0;
+		for (let i = n - 1; i >= 0; i--) {
+			const row = table[i];
+			const oldWord = old[i];
+			if (row === undefined || oldWord === undefined) continue;
+			for (let j = m - 1; j >= 0; j--) {
+				const freshWord = fresh[j];
+				if (freshWord === undefined) continue;
+				row[j] = oldWord.text === freshWord.text && oldWord.tone === freshWord.tone
+					? cell(i + 1, j + 1) + 1
+					: Math.max(cell(i + 1, j), cell(i, j + 1));
+			}
+		}
 		const kept = new Map<number, number>();
 		for (let i = 0, j = 0; i < n && j < m; ) {
-			if (old[i].text === fresh[j].text && old[i].tone === fresh[j].tone) kept.set(j++, old[i++].id);
-			else if (table[i + 1][j] >= table[i][j + 1]) i++;
+			const oldWord = old[i];
+			const freshWord = fresh[j];
+			if (oldWord === undefined || freshWord === undefined) break;
+			if (oldWord.text === freshWord.text && oldWord.tone === freshWord.tone) {
+				kept.set(j, oldWord.id);
+				i++;
+				j++;
+			} else if (cell(i + 1, j) >= cell(i, j + 1)) i++;
 			else j++;
 		}
 		previous = fresh.map((word, index) => ({ ...word, id: kept.get(index) ?? next++ }));
@@ -61,10 +77,11 @@
 	// A leaving word's t runs from 1 down to 0, so an ease-in on t is an ease-out in time: it changes fast at first.
 	const partLeaving = (t: number, from: number, to: number) => cubicIn(share(t, from, to));
 
-	const SPACE = 0.3; // em, the width of a space in Host Grotesk (measured: 0.307)
+	/* em, the width of a space in Host Grotesk (measured: 0.307) */
+	const SPACE = 0.3;
 	const gap = (node: HTMLElement) => (node.classList.contains('spaced') ? SPACE : 0);
 
-	const widthOf = (node: HTMLElement) => node.getBoundingClientRect().width / parseFloat(getComputedStyle(node).fontSize);
+	const widthOf = (node: HTMLElement) => node.getBoundingClientRect().width / Number(getComputedStyle(node).fontSize.replace(/px$/u, ''));
 
 	function arrive(node: HTMLElement) {
 		if (still || first) return { duration: 0 };

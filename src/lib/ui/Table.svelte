@@ -31,15 +31,20 @@
 	import { unfold } from './unfold.ts';
 
 	const TIMING = {
-		rowsMove: ANSWER.rowsMove, // rows start to move, and leaving rows start to fold
-		flash: ANSWER.flash, // rows that became sure start their flash
-		sweep: ANSWER.sweep // folded rows are removed
+		/* rows start to move, and leaving rows start to fold */
+		rowsMove: ANSWER.rowsMove,
+		/* rows that became sure start their flash */
+		flash: ANSWER.flash,
+		/* folded rows are removed */
+		sweep: ANSWER.sweep
 	};
 
 	/* A row */
 	const ROW = {
-		fold: 200, // ms for a leaving row to fade and fold
-		flash: 400 // ms for the flash on a row that became sure
+		/* ms for a leaving row to fade and fold */
+		fold: 200,
+		/* ms for the flash on a row that became sure */
+		flash: 400
 	};
 
 	let { page, outside, summary = '' }: { page: Page; outside: Outside; summary?: string } = $props();
@@ -69,7 +74,7 @@
 	const MAYBE = { shown: 8 };
 	let allMaybe = $state(false);
 	const items = $derived.by(() => {
-		const list: Item[] = [];
+		const list: Array<Item> = [];
 		let zone: Zone | null = null;
 		let inGroup = 0;
 		let more: Extract<Item, { _tag: 'more' }> | undefined;
@@ -88,7 +93,8 @@
 				more.count += 1;
 			}
 			if (!row.leaving) inGroup += 1;
-			const last = index === sorted.length - 1 || sorted[index + 1].zone !== row.zone;
+			const nextRow = sorted[index + 1];
+			const last = nextRow === undefined || nextRow.zone !== row.zone;
 			if (last && row.zone === 'doubt' && more) list.push(more);
 		});
 		return list;
@@ -115,7 +121,8 @@
 			if (cancelled || !body) return;
 			const wash = getComputedStyle(body).getPropertyValue('--wash-strong');
 			for (const row of body.rows) {
-				if (!row.dataset.id || !fresh.has(row.dataset.id)) continue;
+				const rowId = row.dataset['id'];
+				if (rowId === undefined || !fresh.has(rowId)) continue;
 				row.animate([{ backgroundColor: wash }, { backgroundColor: 'transparent' }], {
 					duration: ROW.flash,
 					delay: TIMING.flash,
@@ -123,6 +130,7 @@
 					fill: 'backwards'
 				});
 			}
+			return null;
 		});
 		const sweep = setTimeout(() => page.sweep(), TIMING.sweep);
 		return () => {
@@ -140,7 +148,7 @@
 
 	// A later view can remove both openers after the last column is added.
 	$effect.pre(() => {
-		if (!offered.length && (narrow?.matches(':focus') || plus?.matches(':focus'))) count.focus();
+		if (offered.length === 0 && (narrow?.matches(':focus') || plus?.matches(':focus'))) count.focus();
 	});
 
 	async function closeColumns() {

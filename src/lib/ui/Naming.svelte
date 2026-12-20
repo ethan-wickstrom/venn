@@ -28,14 +28,18 @@
 	import Initial from './Initial.svelte';
 
 	const TIMING = {
-		chipLands: 0, // the picked thing appears as a chip
-		nextName: 250 // the pause between the example's two names
+		/* the picked thing appears as a chip */
+		chipLands: 0,
+		/* the pause between the example's two names */
+		nextName: 250
 	};
 
 	/* A chip */
 	const CHIP = {
-		rise: 4, // px a new chip rises from
-		land: 160 // ms to fade in and rise
+		/* px a new chip rises from */
+		rise: 4,
+		/* ms to fade in and rise */
+		land: 160
 	};
 
 	const step = (typed: string, id: `Q${number}`, label: string) => ({
@@ -105,7 +109,9 @@
 			? `${series(page.named.map((thing) => thing.label))} ${broad.label}, and so are ${(broad.count - count).toLocaleString('en')} others. Name one more thing on your list.`
 			: page.status.note
 	);
-	const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+	const sleep = (ms: number) => new Promise<void>((resolve) => {
+		setTimeout(resolve, ms);
+	});
 
 	export function focus(): void {
 		if (compact) void unfold();

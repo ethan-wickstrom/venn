@@ -22,12 +22,18 @@
 import { EASE_OUT_CSS } from '#lib/motion.ts';
 
 export const TIMING = {
-	questionOut: 0, // the question text starts to leave
-	numbers: 0, // squares and numbers change
-	rowsMove: 0, // rows start to move, and leaving rows start to fold
-	questionIn: 120, // the next question starts to arrive
-	flash: 200, // rows that became sure start their flash
-	sweep: 280 // folded rows are removed
+	/** the question text starts to leave */
+	questionOut: 0,
+	/** squares and numbers change */
+	numbers: 0,
+	/** rows start to move, and leaving rows start to fold */
+	rowsMove: 0,
+	/** the next question starts to arrive */
+	questionIn: 120,
+	/** rows that became sure start their flash */
+	flash: 200,
+	/** folded rows are removed */
+	sweep: 280
 };
 
 export const SETTLE = EASE_OUT_CSS;

@@ -7,6 +7,6 @@ export class Live<State, Event, Effect> {
 
 	constructor(machine: Machine<State, Event, Effect>, perform: (effect: Effect, send: (event: Event) => void) => void) {
 		this.state = $state.raw(machine.initial);
-		this.send = actor(machine, perform, (state) => (this.state = state)).send;
+		this.send = actor(machine, perform, (state) => { this.state = state; }).send;
 	}
 }

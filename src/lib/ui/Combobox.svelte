@@ -18,13 +18,17 @@
 	import type { Suggestion } from '#lib/contract.ts';
 	import Initial from './Initial.svelte';
 
-	const WAIT = 120; // ms without typing before the page asks for suggestions
+	/* ms without typing before the page asks for suggestions */
+	const WAIT = 120;
 
 	/* The typed example. It types as a person would, so the person sees what to do. */
 	const DEMO = {
-		key: 100, // ms between typed characters
-		look: 400, // ms the suggestions stay up before the pick
-		patience: 4000 // ms to wait for suggestions before picking without them
+		/* ms between typed characters */
+		key: 100,
+		/* ms the suggestions stay up before the pick */
+		look: 400,
+		/* ms to wait for suggestions before picking without them */
+		patience: 4000
 	};
 
 	let {
@@ -36,8 +40,8 @@
 	}: {
 		label: string;
 		placeholder: string;
-		search: (text: string, items: (items: Suggestion[]) => void, failed: () => void) => void;
-		onpick: (item: Suggestion, cells: string[]) => void;
+		search: (text: string, items: (items: ReadonlyArray<Suggestion>) => void, failed: () => void) => void;
+		onpick: (item: Suggestion, cells: Array<string>) => void;
 		anchor: `--${string}`;
 	} = $props();
 
@@ -75,7 +79,7 @@
 	const list = $derived(shown(box));
 	const marked = $derived(list?.items[box.markedAt]);
 
-	const fresh = (item: Suggestion): string[] =>
+	const fresh = (item: Suggestion): Array<string> =>
 		item.shared.filter((fact) => !item.description.toLowerCase().includes(fact.toLowerCase()));
 
 	export function focus(): void {
@@ -89,7 +93,9 @@
 	}
 
 	let demo = 0;
-	const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+	const sleep = (ms: number) => new Promise<void>((resolve) => {
+		setTimeout(resolve, ms);
+	});
 
 	export async function type(typed: string, wanted: Suggestion): Promise<boolean> {
 		const mine = ++demo;

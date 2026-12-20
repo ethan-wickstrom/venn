@@ -21,8 +21,10 @@
 
 	/* A line entering */
 	const LINE = {
-		rise: 3, // px a new line rises from
-		enter: 250 // ms to fade in and rise
+		/* px a new line rises from */
+		rise: 3,
+		/* ms to fade in and rise */
+		enter: 250
 	};
 
 	let {
@@ -31,7 +33,7 @@
 		summary = $bindable('')
 	}: {
 		status: Status;
-		examples: string[];
+		examples: Array<string>;
 		summary?: string;
 	} = $props();
 	const names = $derived(series(examples));

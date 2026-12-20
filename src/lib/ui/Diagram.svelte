@@ -43,10 +43,10 @@
 		onchoose,
 		onpoint
 	}: {
-		lists: Shape[];
+		lists: ReadonlyArray<Shape>;
 		guess: string | null;
-		yours: Thing[];
-		asked?: (Thing & { on: string[] }) | null;
+		yours: ReadonlyArray<Thing>;
+		asked?: (Thing & { readonly on: ReadonlyArray<string> }) | null;
 		aim?: 'yes' | 'no' | null;
 		selected?: string | null;
 		still: boolean;
@@ -54,13 +54,14 @@
 		label?: string;
 		thinking?: boolean;
 		rows?: number;
-		refused?: Thing[];
-		onchoose?: (key: string) => void;
-		onpoint?: (key: string | null) => void;
+		refused?: ReadonlyArray<Thing>;
+		onchoose?: ((key: string) => void) | undefined;
+		onpoint?: ((key: string | null) => void) | undefined;
 	} = $props();
 
 	const id = $props.id();
-	const MOST = 9; // examples drawn in the middle
+	/* examples drawn in the middle */
+	const MOST = 9;
 
 	const HALO = [
 		{ out: 0, weight: 1 },
@@ -69,7 +70,8 @@
 	];
 
 	const FINALE = {
-		most: 160 // rows drawn at most; a longer list fills the circle as densely
+		/* rows drawn at most; a longer list fills the circle as densely */
+		most: 160
 	};
 
 	const shown = $derived(circles(lists, guess));
@@ -88,9 +90,10 @@
 	});
 
 	const filled = $derived.by(() => {
-		if (rows <= 0 || shown.length !== 1) return [];
+		const only = shown[0];
+		if (rows <= 0 || shown.length !== 1 || only === undefined) return [];
 		const avoid = block.map((point) => ({ ...point, r: AVATAR + 9 }));
-		return fill(shown[0], Math.min(FINALE.most, Math.max(0, rows - yours.length)), avoid);
+		return fill(only, Math.min(FINALE.most, Math.max(0, rows - yours.length)), avoid);
 	});
 	const settle = (_node: Element, { index }: { index: number }) =>
 		still
@@ -103,20 +106,25 @@
 
 	const OUTSIDE = [Math.PI, 0, Math.PI - 0.34, 0.34, Math.PI + 0.34, -0.34];
 	const outside = $derived.by(() => {
-		if (shown.length !== 1) return [];
 		const circle = shown[0];
+		if (shown.length !== 1 || circle === undefined) return [];
 		const held = new Set([...yours.map((thing) => thing.id), asked?.id]);
 		return refused
 			.filter((thing) => !held.has(thing.id))
 			.slice(0, OUTSIDE.length)
-			.map((thing, index) => {
+			.flatMap((thing, index) => {
+				const angle = OUTSIDE[index];
+				if (angle === undefined) return [];
 				const reach = circle.r + AVATAR + 9;
-				return { ...thing, x: circle.x + Math.cos(OUTSIDE[index]) * reach, y: circle.y + Math.sin(OUTSIDE[index]) * reach };
+				return [{ ...thing, x: circle.x + Math.cos(angle) * reach, y: circle.y + Math.sin(angle) * reach }];
 			});
 	});
 
 	const things = $derived([
-		...yours.slice(0, MOST).map((thing, index) => ({ ...thing, x: block[index].x, y: block[index].y, asked: false, refused: false })),
+		...yours.slice(0, MOST).flatMap((thing, index) => {
+			const spot = block[index];
+			return spot === undefined ? [] : [{ ...thing, x: spot.x, y: spot.y, asked: false, refused: false }];
+		}),
 		...(asked && spot && !yours.some((thing) => thing.id === asked.id) ? [{ ...asked, ...spot, asked: true, refused: false }] : []),
 		...outside.map((thing) => ({ ...thing, asked: false, refused: true }))
 	]);

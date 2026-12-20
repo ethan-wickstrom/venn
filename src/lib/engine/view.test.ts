@@ -1,4 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import * as Arr from 'effect/Array';
+import * as Function from 'effect/Function';
+import * as Rec from 'effect/Record';
+import * as Str from 'effect/String';
 import type { ItemId } from '../contract.ts';
 import type { Fact, ItemFact, Known } from './facts.ts';
 import { present, type Need } from './view.ts';
@@ -29,17 +33,22 @@ describe('candidate membership', () => {
 });
 
 describe('suggestions while a name is typed', () => {
-	const thing = (id: string, items: Record<string, string[]>): Known => ({ id, items: new Map(Object.entries(items).map(([p, values]) => [p, new Set(values)])), years: new Map() });
+	const thing = (id: string, items: Rec.ReadonlyRecord<string, ReadonlyArray<string>>): Known => ({ id, items: new Map(Arr.map(Rec.toEntries(items), ([p, values]) => [p, new Set(values)])), years: new Map() });
 	const hit = (id: ItemId, label: string) => ({ id, label, description: '' });
 	const names: Record<string, string> = { P31: 'instance of', Q11424: 'film', P57: 'director', Q56005: 'Ridley Scott', P495: 'country of origin', Q30: 'United States', P136: 'genre', Q471839: 'science fiction film' };
-	const looks = { get: (id: string) => (names[id] ? { label: names[id], description: '' } : undefined) };
+	const looks = {
+		get: (id: string) => {
+			const label = names[id];
+			return label === undefined ? undefined : { label, description: '' };
+		}
+	};
 
 	const alien = thing('Q103569', { P31: ['Q11424'], P57: ['Q56005'], P495: ['Q30', 'Q145'], P136: ['Q471839'] });
 	const bladeRunner = thing('Q184843', { P31: ['Q11424'], P57: ['Q56005'], P495: ['Q30'], P136: ['Q471839'] });
 	const common = present.commonFacts([alien, bladeRunner]);
 
 	it('finds the facts that every named thing has, and no fact that only some have', () => {
-		expect(common.map((fact) => `${fact.p} ${fact.v}`).sort()).toEqual(['P136 Q471839', 'P31 Q11424', 'P495 Q30', 'P57 Q56005']);
+		expect(Function.pipe(common, Arr.map((fact) => `${fact.p} ${fact.v}`), Arr.sort(Str.Order))).toEqual(['P136 Q471839', 'P31 Q11424', 'P495 Q30', 'P57 Q56005']);
 		expect(present.commonFacts([])).toEqual([]);
 	});
 
@@ -51,16 +60,16 @@ describe('suggestions while a name is typed', () => {
 			['Q4', thing('Q4', { P31: ['Q11424'], P57: ['Q56005'], P495: ['Q30'], P136: ['Q471839'] })]
 		]);
 		const ranked = present.suggestions(found, things, common, looks);
-		expect(ranked.map((suggestion) => suggestion.label)).toEqual(['Aliens', 'Gladiator', 'Alien (franchise)', 'Alienation']);
-		expect(ranked[0]!.shared.at(-1)).toBe('a film');
-		expect(ranked[1]!.shared).toHaveLength(3);
-		expect(ranked[1]!.shared).not.toContain('a film');
-		expect(ranked[2]!.shared).toEqual([]);
+		expect(Function.pipe(ranked, Arr.map((suggestion) => suggestion.label))).toEqual(['Aliens', 'Gladiator', 'Alien (franchise)', 'Alienation']);
+		expect(ranked[0]?.shared.at(-1)).toBe('a film');
+		expect(ranked[1]?.shared).toHaveLength(3);
+		expect(ranked[1]?.shared).not.toContain('a film');
+		expect(ranked[2]?.shared).toEqual([]);
 	});
 
 	it('leaves the suggestions as they were found when nothing is named', () => {
 		const found = [hit('Q1', 'Io'), hit('Q2', 'iOS')];
-		expect(present.suggestions(found, new Map(), [], looks)).toEqual(found.map((suggestion) => ({ ...suggestion, shared: [] })));
+		expect(present.suggestions(found, new Map(), [], looks)).toEqual(Function.pipe(found, Arr.map((suggestion) => ({ ...suggestion, shared: [] }))));
 	});
 });
 
@@ -73,26 +82,41 @@ describe('the columns a list is offered', () => {
 			counted('P2047', 5, 'amount'), counted('P161', 5, 'item'), counted('P577', 5, 'date'), counted('P58', 5, 'item'), counted('P2142', 5, 'amount'),
 			counted('P585', 4, 'date'), counted('P166', 4, 'item'), counted('P57', 5, 'item'), counted('P31', 5, 'item'), counted('P1411', 2, 'item')
 		];
-		expect(present.offeredFrom(common, need).map((x) => x.p)).toEqual(['P58', 'P577', 'P2047', 'P161', 'P2142', 'P166', 'P585']);
+		expect(Function.pipe(present.offeredFrom(common, need), Arr.map((offered) => offered.p))).toEqual(['P58', 'P577', 'P2047', 'P161', 'P2142', 'P166', 'P585']);
 	});
 });
 
 describe('the facts a View says the things share', () => {
 	// Thirty facts, shown in this order. The first two read the same once their names are read, so a thirteenth fact
 	// comes into view only then.
-	const facts: ItemFact[] = Array.from({ length: 30 }, (_, at) => ({ kind: 'item', p: `P${90000 + at}`, t: '', v: `Q${90000 + at}` }));
-	const inOrder = (fact: Fact) => fact.kind === 'item' ? facts.indexOf(fact) : -1;
-	const nameOf = (id: string) => { const at = Math.max(1, Number(id.slice(1)) - 90000); return id.startsWith('P') ? `material ${at}` : `stone ${at}`; };
-	const raw = (fact: { label: string }) => /\b[QP]\d+\b/.test(fact.label);
+	const facts: Array<ItemFact> = Array.from({ length: 30 }, (_, at) => ({ kind: 'item', p: `P${90000 + at}`, t: '', v: `Q${90000 + at}` }));
+	const inOrder = (fact: Readonly<Fact>) => fact.kind === 'item' ? facts.indexOf(fact) : -1;
+	const nameOf = (id: string) => {
+		const at = Math.max(1, Number(Str.slice(id, 1)) - 90000);
+		return Str.startsWith(id, 'P') ? `material ${at}` : `stone ${at}`;
+	};
+	const raw = (label: string) => /\b[QP]\d+\b/u.test(label);
+	/** The names read so far, and a reader that reads every name the shared facts ask for. */
+	const reading = () => {
+		const read = new Map<string, string>();
+		const looks = {
+			get: (id: string) => {
+				const label = read.get(id);
+				return label === undefined ? undefined : { label, description: '' };
+			}
+		};
+		const readWhatIsAsked = () => {
+			for (const id of present.sharedIds(facts, new Map(), looks, inOrder)) read.set(id, nameOf(id));
+		};
+		return { looks, readWhatIsAsked };
+	};
 
 	it('asks for every name in the facts it shows, also for a fact that comes into view when two others read the same', () => {
-		const read = new Map<string, string>();
-		const looks = { get: (id: string) => (read.has(id) ? { label: read.get(id)!, description: '' } : undefined) };
-		const readWhatIsAsked = () => { for (const id of present.sharedIds(facts, new Map(), looks, inOrder)) read.set(id, nameOf(id)); };
+		const { looks, readWhatIsAsked } = reading();
 		readWhatIsAsked();
-		expect(present.sharedFacts(facts, new Map(), looks, inOrder).filter(raw)).toHaveLength(1);
+		expect(Function.pipe(present.sharedFacts(facts, new Map(), looks, inOrder), Arr.filter((fact) => raw(fact.label)))).toHaveLength(1);
 		readWhatIsAsked();
 		const shown = present.sharedFacts(facts, new Map(), looks, inOrder);
-		expect([shown.length, shown.filter(raw)]).toEqual([12, []]);
+		expect([shown.length, Function.pipe(shown, Arr.filter((fact) => raw(fact.label)))]).toEqual([12, []]);
 	});
 });

@@ -63,12 +63,16 @@
 
 	onMount(() => {
 		let active = true;
-		void opening(address.read()).then((how) => { if (active) page.start(how); });
+		void opening(address.read()).then((how) => {
+			if (active) page.start(how);
+			return null;
+		});
 		let dials: Record<string, unknown> | undefined;
 		if (import.meta.env.DEV) {
 			window.listPage = page;
 			void import('#lib/ui/Dials.svelte').then(({ default: Dials }) => {
 				if (active) dials = mount(Dials, { target: document.body });
+				return null;
 			});
 		}
 		return () => {
@@ -114,6 +118,7 @@
 		void tick().then(() => {
 			naming?.focus();
 			say(RESTARTED);
+			return null;
 		});
 	}
 

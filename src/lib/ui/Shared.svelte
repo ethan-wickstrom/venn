@@ -5,7 +5,8 @@
 	import { unfold } from './unfold.ts';
 
 	const FACTS = {
-		first: 3 // how many stay on the line before "and 3 more"
+		/* how many stay on the line before "and 3 more" */
+		first: 3
 	};
 
 	let { page }: { page: Page } = $props();
@@ -17,9 +18,9 @@
 	const words = (text: string) =>
 		` ${text
 			.toLowerCase()
-			.replace(/^(are|were|was|is|have|has|had)\s+/, '')
-			.replace(/^(part of|members? of|in)\s+/, '')
-			.replace(/[^\p{L}\p{N}]+/gu, ' ')
+			.replace(/^(?:are|were|was|is|have|has|had)\s+/u, '')
+			.replace(/^(?:part of|members? of|in)\s+/u, '')
+			.replaceAll(/[^\p{L}\p{N}]+/gu, ' ')
 			.trim()} `;
 	const named = $derived(page.guess ? words(phrase(page.guess.title)) : '');
 	const every = $derived(page.view.shared.filter((fact, index, all) => all.findIndex((other) => other.label === fact.label) === index));
@@ -27,7 +28,7 @@
 	const also = $derived(shared.length < every.length);
 	const NUMBER = ['', '', 'Both', 'All three', 'All four', 'All five', 'All six', 'All seven', 'All eight', 'All nine'];
 	const predicate = (label: string) =>
-		/^(are|were|was|is|won|have|has|had|belong|come|came|appear|feature|orbit|lie|use|speak|follow|held|married|played|play|took|worked|work|died|didn|share|live|flow|border)\b/.test(label);
+		/^(?:are|were|was|is|won|have|has|had|belong|come|came|appear|feature|orbit|lie|use|speak|follow|held|married|played|play|took|worked|work|died|didn|share|live|flow|border)\b/u.test(label);
 	const lead = $derived(
 		shared.length > 0 && (shared.some((fact) => fact.kind !== undefined) || shared.every((fact) => predicate(fact.label)))
 			? `${NUMBER[count] ?? `All ${count}`} ${also ? 'also ' : ''}`

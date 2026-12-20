@@ -28,19 +28,19 @@
 	const GLADIATOR: Thing = { id: 'gladiator', label: 'Gladiator' };
 
 	interface Frame {
-		lists: Shape[];
-		yours: Thing[];
-		asked: (Thing & { on: string[] }) | null;
+		lists: Array<Shape>;
+		yours: Array<Thing>;
+		asked: (Thing & { on: Array<string> }) | null;
 		aim: 'yes' | 'no' | null;
 		line: string;
 		rows?: number;
 	}
 
-	const even: Shape[] = [
+	const even: Array<Shape> = [
 		{ key: 'scott', title: SCOTT, chance: 0.5, inside: [] },
 		{ key: 'scifi', title: SCIFI, chance: 0.5, inside: [] }
 	];
-	const FRAMES: { at: number; frame: Frame }[] = [
+	const FRAMES: Array<{ at: number; frame: Frame }> = [
 		{ at: 0, frame: { lists: [], yours: [], asked: null, aim: null, line: '' } },
 		{ at: TIMING.open, frame: { lists: even, yours: [], asked: null, aim: null, line: '' } },
 		{ at: TIMING.examples, frame: { lists: even, yours: [ALIEN, BLADE], asked: null, aim: null, line: 'Alien and Blade Runner are on both lists.' } },
@@ -66,7 +66,7 @@
 			}
 		}
 	];
-	const LAST = FRAMES[FRAMES.length - 1].frame;
+	const LAST = FRAMES.at(-1)?.frame ?? { lists: [], yours: [], asked: null, aim: null, line: '' };
 	const END: Frame = {
 		...LAST,
 		lists: [{ key: 'scott', title: SCOTT, chance: 1, inside: [] }],
@@ -77,16 +77,17 @@
 	let mounted = $state(false);
 	onMount(() => { mounted = true; });
 	const still = $derived(!mounted || prefersReducedMotion.current);
-	let frame = $state<Frame>(FRAMES[0].frame);
+	const START_FRAME: Frame = FRAMES.at(0)?.frame ?? { lists: [], yours: [], asked: null, aim: null, line: '' };
+	let frame = $state<Frame>(START_FRAME);
 	const shown = $derived(still ? END : frame);
 
-	let timers: ReturnType<typeof setTimeout>[] = [];
+	let timers: Array<ReturnType<typeof setTimeout>> = [];
 	let replay = $state<HTMLButtonElement>();
 	let explanation: HTMLParagraphElement;
 
 	function play() {
 		timers.forEach((timer) => clearTimeout(timer));
-		frame = FRAMES[0].frame;
+		frame = START_FRAME;
 		timers = [...FRAMES.slice(1), { at: TIMING.said, frame: END }].map(({ at, frame: next }) =>
 			setTimeout(() => (frame = next), at)
 		);

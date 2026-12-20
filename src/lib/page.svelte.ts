@@ -3,16 +3,18 @@
 // events, carries one machine's effects to another, and performs
 // the effects that leave the page through the two things it is made with.
 
+import * as Arr from 'effect/Array';
 import * as Duration from 'effect/Duration';
 import * as Match from 'effect/Match';
+import * as Option from 'effect/Option';
 import { encodeSession, type Opening } from './address.ts';
 import type { PageConnection } from './application.ts';
 import { answerTo, askedIn, namedIn, pastOf } from './commands.ts';
+import type { Answer, Command, ItemId, ListKey, PropertyId, Question, Status, Suggestion, Thing } from './contract.ts';
 import { Live } from './machine.svelte.ts';
 import { peek } from './page/peek.ts';
 import { session, type Named } from './page/session.ts';
 import { showing } from './page/showing.ts';
-import type { Answer, Command, ItemId, ListKey, PropertyId, Question, Status, Suggestion, Thing } from './contract.ts';
 import { guessOf, labelsIn } from './view.ts';
 
 export type { ShownRow } from './page/showing.ts';
@@ -40,64 +42,70 @@ export class Page {
 	recovered = $state(false);
 
 	readonly #session = new Live(session, (effect) => {
-		Match.value(effect).pipe(
-			Match.tag('changed', (effect) => {
-				this.#address.write(encodeSession(effect));
-				this.#run(effect.commands);
-			}),
-			Match.exhaustive
-		);
+		Match.valueTags(effect, {
+			changed: (changed) => {
+				this.#address.write(encodeSession(changed));
+				this.#run(changed.commands);
+			}
+		});
 	});
 
-	readonly #showing = new Live(showing<{ commands: Command[]; retry: boolean }>(), (effect, send) => {
-		Match.value(effect).pipe(
-			Match.tag('ask', (effect) => {
+	readonly #showing = new Live(showing<{ readonly commands: ReadonlyArray<Command>; readonly retry: boolean }>(), (effect, send) => {
+		Match.valueTags(effect, {
+			ask: (asked) => {
 				this.#engine().session(
-					effect.ask.commands,
+					asked.ask.commands,
 					(view, done) => {
 						// With no usable result, keep the retry in the foreground. Its first
 						// usable list may still have gaps, unlike a full background recovery.
-						const inconclusive = view.status.phase === 'nothing' && view.status.partial;
+						const inconclusive = view.status.phase === 'nothing' && view.status.partial !== undefined;
 						if (inconclusive || view.status.phase === 'error') {
-							if (done) this.#failed(effect.ask.retry);
+							if (done) this.#failed(asked.ask.retry);
 							return;
 						}
 						send({ _tag: 'viewed', view, done });
 					},
-					() => this.#failed(effect.ask.retry),
-					effect.ask.retry
+					() => {
+						this.#failed(asked.ask.retry);
+					},
+					asked.ask.retry
 				);
-			}),
-			Match.tag('cancel', () => {
+			},
+			cancel: () => {
 				this.#connection?.cancel('session');
-			}),
-			Match.tag('showed', (effect) => {
-				this.#session.send({ _tag: 'learned', labels: labelsIn(effect.view, effect.before), things: effect.view.named });
-				if (this.#showing.state.work._tag !== 'idle' || !this.commands.length) return;
-				this.recovered = effect.before.status.partial === 'list' && !effect.view.status.partial;
-				if (effect.view.status.partial && !this.#repairAttempted) {
+			},
+			showed: (showed) => {
+				this.#session.send({ _tag: 'learned', labels: labelsIn(showed.view, showed.before), things: showed.view.named });
+				if (this.#showing.state.work._tag !== 'idle' || this.commands.length === 0) return;
+				this.recovered = showed.before.status.partial === 'list' && showed.view.status.partial === undefined;
+				if (showed.view.status.partial !== undefined && !this.#repairAttempted) {
 					this.#engine().after(PAUSE, () => {
 						this.#repairAttempted = true;
-						this.#engine().session(this.commands, (view, done) => {
-							if (done) send({ _tag: 'repaired', view });
-						}, () => {}, true);
+						this.#engine().session(
+							this.commands,
+							(view, done) => {
+								if (done) send({ _tag: 'repaired', view });
+							},
+							() => {},
+							true
+						);
 					});
 				}
-			}),
-			Match.exhaustive
-		);
+			}
+		});
 	});
 
-	readonly #peek = new Live(peek<ListKey, ItemId, Command[]>(), (effect, send) => {
-		Match.value(effect).pipe(
-			Match.tag('ask', (effect) => {
-				this.#engine().preview(effect.ask, (view) => send({ _tag: 'previewed', list: effect.list, ids: new Set(view.table.rows.map((row) => row.id)) }));
-			}),
-			Match.tag('cancel', () => {
+	readonly #peek = new Live(peek<ListKey, ItemId, ReadonlyArray<Command>>(), (effect, send) => {
+		Match.valueTags(effect, {
+			ask: (asked) => {
+				this.#engine().preview(asked.ask, (view) => {
+					send({ _tag: 'previewed', list: asked.list, ids: new Set(Arr.map(view.table.rows, (row) => row.id)) });
+				});
+			},
+			cancel: () => {
 				this.#connection?.cancel('preview');
-			}),
-			Match.exhaustive
-		);
+			}
+		});
 	});
 
 	/** `connect` reaches the engine and is called when the first request goes out. */
@@ -139,10 +147,13 @@ export class Page {
 
 	/** The named things in order, known at once from the commands, before the engine answers. */
 	named = $derived(
-		namedIn(this.commands).map(
+		Arr.map(
+			namedIn(this.commands),
 			(id): Thing =>
-				this.view.named.find((thing) => thing.id === id && thing.label !== id) ??
-				this.#session.state.things.get(id) ?? { id, label: this.labels[id] ?? id, description: '' }
+				Option.getOrElse(
+					Arr.findFirst(this.view.named, (thing) => thing.id === id && thing.label !== id),
+					() => this.#session.state.things.get(id) ?? { id, label: this.labels[id] ?? id, description: '' }
+				)
 		)
 	);
 	past = $derived(pastOf(this.commands, this.labels));
@@ -152,48 +163,51 @@ export class Page {
 	status = $derived.by((): Status => {
 		const { work, view } = this.#showing.state;
 		if (work._tag !== 'running') return view.status;
-		if (work.progress) return work.progress;
-		if (this.named.length === 1) return { phase: 'naming', note: `Name one more thing on the same list as ${this.named[0]!.label}.` };
-		if (this.named.length >= 2 && (view.status.phase === 'empty' || view.status.phase === 'error'))
+		if (work.progress !== null) return work.progress;
+		if (this.named.length === 1) {
+			const first = this.named[0];
+			if (first !== undefined) return { phase: 'naming', note: `Name one more thing on the same list as ${first.label}.` };
+		}
+		if (this.named.length >= 2 && (view.status.phase === 'empty' || view.status.phase === 'error')) {
 			return { phase: 'reading', note: 'Looking for shared facts.' };
+		}
 		return view.status;
 	});
 
 	start(opening: Opening): void {
-		Match.value(opening).pipe(
-			Match.tag('unread', () => {
+		Match.valueTags(opening, {
+			unread: () => {
 				this.#session.send({ _tag: 'unreadable' });
-			}),
-			Match.tag('scene', (opening) => {
-				this.#session.send({ _tag: 'opened', commands: opening.commands, labels: opening.labels });
-				this.#showing.send({ _tag: 'froze', view: opening.view });
-			}),
-			Match.tag('session', (opening) => {
-				this.#session.send({ _tag: 'opened', commands: opening.commands, labels: opening.labels });
-				if (opening.commands.length > 0) this.#run(opening.commands);
-			}),
-			Match.exhaustive
-		);
+			},
+			scene: (scene) => {
+				this.#session.send({ _tag: 'opened', commands: scene.commands, labels: scene.labels });
+				this.#showing.send({ _tag: 'froze', view: scene.view });
+			},
+			session: (opened) => {
+				this.#session.send({ _tag: 'opened', commands: opened.commands, labels: opened.labels });
+				if (opened.commands.length > 0) this.#run(opened.commands);
+			}
+		});
 	}
 	stop(): void {
 		this.#connection?.close();
 		this.#connection = undefined;
 	}
 
-	name(thing: Thing, cells: string[]): void {
+	name(thing: Thing, cells: ReadonlyArray<string>): void {
 		this.#session.send({ _tag: 'named', thing, cells });
 	}
 	/** Names several things in one step, in place of the session so far. */
-	begin(things: Named[]): void {
+	begin(things: ReadonlyArray<Named>): void {
 		this.#session.send({ _tag: 'began', things });
 	}
 	unname(id: ItemId): void {
 		this.#do({ _tag: 'unname', id });
 	}
 	answer(question: Question | null, value: Answer): void {
-		if (!question || question !== this.view.question || this.pending) return;
+		if (question === null || question !== this.view.question || this.pending) return;
 		const command = answerTo(question, value);
-		if (!command) return;
+		if (command === null) return;
 		const label = Match.value(question).pipe(
 			Match.tag('thing', ({ thing }) => thing.label),
 			Match.tag('rule', 'closing', ({ list }) => this.#titleOf(list)),
@@ -241,7 +255,9 @@ export class Page {
 	}
 	#failed(retried: boolean): void {
 		if (!retried) {
-			this.#engine().after(PAUSE, () => this.#run(this.commands, true));
+			this.#engine().after(PAUSE, () => {
+				this.#run(this.commands, true);
+			});
 			return;
 		}
 		this.#showing.send({ _tag: 'failed', message: 'I couldn’t finish checking this list. Your examples are saved in the link. Change an example or reopen the link later.' });
@@ -251,16 +267,22 @@ export class Page {
 		return this.#address.href();
 	}
 
-	search(text: string, items: (items: Suggestion[]) => void, failed: () => void): void {
-		const named = this.named.map((thing) => thing.id);
+	search(text: string, items: (items: ReadonlyArray<Suggestion>) => void, failed: () => void): void {
+		const named = Arr.map(this.named, (thing) => thing.id);
 		this.#engine().search(text, named, items, failed);
 	}
 
 	/** Shows which rows a list would hold while the person points at it. */
 	peek(list: ListKey | null): void {
 		if (this.#showing.state.work._tag === 'frozen') return;
-		if (list === null || list === this.view.guess) return this.#peek.send({ _tag: 'left' });
-		const size = this.view.lists.find((entry) => entry.key === list)?.size ?? 0;
+		if (list === null || list === this.view.guess) {
+			this.#peek.send({ _tag: 'left' });
+			return;
+		}
+		const size = Option.match(
+			Arr.findFirst(this.view.lists, (entry) => entry.key === list),
+			{ onNone: () => 0, onSome: (entry) => entry.size }
+		);
 		this.#peek.send({ _tag: 'pointed', list, size, ask: [...this.commands, { _tag: 'rule', list, value: 'yes' }] });
 	}
 
@@ -273,18 +295,18 @@ export class Page {
 		this.#session.send({ _tag: 'did', command, label });
 	}
 	#titleOf(key: ListKey): string | undefined {
-		return this.view.lists.find((entry) => entry.key === key)?.title;
+		return Option.getOrUndefined(Arr.findFirst(this.view.lists, (entry) => entry.key === key))?.title;
 	}
 	#engine(): PageConnection {
 		return (this.#connection ??= this.#connect());
 	}
-	#run(commands: Command[], retry = false): void {
+	#run(commands: ReadonlyArray<Command>, retry = false): void {
 		this.recovered = false;
 		this.#peek.send({ _tag: 'left' });
 		const ids = namedIn(commands);
-		const replace = ids.length !== this.view.named.length || ids.some((id, i) => this.view.named[i]?.id !== id);
-		if (retry || replace || !commands.length) this.#repairAttempted = retry;
-		if (!commands.length && !this.pending) this.#connection?.cancel('session');
+		const replace = ids.length !== this.view.named.length || Arr.some(ids, (id, index) => this.view.named[index]?.id !== id);
+		if (retry || replace || commands.length === 0) this.#repairAttempted = retry;
+		if (commands.length === 0 && !this.pending) this.#connection?.cancel('session');
 		this.#showing.send(commands.length === 0 ? { _tag: 'cleared' } : { _tag: 'asked', ask: { commands, retry }, replace });
 	}
 }

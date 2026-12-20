@@ -1,29 +1,27 @@
+import * as Arr from 'effect/Array';
+import * as Function from 'effect/Function';
 import * as Match from 'effect/Match';
 import type { Answer, Command, ItemId, ListKey, Question } from './contract.ts';
 
 /** The named things, in the order they were first named. */
-export function namedIn(commands: readonly Command[]): ItemId[] {
-	const ids: ItemId[] = [];
-	for (const command of commands) {
-		Match.value(command).pipe(
-			Match.tag('name', (command) => {
-				if (!ids.includes(command.id)) ids.push(command.id);
-			}),
-			Match.tag('unname', (command) => {
-				if (ids.includes(command.id)) ids.splice(ids.indexOf(command.id), 1);
-			}),
-			Match.tag('answer', 'rule', 'pick', 'missing', 'drop', 'column', 'uncolumn', () => {}),
-			Match.exhaustive
-		);
-	}
-	return ids;
-}
+export const namedIn = (commands: ReadonlyArray<Command>): Array<ItemId> =>
+	Function.pipe(
+		commands,
+		Arr.reduce(Arr.empty<ItemId>(), (ids, command) =>
+			Match.value(command).pipe(
+				Match.tag('name', ({ id }) => (Arr.contains(ids, id) ? ids : Arr.append(ids, id))),
+				Match.tag('unname', ({ id }) => Function.pipe(ids, Arr.filter((named) => named !== id))),
+				Match.tag('answer', 'rule', 'pick', 'missing', 'drop', 'column', 'uncolumn', () => ids),
+				Match.exhaustive
+			)
+		)
+	);
 
-export function subjectOf(command: Command): ItemId | ListKey | null {
+export function subjectOf(command: Command): ListKey | null {
 	return Match.value(command).pipe(
-		Match.tag('name', 'unname', 'missing', 'drop', (command) => command.id),
-		Match.tag('answer', (command) => command.thing),
-		Match.tag('rule', 'pick', (command) => command.list),
+		Match.tag('name', 'unname', 'missing', 'drop', ({ id }) => id),
+		Match.tag('answer', ({ thing }) => thing),
+		Match.tag('rule', 'pick', ({ list }) => list),
 		Match.tag('column', 'uncolumn', () => null),
 		Match.exhaustive
 	);
@@ -32,9 +30,9 @@ export function subjectOf(command: Command): ItemId | ListKey | null {
 export type PastCommand = Extract<Command, { _tag: 'answer' | 'rule' | 'pick' | 'missing' | 'drop' }>;
 
 export interface Past {
-	at: number;
-	command: PastCommand;
-	label: string;
+	readonly at: number;
+	readonly command: PastCommand;
+	readonly label: string;
 }
 
 function isPast(command: Command): command is PastCommand {
@@ -47,53 +45,103 @@ function isPast(command: Command): command is PastCommand {
 
 function pastLabel(command: PastCommand, labels: Readonly<Record<string, string>>): string {
 	return Match.value(command).pipe(
-		Match.tag('answer', (command) => labels[command.thing] ?? command.thing),
-		Match.tag('rule', 'pick', (command) => labels[command.list] ?? 'that list'),
-		Match.tag('missing', 'drop', (command) => labels[command.id] ?? command.id),
+		Match.tag('answer', ({ thing }) => labels[thing] ?? thing),
+		Match.tag('rule', 'pick', ({ list }) => labels[list] ?? 'that list'),
+		Match.tag('missing', 'drop', ({ id }) => labels[id] ?? id),
 		Match.exhaustive
 	);
 }
 
-export const pastOf = (commands: readonly Command[], labels: Readonly<Record<string, string>>): Past[] =>
-	commands.flatMap((command, at) => (isPast(command) ? [{ at, command, label: pastLabel(command, labels) }] : []));
+/** The answers and picks so far, each with where it stands in the session and how the page names it. */
+export const pastOf: {
+	(labels: Readonly<Record<string, string>>): (commands: ReadonlyArray<Command>) => Array<Past>;
+	(commands: ReadonlyArray<Command>, labels: Readonly<Record<string, string>>): Array<Past>;
+} = Function.dual(2, (commands: ReadonlyArray<Command>, labels: Readonly<Record<string, string>>): Array<Past> =>
+	Function.pipe(
+		commands,
+		Arr.flatMap((command, at) => (isPast(command) ? [{ at, command, label: pastLabel(command, labels) }] : []))
+	)
+);
 
-export const askedIn = (commands: readonly Command[]): number =>
-	commands.filter((command) => command._tag === 'answer' || command._tag === 'rule').length;
+export const askedIn = (commands: ReadonlyArray<Command>): number =>
+	Function.pipe(
+		commands,
+		Arr.filter((command) => command._tag === 'answer' || command._tag === 'rule')
+	).length;
 
-export function answerTo(question: Question, value: Answer): Command | null {
-	return Match.value(question).pipe(
+/** The command an answer to this question gives, or null when the answer leaves the session as it is. */
+export const answerTo: {
+	(value: Answer): (question: Question) => Command | null;
+	(question: Question, value: Answer): Command | null;
+} = Function.dual(2, (question: Question, value: Answer): Command | null =>
+	Match.value(question).pipe(
 		Match.withReturnType<Command | null>(),
-		Match.tag('thing', (question) => {
-			return { _tag: 'answer', thing: question.thing.id, value };
-		}),
-		Match.tag('rule', (question) => {
-			return { _tag: 'rule', list: question.list, value };
-		}),
-		Match.tag('closing', (question) => {
-			if (value === 'yes') return { _tag: 'pick', list: question.list };
-			return value === 'no' ? { _tag: 'rule', list: question.list, value: 'no' } : null;
+		Match.tag('thing', ({ thing }) => ({ _tag: 'answer', thing: thing.id, value })),
+		Match.tag('rule', ({ list }) => ({ _tag: 'rule', list, value })),
+		Match.tag('closing', ({ list }) => {
+			if (value === 'yes') return { _tag: 'pick', list };
+			return value === 'no' ? { _tag: 'rule', list, value: 'no' } : null;
 		}),
 		Match.exhaustive
-	);
-}
+	)
+);
 
-export const naming = (id: ItemId, cells: string[]): Command => (cells.length > 0 ? { _tag: 'name', id, cells } : { _tag: 'name', id });
+/** The command for naming a thing, with the details typed beside it when there are any. */
+export const naming: {
+	(cells: ReadonlyArray<string>): (id: ItemId) => Command;
+	(id: ItemId, cells: ReadonlyArray<string>): Command;
+} = Function.dual(2, (id: ItemId, cells: ReadonlyArray<string>): Command =>
+	Arr.isReadonlyArrayNonEmpty(cells) ? { _tag: 'name', id, cells: [...cells] } : { _tag: 'name', id }
+);
 
-export const confirmed = (commands: readonly Command[], thing: ItemId): Command[] => [
-	...commands.filter((command) => !(command._tag === 'answer' && command.thing === thing)),
-	{ _tag: 'answer', thing, value: 'yes' }
-];
+/** The session with this thing answered yes, replacing any earlier answer about it. */
+export const confirmed: {
+	(thing: ItemId): (commands: ReadonlyArray<Command>) => Array<Command>;
+	(commands: ReadonlyArray<Command>, thing: ItemId): Array<Command>;
+} = Function.dual(2, (commands: ReadonlyArray<Command>, thing: ItemId): Array<Command> =>
+	Function.pipe(
+		commands,
+		Arr.filter((command) => !(command._tag === 'answer' && command.thing === thing)),
+		Arr.append<Command>({ _tag: 'answer', thing, value: 'yes' })
+	)
+);
 
-export const detailed = (commands: readonly Command[], id: ItemId, text: string): Command[] =>
-	commands.map((command) => (command._tag === 'name' && command.id === id ? { ...command, cells: [...(command.cells ?? []), text] } : command));
+/** The session with one more detail typed beside a named thing. */
+export const detailed: {
+	(id: ItemId, text: string): (commands: ReadonlyArray<Command>) => Array<Command>;
+	(commands: ReadonlyArray<Command>, id: ItemId, text: string): Array<Command>;
+} = Function.dual(3, (commands: ReadonlyArray<Command>, id: ItemId, text: string): Array<Command> =>
+	Function.pipe(
+		commands,
+		Arr.map((command): Command => (command._tag === 'name' && command.id === id ? { ...command, cells: [...(command.cells ?? []), text] } : command))
+	)
+);
 
-export const undropped = (commands: readonly Command[], id: ItemId): Command[] =>
-	commands.filter((command) => !(command._tag === 'drop' && command.id === id));
+/** The session without the person's removal of this row. */
+export const undropped: {
+	(id: ItemId): (commands: ReadonlyArray<Command>) => Array<Command>;
+	(commands: ReadonlyArray<Command>, id: ItemId): Array<Command>;
+} = Function.dual(2, (commands: ReadonlyArray<Command>, id: ItemId): Array<Command> =>
+	Function.pipe(
+		commands,
+		Arr.filter((command) => !(command._tag === 'drop' && command.id === id))
+	)
+);
 
-export function revised(commands: readonly Command[], at: number, value: Answer | null): Command[] | null {
+/**
+ * The session with the answer at `at` changed to `value`, or removed when `value` is null. Null when nothing stands
+ * at `at`, or when a value is given for a command that is not an answer.
+ */
+export const revised: {
+	(at: number, value: Answer | null): (commands: ReadonlyArray<Command>) => Array<Command> | null;
+	(commands: ReadonlyArray<Command>, at: number, value: Answer | null): Array<Command> | null;
+} = Function.dual(3, (commands: ReadonlyArray<Command>, at: number, value: Answer | null): Array<Command> | null => {
 	const command = commands[at];
-	if (!command) return null;
-	if (value === null) return commands.filter((_, index) => index !== at);
+	if (command === undefined) return null;
+	if (value === null) return Function.pipe(commands, Arr.filter((_, index) => index !== at));
 	if (command._tag !== 'answer' && command._tag !== 'rule') return null;
-	return commands.map((other, index) => (index === at ? { ...command, value } : other));
-}
+	return Function.pipe(
+		commands,
+		Arr.map((other, index): Command => (index === at ? { ...command, value } : other))
+	);
+});

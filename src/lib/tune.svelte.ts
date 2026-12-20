@@ -11,32 +11,50 @@
 
 export const TUNE = $state({
 	finale: {
-		rowsAt: 250, // ms after confirming before the rows start to fill the circle
-		rowStep: 6, // ms between one row and the next
-		rowEach: 260, // ms for one row to appear
-		rowSize: 5, // px, the side of a row's square
-		rowInk: 0.85, // a row's opacity
-		landAt: 450 // ms after confirming before "Got it in N questions."
+		/** ms after confirming before the rows start to fill the circle */
+		rowsAt: 250,
+		/** ms between one row and the next */
+		rowStep: 6,
+		/** ms for one row to appear */
+		rowEach: 260,
+		/** px, the side of a row's square */
+		rowSize: 5,
+		/** a row's opacity */
+		rowInk: 0.85,
+		/** ms after confirming before "Got it in N questions." */
+		landAt: 450
 	},
 	morph: {
-		leave: 240, // ms for a word that left to fade and close
-		arriveAt: 60, // ms before a new word opens
-		arrive: 300, // ms for a new word to open and appear
-		blur: 4 // px of blur a new word sharpens from
+		/** ms for a word that left to fade and close */
+		leave: 240,
+		/** ms before a new word opens */
+		arriveAt: 60,
+		/** ms for a new word to open and appear */
+		arrive: 300,
+		/** px of blur a new word sharpens from */
+		blur: 4
 	},
 	guess: {
-		asking: 24, // px while a question is open
-		full: 32, // px when no question is open, and in the finale
-		step: 180, // ms the sentence takes to settle after it changes size
-		growAt: 200 // ms before it steps up, so the words that leave have closed
+		/** px while a question is open */
+		asking: 24,
+		/** px when no question is open, and in the finale */
+		full: 32,
+		/** ms the sentence takes to settle after it changes size */
+		step: 180,
+		/** ms before it steps up, so the words that leave have closed */
+		growAt: 200
 	},
 	halo: {
-		breath: 1600, // ms for one breath while I read
-		low: 0.06, // the ring's opacity at rest
-		high: 0.22 // and at the top of a breath
+		/** ms for one breath while I read */
+		breath: 1600,
+		/** the ring's opacity at rest */
+		low: 0.06,
+		/** and at the top of a breath */
+		high: 0.22
 	},
 	field: {
-		speed: 0.55, // how fast the field flows while I think
+		/** how fast the field flows while I think */
+		speed: 0.55,
 		distortion: 0.85,
 		swirl: 0.12,
 		scale: 1.1

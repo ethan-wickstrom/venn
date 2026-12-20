@@ -23,8 +23,10 @@
 	import Diagram from './Diagram.svelte';
 	import { unfold } from './unfold.ts';
 
-	const POINT = 150; // ms a pointer rests on a circle before the table previews its list
-	const DRAWN = 3; // lists drawn as circles; the rest are one press away
+	/* ms a pointer rests on a circle before the table previews its list */
+	const POINT = 150;
+	/* lists drawn as circles; the rest are one press away */
+	const DRAWN = 3;
 
 	let { page, open = $bindable(false) }: { page: Page; open?: boolean } = $props();
 

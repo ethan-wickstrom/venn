@@ -8,7 +8,7 @@ const pageprops = S.optionalKey(S.Struct({ wikibase_item: text, disambiguation: 
 const displayed = S.optionalKey(S.Struct({ value: S.String }));
 
 export const categories = S.Struct({
-	query: pages(S.Struct({ title: S.String, categories: S.optionalKey(S.Array(S.Struct({ title: S.String }))) })),
+	query: pages(S.Struct({ title: S.String, categories: S.Array(S.Struct({ title: S.String })).pipe(S.optionalKey) })),
 	continue: continuation
 });
 export const categoryMembers = S.Struct({
@@ -22,7 +22,7 @@ export const propertyNames = S.Struct({
 });
 export const entitySearch = S.Struct({
 	search: S.Array(S.Struct({
-		id: S.String.check(S.isPattern(/^Q\d+$/)), label: text, description: text,
+		id: S.String.check(S.isPattern(/^Q\d+$/u)), label: text, description: text,
 		display: S.optionalKey(S.Struct({ label: displayed, description: displayed }))
 	}))
 });
@@ -32,7 +32,7 @@ const iri = S.Struct({ type: S.Literal('uri'), value: S.NonEmptyString });
 const literal = S.Struct({ type: S.Literal('literal'), value: S.String, datatype: text, 'xml:lang': text });
 const resource = S.optionalKey(iri);
 const label = S.optionalKey(literal);
-const count = S.optionalKey(S.Struct({ ...literal.fields, value: S.String.check(S.isPattern(/^\d+$/)) }));
+const count = S.optionalKey(S.Struct({ ...literal.fields, value: S.String.check(S.isPattern(/^\d+$/u)) }));
 // ?t is a bound property name or a predicate. Direct values and qualifiers may be dates, amounts or entities.
 const value = S.optionalKey(S.Union([iri, literal]));
 const binding = S.Struct({

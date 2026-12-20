@@ -1,6 +1,6 @@
 /** A Wikidata item id, e.g. "Q103569". */
 export type ItemId = `Q${number}`;
-export const isItem = (text: string | undefined): text is ItemId => text !== undefined && /^Q[1-9]\d*$/.test(text);
+export const isItem = (text: string | undefined): text is ItemId => text !== undefined && /^Q[1-9]\d*$/u.test(text);
 
 /** A Wikidata property id, e.g. "P57". */
 export type PropertyId = `P${number}`;
@@ -12,115 +12,157 @@ export type Answer = 'yes' | 'no' | 'unsure';
 
 /** What the person did, in order. The session is exactly this array. */
 export type Command =
-	| { _tag: 'name'; id: ItemId; cells?: string[] } // named a thing, with any details typed beside it, e.g. ["1979"]
-	| { _tag: 'unname'; id: ItemId } // removed a named thing
-	| { _tag: 'answer'; thing: ItemId; value: Answer } // answered "Is X on your list?"
-	| { _tag: 'rule'; list: ListKey; value: Answer } // answered "Is your list every film Ridley Scott directed?"
-	| { _tag: 'pick'; list: ListKey } // pressed "This is my list"
-	| { _tag: 'missing'; id: ItemId } // named a thing the guess left out
-	| { _tag: 'drop'; id: ItemId } // removed a row the person does not want, as an exception
-	| { _tag: 'column'; property: PropertyId } // added an offered column
-	| { _tag: 'uncolumn'; property: PropertyId }; // removed a column
+	/** named a thing, with any details typed beside it, e.g. ["1979"] */
+	| { readonly _tag: 'name'; readonly id: ItemId; readonly cells?: ReadonlyArray<string> }
+	/** removed a named thing */
+	| { readonly _tag: 'unname'; readonly id: ItemId }
+	/** answered "Is X on your list?" */
+	| { readonly _tag: 'answer'; readonly thing: ItemId; readonly value: Answer }
+	/** answered "Is your list every film Ridley Scott directed?" */
+	| { readonly _tag: 'rule'; readonly list: ListKey; readonly value: Answer }
+	/** pressed "This is my list" */
+	| { readonly _tag: 'pick'; readonly list: ListKey }
+	/** named a thing the guess left out */
+	| { readonly _tag: 'missing'; readonly id: ItemId }
+	/** removed a row the person does not want, as an exception */
+	| { readonly _tag: 'drop'; readonly id: ItemId }
+	/** added an offered column */
+	| { readonly _tag: 'column'; readonly property: PropertyId }
+	/** removed a column */
+	| { readonly _tag: 'uncolumn'; readonly property: PropertyId };
 
 /** A thing as the page shows it. */
 export interface Thing {
-	id: ItemId;
-	label: string;
-	description: string; // Wikidata's short description, e.g. "1979 film by Ridley Scott"
+	readonly id: ItemId;
+	readonly label: string;
+	/** Wikidata's short description, e.g. "1979 film by Ridley Scott" */
+	readonly description: string;
 }
 
 /** One suggestion while typing a name. */
 export interface Suggestion extends Thing {
-	shared: string[]; // facts it shares with the things already named, in plain words, e.g. ["directed by Ridley Scott"]
+	/** facts it shares with the things already named, in plain words, e.g. ["directed by Ridley Scott"] */
+	readonly shared: ReadonlyArray<string>;
 }
 
 /** A candidate list. */
 export interface List {
-	key: ListKey;
-	title: string; // the rule in plain words, e.g. "Films directed by Ridley Scott"
-	size: number; // how many things Wikidata holds on it
-	loaded: number; // how many of them the page has (a very long list is shown in part)
-	chance: number; // 0 to 1, the site's belief that this is the person's list
-	inside: ListKey[]; // the candidate lists this one lies inside
-	source?: { label: string; url: string; size?: number }; // a Wikipedia list or category that matches it, with how many articles it holds
+	readonly key: ListKey;
+	/** the rule in plain words, e.g. "Films directed by Ridley Scott" */
+	readonly title: string;
+	/** how many things Wikidata holds on it */
+	readonly size: number;
+	/** how many of them the page has (a very long list is shown in part) */
+	readonly loaded: number;
+	/** 0 to 1, the site's belief that this is the person's list */
+	readonly chance: number;
+	/** the candidate lists this one lies inside */
+	readonly inside: ReadonlyArray<ListKey>;
+	/** a Wikipedia list or category that matches it, with how many articles it holds */
+	readonly source?: { readonly label: string; readonly url: string; readonly size?: number };
 }
 
 /** A question the site asks. Every outcome is computed ahead, so each answer button can say what it will do. */
 export type Question =
-	| { _tag: 'thing'; thing: Thing; why: string; on?: ListKey[]; outcomes: Record<Answer, Outcome> } // on: the shown lists that hold the thing
-	| { _tag: 'rule'; list: ListKey; text: string; outcomes: Record<Answer, Outcome> }
-	| { _tag: 'closing'; list: ListKey; text: string }; // "Is this your whole list?"
+	/** on: the shown lists that hold the thing */
+	| { readonly _tag: 'thing'; readonly thing: Thing; readonly why: string; readonly on?: ReadonlyArray<ListKey>; readonly outcomes: Readonly<Record<Answer, Outcome>> }
+	| { readonly _tag: 'rule'; readonly list: ListKey; readonly text: string; readonly outcomes: Readonly<Record<Answer, Outcome>> }
+	/** "Is this your whole list?" */
+	| { readonly _tag: 'closing'; readonly list: ListKey; readonly text: string };
 
 export interface Outcome {
-	guess: ListKey | null; // the list the site would lean to after this answer
-	guessTitle: string;
-	guessSize: number;
-	chance: number; // the site's belief in that list after this answer
-	rowsIn: number; // rows that would join the table
-	rowsOut: number; // rows that would leave it
-	done: boolean; // no question would be left after this answer
+	/** the list the site would lean to after this answer */
+	readonly guess: ListKey | null;
+	readonly guessTitle: string;
+	readonly guessSize: number;
+	/** the site's belief in that list after this answer */
+	readonly chance: number;
+	/** rows that would join the table */
+	readonly rowsIn: number;
+	/** rows that would leave it */
+	readonly rowsOut: number;
+	/** no question would be left after this answer */
+	readonly done: boolean;
 }
 
 export type Zone = 'yours' | 'sure' | 'doubt' | 'out';
 
 export interface Cell {
-	text: string;
-	url?: string; // Wikidata property section for the first displayed value
-	source: string; // e.g. "Wikidata" or "Our World in Data"
+	readonly text: string;
+	/** Wikidata property section for the first displayed value */
+	readonly url?: string;
+	/** e.g. "Wikidata" or "Our World in Data" */
+	readonly source: string;
 }
 
 export interface Column {
-	key: string;
-	label: string; // in the person's words, e.g. "Release year"
-	note?: string; // where the values come from, in Wikidata's words, e.g. "publication date"
-	property?: PropertyId;
-	from: 'name' | 'typed' | 'offered';
-	searchOnly?: boolean;
+	readonly key: string;
+	/** in the person's words, e.g. "Release year" */
+	readonly label: string;
+	/** where the values come from, in Wikidata's words, e.g. "publication date" */
+	readonly note?: string;
+	readonly property?: PropertyId;
+	readonly from: 'name' | 'typed' | 'offered';
+	readonly searchOnly?: boolean;
 }
 
 export interface Row extends Thing {
-	chance: number;
-	zone: Zone;
-	exception?: 'added' | 'dropped'; // the person's own change, kept apart from Wikidata's record
-	only?: 'wikidata' | 'wikipedia'; // set when only one of the two sources holds this row, e.g. a film missing from the category
-	cells: Cell[]; // one per column after the name column
+	readonly chance: number;
+	readonly zone: Zone;
+	/** the person's own change, kept apart from Wikidata's record */
+	readonly exception?: 'added' | 'dropped';
+	/** set when only one of the two sources holds this row, e.g. a film missing from the category */
+	readonly only?: 'wikidata' | 'wikipedia';
+	/** one per column after the name column */
+	readonly cells: ReadonlyArray<Cell>;
 }
 
 export interface Table {
-	columns: Column[];
-	rows: Row[];
-	offered: Column[]; // columns the person can add with one press
-	more: number; // rows in doubt not shown because the list is long
+	readonly columns: ReadonlyArray<Column>;
+	readonly rows: ReadonlyArray<Row>;
+	/** columns the person can add with one press */
+	readonly offered: ReadonlyArray<Column>;
+	/** rows in doubt not shown because the list is long */
+	readonly more: number;
 }
 
 /** What the last command changed, in plain words and in ids, so a change is readable with motion off. */
 export interface Change {
-	text: string;
-	joined: ItemId[];
-	left: ItemId[];
+	readonly text: string;
+	readonly joined: ReadonlyArray<ItemId>;
+	readonly left: ReadonlyArray<ItemId>;
 }
 
 export type Phase =
-	| 'empty' // nothing named
-	| 'naming' // one thing named
-	| 'reading' // asking Wikidata about the named things
-	| 'asking' // a question is open
-	| 'guessed' // no question would change the table
-	| 'nothing' // no candidate list fits the named things and the answers
-	| 'error'; // a query service failed and none answered
+	/** nothing named */
+	| 'empty'
+	/** one thing named */
+	| 'naming'
+	/** asking Wikidata about the named things */
+	| 'reading'
+	/** a question is open */
+	| 'asking'
+	/** no question would change the table */
+	| 'guessed'
+	/** no candidate list fits the named things and the answers */
+	| 'nothing'
+	/** a query service failed and none answered */
+	| 'error';
 
 export type GapKind = 'looks' | 'categories' | 'ancestors' | 'counts' | 'rules' | 'members' | 'facts' | 'fame';
 
 export interface Status {
-	phase: Phase;
-	partial?: 'list' | 'membership';
-	gaps?: readonly GapKind[];
+	readonly phase: Phase;
+	readonly partial?: 'list' | 'membership';
+	readonly gaps?: ReadonlyArray<GapKind>;
 	/** Known coverage limits that repeating the same successful read cannot fix. */
-	limit?: { _tag: 'unmatched'; articles: number } | { _tag: 'sample'; loaded: number; total: number };
-	note: string; // what the site is doing, with real counts, e.g. "Reading 214 facts about Alien."
-	slow?: string; // temporary network or recovery notice
+	readonly limit?: { readonly _tag: 'unmatched'; readonly articles: number } | { readonly _tag: 'sample'; readonly loaded: number; readonly total: number };
+	/** what the site is doing, with real counts, e.g. "Reading 214 facts about Alien." */
+	readonly note: string;
+	/** temporary network or recovery notice */
+	readonly slow?: string;
 	/** While reading, the step and the counts so far, so the page can log the work as it happens. */
-	read?: { stage: ReadStage; facts: number; things: number; lists: number };
+	readonly read?: { readonly stage: ReadStage; readonly facts: number; readonly things: number; readonly lists: number };
 }
 
 /** The steps of reading, in order: the named things' entries, the facts they share, how many things share each
@@ -129,15 +171,18 @@ export const READ_STAGES = ['start', 'things', 'shared', 'loading', 'testing'] a
 export type ReadStage = (typeof READ_STAGES)[number];
 
 export interface View {
-	status: Status;
-	named: Thing[];
+	readonly status: Status;
+	readonly named: ReadonlyArray<Thing>;
 	/** The facts every named thing has, in plain words, with how many things share each. `kind` marks a class, e.g. "are films". */
-	shared: { label: string; count: number; kind?: boolean }[];
-	lists: List[]; // best first
-	other: number; // the chance that the list is none of these
-	guess: ListKey | null;
-	question: Question | null;
-	table: Table;
-	change: Change | null;
-	query: { sparql: string; url: string } | null; // the query that rebuilds the guessed table
+	readonly shared: ReadonlyArray<{ readonly label: string; readonly count: number; readonly kind?: boolean }>;
+	/** best first */
+	readonly lists: ReadonlyArray<List>;
+	/** the chance that the list is none of these */
+	readonly other: number;
+	readonly guess: ListKey | null;
+	readonly question: Question | null;
+	readonly table: Table;
+	readonly change: Change | null;
+	/** the query that rebuilds the guessed table */
+	readonly query: { readonly sparql: string; readonly url: string } | null;
 }

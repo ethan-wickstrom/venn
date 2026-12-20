@@ -4,7 +4,7 @@ The engine guesses the list a person means from a few things they name. It runs 
 
 ## How the page uses it
 
-`../start.ts` starts one scoped program with `BrowserRuntime.runMain` when the page first needs the engine. The program builds one layer tree: `Connection` (`../application.ts`) needs the `Engine`, which loads this folder's code and builds `Session.layer` (`session.ts`) on `Network` (`net.ts`), which needs an `HttpClient` (the browser's fetch) and the query `Pacer` (`wdqs.ts`). Each layer's scope owns what it starts, so closing the root ends every read, pause and wait.
+`../start.ts` starts one scoped program with `BrowserRuntime.runMain` when the page first needs the engine. The program builds one layer tree: `Connection` (`../application.ts`) needs the `Session` (`tag.ts`), which loads this folder's code and builds `Session.layer` (`session.ts`) on `Network` (`net.ts`), which needs an `HttpClient` (the browser's fetch) and the query `Pacer` (`wdqs.ts`). Each layer's scope owns what it starts, so closing the root ends every read, pause and wait.
 
 `Connection` gives the session, preview and search separate slots, one fiber each. A new request in a slot interrupts the one before it, and a result is handed to the page only at an interruption point, so a replaced, cancelled or closed request cannot call back. The one-second wait before the page's retry or repair runs in the session slot and holds it, so a new session request replaces the wait. Component teardown closes the connection; a non-persisted pagehide interrupts the root.
 
@@ -15,14 +15,14 @@ The engine guesses the list a person means from a few things they name. It runs 
 To replay this boundary, open a fresh `bun run dev` page in Chromium with clipboard permissions. Run the following in the console, then reload the root URL and repeat with `'recovered'`. Each run writes the clipboard and downloads a CSV.
 
 ```js
-await (await import('/src/lib/fixtures/check-recovery.ts')).checkRecovery(listPage, 'partial')
+(await import('/src/lib/fixtures/check-recovery.ts')).checkRecovery(listPage, 'partial')
 ```
 
 The test reproduces the observed message sequence with recorded Io and Europa reads, not live film data. One session runs the engine from naming through confirmation. It injects HTTP failures and skips network backoff. Only the partial run continues to refuse the P4224 read. An unexpected request fails the check. The control tests recovery of these reads, not completeness of Wikidata.
 
 `search(text, named)` combines English Wikipedia and Wikidata search, omitting items already named. If either service cannot answer, the search fails with that `Failure`, so the page offers a retry rather than a shorter list. Only cached facts and labels contribute to shared-fact hints and ranking. A keystroke never waits for a graph query.
 
-The engine reaches the network only through the `Network` service in `net.ts`. It needs an `HttpClient` and the query `Pacer` from `wdqs.ts`. `Network.live` sends with the browser's fetch and starts queries 350 ms apart. In a test, `Network.layerTest(reply)` answers every request with `reply`, and `Pacer.layerTest` starts each query at once. Time is Effect's `Clock`. The pause before a busy host is asked again, and before a list is read again, is an `Effect.sleep`, which a test moves forward with `TestClock`.
+The engine reaches the network only through the `Network` service in `net.ts`. It needs an `HttpClient` and the query `Pacer` from `wdqs.ts`. `Network.live` sends with the browser's fetch and starts queries 350 ms apart. In a test, `Network.layerTest(reply)` answers every request with `reply`, an Effect that gives the `Response` or fails with `Unreachable` when the fake service cannot be reached, and `Pacer.layerTest` starts each query at once. Time is Effect's `Clock`. The pause before a busy host is asked again, and before a list is read again, is an `Effect.sleep`, which a test moves forward with `TestClock`.
 
 `net.ts` decodes each SELECT answer once with the Effect schemas in `responses.ts`. It keeps an Action API body and decodes it for each reader. A body that does not decode is not kept. The schemas describe the fields the reader uses, not the entire protocol. An unbound variable is absent. A null binding, blank node in an identity slot, or missing required variable fails the read before caching. Keep term types until the reader knows whether a value is an item, date or text. A literal containing `Q5` is not a link to a human.
 

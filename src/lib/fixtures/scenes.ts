@@ -1,27 +1,28 @@
+import type * as Arr from 'effect/Array';
 import type { Command, View } from '../contract.ts';
 import { emptyView } from '../view.ts';
 import { readingView, viewOf } from './session.ts';
 
 export interface Scene {
-	commands: Command[];
-	labels?: Record<string, string>;
-	view?: View;
+	readonly commands: ReadonlyArray<Command>;
+	readonly labels?: Readonly<Record<string, string>>;
+	readonly view?: View;
 }
 
-const films: Command[] = [
+const films: Arr.NonEmptyReadonlyArray<Command> = [
 	{ _tag: 'name', id: 'Q103569', cells: ['Ridley Scott', '1979'] },
 	{ _tag: 'name', id: 'Q184843', cells: ['Ridley Scott', '1982'] }
 ];
-const physicists: Command[] = [
+const physicists: Arr.NonEmptyReadonlyArray<Command> = [
 	{ _tag: 'name', id: 'Q7186' },
 	{ _tag: 'name', id: 'Q937' },
 	{ _tag: 'name', id: 'Q7085' }
 ];
-const moons: Command[] = [
+const moons: Arr.NonEmptyReadonlyArray<Command> = [
 	{ _tag: 'name', id: 'Q3123' },
 	{ _tag: 'name', id: 'Q3143' }
 ];
-const countries: Command[] = [
+const countries: Arr.NonEmptyReadonlyArray<Command> = [
 	{ _tag: 'name', id: 'Q148' },
 	{ _tag: 'name', id: 'Q668' }
 ];
@@ -32,7 +33,7 @@ const REGISTRY = 'director: Ridley Scott|part of: National Film Registry';
 
 const reading = readingView(films, 0.6);
 
-export const scenes: Record<string, Scene> = {
+export const scenes: Readonly<Record<string, Scene>> = {
 	empty: { commands: [] },
 	naming: { commands: films.slice(0, 1) },
 	reading: { commands: films, view: reading },
@@ -51,7 +52,7 @@ export const scenes: Record<string, Scene> = {
 			}
 		}
 	},
-	nothing: { commands: [films[0]!, countries[0]!] },
+	nothing: { commands: [films[0], countries[0]] },
 	asking: { commands: films },
 	answered: { commands: [...films, yes('Q128518')] },
 	rule: { commands: [...films, { _tag: 'answer', thing: 'Q128518', value: 'unsure' }] },

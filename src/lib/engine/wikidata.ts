@@ -1,92 +1,118 @@
-import { isItem, type ItemId } from '../contract.ts';
+import * as Arr from 'effect/Array';
 import * as Effect from 'effect/Effect';
+import * as Function from 'effect/Function';
 import * as Match from 'effect/Match';
+import * as Num from 'effect/Number';
 import * as Option from 'effect/Option';
-import type { GapKind } from '../contract.ts';
-import { chunk, groupsOf, idOf, keyOf, order, where, wd, yearOf } from './facts.ts';
-import type { Fact, ItemFact, Known } from './facts.ts';
-import { empty, setBit } from './bits.ts';
-import type { Bits } from './bits.ts';
-import { API } from './net.ts';
-import type { Bound, Client, Failure } from './net.ts';
+import * as Rec from 'effect/Record';
+import * as Str from 'effect/String';
+import { type GapKind, isItem, type ItemId } from '../contract.ts';
+import { type Bits, builder, type BitWriter } from './bits.ts';
+import { type Ancestry, chunk, type Fact, groupsOf, idOf, type ItemFact, type Known, keyOf, order, wd, where, yearOf } from './facts.ts';
+import { API, type Bound, type Client, type Failure } from './net.ts';
 import * as decode from './responses.ts';
-import { STATIC_WEIGHTS } from './weights.ts';
 import { HIERARCHY, RECORD_PROPS } from './static.ts';
+import { STATIC_WEIGHTS } from './weights.ts';
 
 const DIRECT = 'http://www.wikidata.org/prop/direct/';
 const WIKIPEDIA_API = 'https://en.wikipedia.org/w/api.php';
+const RECORD = new Set(RECORD_PROPS);
 
-
-export type Path = { shape: 'out' | 'in' | 'out2' | 'year'; key: string[] };
-export type Candidate = Path & { bits: number };
-interface Shape { find: (es: string, vs: string) => string; hop: (k: string[], x: string, v: string) => string; steps: number; back: number }
-
-// Neither a P18 file URL nor a search thumbnail establishes reuse terms or authorship.
-export interface Look { label: string; description: string }
-export interface FoundLook extends Look { named: boolean; title: string | null; fame: number }
-export interface Hit extends Look { id: ItemId }
-
-export type Ancestors = Map<string, Map<string, Set<string>>>;
-type Value = string | number;
-const itemId = (term: Bound<'v'>['v']) => term.type === 'uri' ? /^http:\/\/www\.wikidata\.org\/entity\/(Q\d+)$/.exec(term.value)?.[1] : undefined;
-function factValue(term: Bound<'v'>['v']): Value | null {
-	if (term.type === 'uri') return itemId(term) ?? null;
-	if (term.datatype !== 'http://www.w3.org/2001/XMLSchema#dateTime') return null;
-	return /^-?\d{4,}-\d\d-\d\dT/.test(term.value) ? yearOf(term.value) : null;
+/** How a column's value is reached from a row: one or two property steps, the first one first. */
+export interface Path { readonly shape: 'out' | 'in' | 'out2' | 'year'; readonly key: Arr.NonEmptyReadonlyArray<string> }
+export type Candidate = Path & { readonly bits: number };
+interface Shape {
+	readonly find: (es: string, vs: string) => string;
+	readonly hop: (k: Arr.NonEmptyReadonlyArray<string>, x: string, v: string) => string;
+	readonly steps: number;
+	readonly back: number;
 }
 
-export interface Members { members: string[][]; fame: Map<string, number> }
+// Neither a P18 file URL nor a search thumbnail establishes reuse terms or authorship.
+export interface Look { readonly label: string; readonly description: string }
+export interface FoundLook extends Look { readonly named: boolean; readonly title: string | null; readonly fame: number }
+export interface Hit extends Look { readonly id: ItemId }
+
+export type Ancestors = ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>;
+type Value = string | number;
+type Term = Bound<'v'>['v'];
+const ENTITY = /^http:\/\/www\.wikidata\.org\/entity\/(Q\d+)$/u;
+const itemId = (term: Term): string | undefined => term.type === 'uri' ? ENTITY.exec(term.value)?.[1] : undefined;
+function factValue(term: Term): Value | null {
+	if (term.type === 'uri') return itemId(term) ?? null;
+	if (term.datatype !== 'http://www.w3.org/2001/XMLSchema#dateTime') return null;
+	return /^-?\d{4,}-\d\d-\d\dT/u.test(term.value) ? yearOf(term.value) : null;
+}
+const isQ = (id: string): boolean => /^Q\d+$/u.test(id);
+/** The text after the last `mark`, or all of it when there is none. */
+const afterLast = (text: string, mark: string): string => Option.match(Str.lastIndexOf(text, mark), {
+	onNone: () => text,
+	onSome: (at) => Str.slice(text, at + 1)
+});
+
+export interface Members { readonly members: ReadonlyArray<ReadonlyArray<string>>; readonly fame: ReadonlyMap<string, number> }
 
 /**
  * A part of what a read was asked for that no service answered, though asking again might bring it: `what` it is, and
  * the things, values, facts or titles it is `of`.
  */
-export interface Gap { what: GapKind; of: string[] }
+export interface Gap { readonly what: GapKind; readonly of: ReadonlyArray<string> }
 /** What a read brought, and what it could not bring. */
-export interface Brought<T> { got: T; gaps: Gap[] }
-export interface Tested { bits: Map<Fact, Bits>; span: Map<Fact, [number, number]>; failed: Set<Fact> }
+export interface Brought<T> { readonly got: T; readonly gaps: ReadonlyArray<Gap> }
+export interface Tested { readonly bits: ReadonlyMap<Fact, Bits>; readonly span: ReadonlyMap<Fact, readonly [number, number]>; readonly failed: ReadonlySet<Fact> }
 
-export interface Condition { p: string; v: string }
-export interface KeptList { item: string; label: string; url: string | null; kind: string; conditions: Condition[] }
-export interface Category { title: string; url: string; members: string[]; unmatched?: number }
+export interface Condition { readonly p: string; readonly v: string }
+export interface KeptList { readonly item: string; readonly label: string; readonly url: string | null; readonly kind: string; readonly conditions: ReadonlyArray<Condition> }
+export interface Category { readonly title: string; readonly url: string; readonly members: ReadonlyArray<string>; readonly unmatched?: number }
 
-export type ItemCell = { kind: 'item'; id: string };
-export type YearCell = { kind: 'year'; year: number };
+export interface ItemCell { readonly kind: 'item'; readonly id: string }
+export interface YearCell { readonly kind: 'year'; readonly year: number }
 export type TypedCell = ItemCell | YearCell;
-export interface TypedRow { id: string; cells: (TypedCell | null)[] }
-export interface Column { kind: 'item' | 'year' | null; candidates: Candidate[]; constant: string | null }
-export interface Filled { value: string; item: boolean; holder: string; property: string }
+export interface TypedRow { readonly id: string; readonly cells: ReadonlyArray<TypedCell | null> }
+export interface Column { readonly kind: 'item' | 'year' | null; readonly candidates: ReadonlyArray<Candidate>; readonly constant: string | null }
+export interface Filled { readonly value: string; readonly item: boolean; readonly holder: string; readonly property: string }
 /** The kinds of detail a column can hold, by the name Wikibase gives each kind of property. */
 const DETAIL_KINDS = { WikibaseItem: 'item', Time: 'date', Quantity: 'amount' } as const;
 export type DetailKind = (typeof DETAIL_KINDS)[keyof typeof DETAIL_KINDS];
 /** A property, how many of the things asked about have it, and the kind of detail it holds. */
-export interface Common { p: string; n: number; kind: DetailKind }
+export interface Common { readonly p: string; readonly n: number; readonly kind: DetailKind }
 
 /** The parameters that ask for an answer's next page. */
-type Continue = Record<string, string>;
+type Continue = Readonly<Record<string, string>>;
 
 // Wikipedia names a category that holds a set of things with a plural ("Films directed by Ridley Scott", "Moons of
 // Jupiter") and a category about a subject with its name ("Cradle of civilization", "Ridley Scott", "Jupiter").
 // Only the first kind is a list. The plural is the head noun: the words before a linking word such as "of" or "by".
 const UNCOUNTED_PLURALS = new Set(['people', 'children', 'men', 'women', 'alumni', 'media', 'criteria', 'phenomena', 'fungi', 'cacti', 'mice',
 	'geese', 'teeth', 'feet', 'personnel', 'clergy', 'cattle', 'fish', 'sheep', 'deer', 'aircraft', 'spacecraft', 'series', 'species', 'police']);
-const HEAD_ENDS = /\s+(?:of|in|from|by|for|on|at|with|about|under|during|between|that|who|which|named|set|based|established|founded|built|located|played|written|directed|produced|released|published|composed|designed|discovered|awarded|executed|killed)\b/i;
+const HEAD_ENDS = /\s+(?:of|in|from|by|for|on|at|with|about|under|during|between|that|who|which|named|set|based|established|founded|built|located|played|written|directed|produced|released|published|composed|designed|discovered|awarded|executed|killed)\b/iu;
 export function isSetCategory(title: string): boolean {
-	const name = title.replace(/^Category:/, '').replace(/\s*\([^)]*\)\s*$/, '');
-	const last = (name.split(HEAD_ENDS)[0].trim().split(/\s+/).pop() ?? '').toLowerCase().replace(/[^a-z]/g, '');
-	return UNCOUNTED_PLURALS.has(last) || (/s$/.test(last) && !/(ss|us|is)$/.test(last));
+	const last = Function.pipe(title,
+		Str.replace(/^Category:/u, ''),
+		Str.replace(/\s*\([^)]*\)\s*$/u, ''),
+		Str.split(HEAD_ENDS),
+		Arr.headNonEmpty,
+		Str.trim,
+		Str.split(/\s+/u),
+		Arr.lastNonEmpty,
+		Str.toLowerCase,
+		Str.replaceAll(/[^a-z]/gu, ''));
+	return UNCOUNTED_PLURALS.has(last) || (Str.endsWith(last, 's') && !/(ss|us|is)$/u.test(last));
 }
 
-export function createReader(client: Client) {
-	const { api, get, sparql: select } = client;
-	const record = new Set(RECORD_PROPS);
+const wikipedia = (params: Readonly<Record<string, string>>): string => WIKIPEDIA_API + '?' + new URLSearchParams(params).toString();
 
-	const things = Effect.fnUntraced(function*(ids: string[]): Effect.fn.Return<Map<string, Known>, Failure> {
-		const out = new Map<string, Known>(ids.map((id) => [id, { id, items: new Map(), years: new Map() }]));
-		const parts = yield* Effect.all(chunk([...new Set(ids)], 20).map((group) => select(`SELECT ?x ?p ?v WHERE { VALUES ?x { ${wd(group)} } ?x ?p ?v . FILTER(STRSTARTS(STR(?p), "http://www.wikidata.org/prop/direct/")) }`, ['x', 'p', 'v'])), { concurrency: 'unbounded' });
-		for (const r of parts.flat()) {
-			const thing = out.get(idOf(r.x.value))!, p = idOf(r.p.value), v = factValue(r.v);
-			if (record.has(p)) continue;
+export function createReader(client: Readonly<Client>) {
+	const { api, get, sparql: select } = client;
+
+	const things = Effect.fnUntraced(function*(ids: ReadonlyArray<string>): Effect.fn.Return<Map<string, Known>, Failure> {
+		const out = new Map(Function.pipe(ids, Arr.map((id) => [id, { id, items: new Map<string, Set<string>>(), years: new Map<string, Array<number>>() }] as const)));
+		const parts = yield* Effect.forEach(chunk([...new Set(ids)], 20), (group) => select(`SELECT ?x ?p ?v WHERE { VALUES ?x { ${wd(group)} } ?x ?p ?v . FILTER(STRSTARTS(STR(?p), "http://www.wikidata.org/prop/direct/")) }`, ['x', 'p', 'v']), { concurrency: 'unbounded' });
+		for (const r of Arr.flatten(parts)) {
+			const thing = out.get(idOf(r.x.value))!;
+			const p = idOf(r.p.value);
+			const v = factValue(r.v);
+			if (RECORD.has(p)) continue;
 			if (typeof v === 'string') (thing.items.get(p) ?? thing.items.set(p, new Set()).get(p)!).add(v);
 			else if (v !== null) (thing.years.get(p) ?? thing.years.set(p, []).get(p)!).push(v);
 		}
@@ -94,41 +120,78 @@ export function createReader(client: Client) {
 	});
 
 	/** The look of every id whose read was answered: the query gives a row for each id it is asked. The ids whose read failed are its gaps. */
-	const looks = Effect.fnUntraced(function*(ids: string[]): Effect.fn.Return<Brought<Map<string, FoundLook>>> {
-		const out = new Map<string, FoundLook>(), gaps: Gap[] = [];
+	const looks = Effect.fnUntraced(function*(ids: ReadonlyArray<string>): Effect.fn.Return<Brought<ReadonlyMap<string, FoundLook>>> {
+		const out = new Map<string, FoundLook>();
+		const gaps: Array<Gap> = [];
 		// Column names don't need the sitelink counts used to rank examples.
-		if (ids.every((id) => id.startsWith('P'))) {
+		if (Function.pipe(ids, Arr.every((id) => Str.startsWith(id, 'P')))) {
 			for (const group of chunk([...new Set(ids)].sort(), 50)) {
-				const params = new URLSearchParams({ action: 'wbgetentities', ids: group.join('|'), props: 'labels', languages: 'en|mul', format: 'json', formatversion: '2', origin: '*', maxlag: '5' });
-				const result = yield* Effect.option(get(`${API}?${params}`, decode.propertyNames));
-				if (Option.isNone(result)) { gaps.push({ what: 'looks', of: group }); continue; }
-				for (const [id, { labels }] of Object.entries(result.value.entities)) {
+				const params = new URLSearchParams({ action: 'wbgetentities', ids: Arr.join(group, '|'), props: 'labels', languages: 'en|mul', format: 'json', formatversion: '2', origin: '*', maxlag: '5' });
+				const result = yield* Effect.option(get(`${API}?${params.toString()}`, decode.propertyNames));
+				if (Option.isNone(result)) {
+					gaps.push({ what: 'looks', of: group });
+					continue;
+				}
+				for (const [id, { labels }] of Rec.toEntries(result.value.entities)) {
 					const label = labels.en?.value ?? labels.mul?.value ?? '';
-					out.set(id, { label, named: !!label, description: '', title: null, fame: 0 });
+					out.set(id, { label, named: label !== '', description: '', title: null, fame: 0 });
 				}
 			}
 			return { got: out, gaps };
 		}
-		yield* Effect.all(chunk([...new Set(ids)].sort(), 300).map(Effect.fnUntraced(function*(group) {
+		yield* Effect.forEach(chunk([...new Set(ids)].sort(), 300), Effect.fnUntraced(function*(group) {
 			const found = yield* select(`SELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { ${wd(group)} } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = "en") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = "mul") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = "en") } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000`, ['x'], 20000).pipe(Effect.option);
-			if (Option.isNone(found)) { gaps.push({ what: 'looks', of: group }); return; }
+			if (Option.isNone(found)) {
+				gaps.push({ what: 'looks', of: group });
+				return;
+			}
 			for (const r of found.value) {
 				const id = idOf(r.x.value);
 				const label = r.english?.value ?? r.every?.value ?? r.article?.value ?? null;
-				out.set(id, { label: label ?? '', description: r.about?.value ?? '', named: !!label, title: r.article?.value ?? null, fame: Number(r.editions?.value ?? 0) });
+				out.set(id, { label: label ?? '', description: r.about?.value ?? '', named: label !== null && label !== '', title: r.article?.value ?? null, fame: Number(r.editions?.value ?? 0) });
 			}
-		})), { concurrency: 'unbounded' });
+		}), { concurrency: 'unbounded' });
 		return { got: out, gaps };
 	});
 
-	const ancestorsAll = Effect.fnUntraced(function*(values: string[], limitMs = 8000): Effect.fn.Return<Brought<Ancestors>> {
+	const ancestorsOf = Effect.fnUntraced(function*(values: Iterable<string>): Effect.fn.Return<Brought<Ancestors>> {
 		const props = HIERARCHY;
-		if (!values.length) return { got: new Map(), gaps: [] };
-		const out: Ancestors = new Map(props.map((t) => [t, new Map()]));
-		const parts = yield* Effect.option(Effect.all(chunk([...values].sort(), 300).map((group) => select(`SELECT ?v ?t ?a WHERE { VALUES ?v { ${wd(group)} } ${props.map((t) => `{ ?v wdt:${t}+ ?a . BIND("${t}" AS ?t) }`).join(' UNION ')} } LIMIT 100000`, ['v', 't', 'a'], limitMs, true)), { concurrency: 'unbounded' }));
+		const out = new Map(Function.pipe(props, Arr.map((t) => [t, new Map<string, Set<string>>()] as const)));
+		const gaps: Array<Gap> = [];
+		yield* Effect.forEach(chunk([...values], 300), Effect.fnUntraced(function*(group) {
+			// Which hierarchies the values have only narrows the reads below. Without the answer, every hierarchy is read.
+			const present = yield* select(`SELECT DISTINCT ?t WHERE { VALUES ?v { ${wd(group)} } VALUES ?t { ${Function.pipe(props, Arr.map((t) => 'wdt:' + t), Arr.join(' '))} } ?v ?t ?o }`, ['t'], 10000, true).pipe(
+				Effect.match({ onFailure: () => props, onSuccess: (which) => Function.pipe(which, Arr.map((r) => idOf(r.t.value))) }));
+			yield* Effect.forEach(present, Effect.fnUntraced(function*(t) {
+				const found = yield* Effect.option(select(`SELECT ?v ?a WHERE { VALUES ?v { ${wd(group)} } ?v wdt:${t}+ ?a }`, ['v', 'a'], 15000, true));
+				if (Option.isNone(found)) {
+					gaps.push({ what: 'ancestors', of: [t, ...group] });
+					return;
+				}
+				for (const r of found.value) {
+					const m = out.get(t);
+					if (m === undefined) continue;
+					const v = idOf(r.v.value);
+					(m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(r.a.value));
+				}
+			}), { concurrency: 'unbounded' });
+		}), { concurrency: 'unbounded' });
+		return { got: out, gaps };
+	});
+
+	const ancestorsAll = Effect.fnUntraced(function*(values: ReadonlyArray<string>, limitMs: number = 8000): Effect.fn.Return<Brought<Ancestors>> {
+		const props = HIERARCHY;
+		if (values.length === 0) return { got: new Map(), gaps: [] };
+		const out = new Map(Function.pipe(props, Arr.map((t) => [t, new Map<string, Set<string>>()] as const)));
+		const unions = Function.pipe(props, Arr.map((t) => `{ ?v wdt:${t}+ ?a . BIND("${t}" AS ?t) }`), Arr.join(' UNION '));
+		const parts = yield* Effect.forEach(chunk([...values].sort(), 300), (group) => select(`SELECT ?v ?t ?a WHERE { VALUES ?v { ${wd(group)} } ${unions} } LIMIT 100000`, ['v', 't', 'a'], limitMs, true), { concurrency: 'unbounded' }).pipe(Effect.option);
 		// One query for every hierarchy can run out of time. Asking hierarchy by hierarchy is the alternative, and it names its own gaps.
 		if (Option.isNone(parts)) return yield* ancestorsOf(values);
-		for (const r of parts.value.flat()) { const m = out.get(r.t.value), v = idOf(r.v.value); if (m) (m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(r.a.value)); }
+		for (const r of Arr.flatten(parts.value)) {
+			const m = out.get(r.t.value);
+			const v = idOf(r.v.value);
+			if (m !== undefined) (m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(r.a.value));
+		}
 		return { got: out, gaps: [] };
 	});
 
@@ -137,150 +200,192 @@ export function createReader(client: Client) {
 	 * Only the facts `direct` accepts are counted, by their direct statement. A count above cap, one that failed, and
 	 * every other fact come back as Infinity. All facts in a few queries.
 	 */
-	const cappedCounts = Effect.fnUntraced(function*(facts: Fact[], cap: number, direct: (f: ItemFact) => boolean): Effect.fn.Return<Brought<Map<Fact, number>>> {
-		const out = new Map<Fact, number>(facts.map((f) => [f, Infinity])), gaps: Gap[] = [];
-		const quick = facts.filter((f): f is ItemFact => f.kind === 'item' && direct(f));
-		yield* Effect.all(chunk(quick, 60).map(Effect.fnUntraced(function*(group) {
-			const branches = group.map((f, i) => `{ { SELECT (COUNT(*) AS ?n) WHERE { { SELECT ?x WHERE { ?x wdt:${f.p} wd:${f.v} . } LIMIT ${cap + 1} } } } BIND(${i} AS ?f) }`).join(' UNION ');
+	const cappedCounts = Effect.fnUntraced(function*(facts: ReadonlyArray<Fact>, cap: number, direct: (f: ItemFact) => boolean): Effect.fn.Return<Brought<Map<Fact, number>>> {
+		const out = new Map(Function.pipe(facts, Arr.map((f): [Fact, number] => [f, Infinity])));
+		const gaps: Array<Gap> = [];
+		const quick = Function.pipe(facts, Arr.filter((f): f is ItemFact => f.kind === 'item' && direct(f)));
+		yield* Effect.forEach(chunk(quick, 60), Effect.fnUntraced(function*(group) {
+			const branches = Function.pipe(group, Arr.map((f, i) => `{ { SELECT (COUNT(*) AS ?n) WHERE { { SELECT ?x WHERE { ?x wdt:${f.p} wd:${f.v} . } LIMIT ${cap + 1} } } } BIND(${i} AS ?f) }`), Arr.join(' UNION '));
 			const r = yield* Effect.option(select(`SELECT ?f ?n WHERE { ${branches} }`, ['f', 'n'], 3500, true));
-			if (Option.isNone(r)) { gaps.push({ what: 'counts', of: group.map(x => keyOf(x)) }); return; }
-			for (const row of r.value) { const n = Number(row.n.value); out.set(group[Number(row.f.value)], n > cap ? Infinity : n); }
-		})), { concurrency: 'unbounded' });
+			if (Option.isNone(r)) {
+				gaps.push({ what: 'counts', of: Function.pipe(group, Arr.map((x) => keyOf(x))) });
+				return;
+			}
+			for (const row of r.value) {
+				const n = Number(row.n.value);
+				const fact = group[Number(row.f.value)];
+				if (fact !== undefined) out.set(fact, n > cap ? Infinity : n);
+			}
+		}), { concurrency: 'unbounded' });
 		return { got: out, gaps };
 	});
 
+	const membersOf = (facts: ReadonlyArray<Fact>, cap: number, limitMs: number = 30000) =>
+		select(`SELECT DISTINCT ?x WHERE {\n${where(facts)}\n} LIMIT ${cap}`, ['x'], limitMs).pipe(Effect.map((rows) => Function.pipe(rows, Arr.map((row) => idOf(row.x.value)))));
+
 	/** The members of each set of facts, up to cap, asked for several sets at once and then set by set when that fails. */
-	const membersMany = Effect.fnUntraced(function*(sets: Fact[][], cap: number): Effect.fn.Return<Brought<Members>> {
-		const members: string[][] = sets.map(() => []), fame = new Map<string, number>(), gaps: Gap[] = [];
-		yield* Effect.all(chunk(sets.map((facts, i) => ({ facts, i })), 8).map(Effect.fnUntraced(function*(group) {
-			const branches = group.map(({ facts, i }) => `{ { SELECT ?x WHERE { ${where(facts)} } LIMIT ${cap} } BIND(${i} AS ?f) }`).join(' UNION ');
+	const membersMany = Effect.fnUntraced(function*(sets: ReadonlyArray<ReadonlyArray<Fact>>, cap: number): Effect.fn.Return<Brought<Members>> {
+		const members = Function.pipe(sets, Arr.map((): Array<string> => []));
+		const fame = new Map<string, number>();
+		const gaps: Array<Gap> = [];
+		yield* Effect.forEach(chunk(Function.pipe(sets, Arr.map((facts, i) => ({ facts, i }))), 8), Effect.fnUntraced(function*(group) {
+			const branches = Function.pipe(group, Arr.map(({ facts, i }) => `{ { SELECT ?x WHERE { ${where(facts)} } LIMIT ${cap} } BIND(${i} AS ?f) }`), Arr.join(' UNION '));
 			const r = yield* Effect.option(select(`SELECT ?f ?x ?n WHERE { ${branches} OPTIONAL { ?x wikibase:sitelinks ?n } }`, ['f', 'x'], 20000));
 			if (Option.isNone(r)) {
-				yield* Effect.all(group.map(({ facts, i }) => membersOf(facts, cap).pipe(Effect.match({
-					onFailure: () => { gaps.push({ what: 'members', of: facts.map(x => keyOf(x)) }); },
+				yield* Effect.forEach(group, ({ facts, i }) => membersOf(facts, cap).pipe(Effect.match({
+					onFailure: () => { gaps.push({ what: 'members', of: Function.pipe(facts, Arr.map((x) => keyOf(x))) }); },
 					onSuccess: (m) => { members[i] = m; }
-				}))), { concurrency: 'unbounded' });
+				})), { concurrency: 'unbounded' });
 				return;
 			}
-			for (const row of r.value) { const id = idOf(row.x.value); if (!/^Q\d+$/.test(id)) continue; members[Number(row.f.value)].push(id); if (row.n) fame.set(id, Number(row.n.value)); }
-		})), { concurrency: 'unbounded' });
+			for (const row of r.value) {
+				const id = idOf(row.x.value);
+				if (!isQ(id)) continue;
+				members[Number(row.f.value)]?.push(id);
+				if (row.n !== undefined) fame.set(id, Number(row.n.value));
+			}
+		}), { concurrency: 'unbounded' });
 		return { got: { members, fame }, gaps };
 	});
 
-	const testFromThings = Effect.fnUntraced(function*(facts: Fact[], ids: string[], at: Map<string, number>, known: Ancestors = new Map(), size = ids.length): Effect.fn.Return<Tested> {
-		const bits = new Map<Fact, Bits>(facts.map((f) => [f, empty(size)]));
-		const span = new Map<Fact, [number, number]>(), failed = new Set<Fact>();
-		if (!facts.length) return { bits, span, failed };
-		const props = [...new Set(facts.map((f) => f.p))].sort();
-		const held = new Map<string, Map<string, Value[]>>();
-		const parts = yield* Effect.option(Effect.all(chunk(ids, 800).map((part) => select(`SELECT ?x ?p ?v WHERE { VALUES ?x { ${wd(part)} } VALUES ?p { ${props.map((p) => 'wdt:' + p).join(' ')} } ?x ?p ?v . } LIMIT 300000`, ['x', 'p', 'v'], 20000)), { concurrency: 'unbounded' }));
-		if (Option.isNone(parts)) { for (const f of facts) failed.add(f); return { bits, span, failed }; }
-		for (const r of parts.value.flat()) {
-			const p = idOf(r.p.value), x = idOf(r.x.value), m = held.get(p) ?? held.set(p, new Map()).get(p)!;
+	const testFromThings = Effect.fnUntraced(function*(facts: ReadonlyArray<Fact>, ids: ReadonlyArray<string>, at: ReadonlyMap<string, number>, known: Ancestry = new Map(), size: number = ids.length): Effect.fn.Return<Tested> {
+		const writers = new Map(Function.pipe(facts, Arr.map((f): [Fact, BitWriter] => [f, builder(size)])));
+		const finishBits = () => new Map(Arr.getSomes(Function.pipe([...writers], Arr.map(([f, w]) => failed.has(f) ? Option.none() : Option.some([f, w.bits()] as const)))));
+		const span = new Map<Fact, readonly [number, number]>();
+		const failed = new Set<Fact>();
+		if (facts.length === 0) return { bits: finishBits(), span, failed };
+		const props = [...new Set(Function.pipe(facts, Arr.map((f) => f.p)))].sort();
+		const held = new Map<string, Map<string, Array<Value>>>();
+		const asked = Function.pipe(props, Arr.map((p) => 'wdt:' + p), Arr.join(' '));
+		const parts = yield* Effect.forEach(chunk(ids, 800), (part) => select(`SELECT ?x ?p ?v WHERE { VALUES ?x { ${wd(part)} } VALUES ?p { ${asked} } ?x ?p ?v . } LIMIT 300000`, ['x', 'p', 'v'], 20000), { concurrency: 'unbounded' }).pipe(Effect.option);
+		if (Option.isNone(parts)) {
+			for (const f of facts) failed.add(f);
+			return { bits: finishBits(), span, failed };
+		}
+		for (const r of Arr.flatten(parts.value)) {
+			const p = idOf(r.p.value);
+			const x = idOf(r.x.value);
+			const m = held.get(p) ?? held.set(p, new Map()).get(p)!;
 			const v = factValue(r.v);
 			if (v !== null) (m.get(x) ?? m.set(x, []).get(x)!).push(v);
 		}
-		const under: Ancestors = new Map();
+		const valuesOf = (p: string): ReadonlyArray<Value> => Arr.flatten([...(held.get(p) ?? new Map<string, Array<Value>>()).values()]);
+		const under = new Map<string, Map<string, Set<string>>>();
 		const byHierarchy = new Map<string, Set<string>>();
-		for (const f of facts) if (f.kind === 'item' && f.t) (byHierarchy.get(f.t) ?? byHierarchy.set(f.t, new Set()).get(f.t)!).add(f.v);
+		for (const f of facts) if (f.kind === 'item' && f.t !== '') (byHierarchy.get(f.t) ?? byHierarchy.set(f.t, new Set()).get(f.t)!).add(f.v);
 		for (const [t, wanted] of byHierarchy) {
-			const m = new Map<string, Set<string>>(); under.set(t, m);
-			const values = new Set<string>();
-			for (const f of facts) if (f.kind === 'item' && f.t === t) for (const vs of (held.get(f.p) ?? new Map<string, Value[]>()).values()) for (const v of vs) if (typeof v === 'string') values.add(v);
-			for (const v of values) { const a = known.get(t)?.get(v); if (a) m.set(v, new Set([...a].filter((x) => wanted.has(x)))); }
+			const m = new Map<string, Set<string>>();
+			under.set(t, m);
+			const values = new Set(Function.pipe(facts, Arr.flatMap((f) => f.kind === 'item' && f.t === t ? Function.pipe(valuesOf(f.p), Arr.filter((v): v is string => typeof v === 'string')) : [])));
+			for (const v of values) {
+				const a = known.get(t)?.get(v);
+				if (a !== undefined) m.set(v, new Set(Function.pipe([...a], Arr.filter((x) => wanted.has(x)))));
+			}
 		}
 		for (const f of facts) {
 			if (failed.has(f)) continue;
-			const m = held.get(f.p) ?? new Map<string, Value[]>(), b = bits.get(f)!;
+			const m = held.get(f.p) ?? new Map<string, Array<Value>>();
+			const b = writers.get(f);
+			if (b === undefined) continue;
 			if (f.kind === 'item') {
-				const above: ReadonlyMap<Value, Set<string>> = under.get(f.t) ?? new Map();
-				for (const [x, vs] of m) if (vs.some((v) => v === f.v || above.get(v)?.has(f.v))) setBit(b, at.get(x)!);
-			} else {
-				let lo = f.lo, hi = f.hi;
-				for (const [x, vs] of m) for (const y of vs) { if (typeof y !== 'number') continue; lo = Math.min(lo, y); hi = Math.max(hi, y); if (y >= f.lo && y <= f.hi) setBit(b, at.get(x)!); }
-				span.set(f, [lo, hi]);
-			}
-		}
-		return { bits, span, failed };
-	});
-
-	const ancestorsOf = Effect.fnUntraced(function*(values: Iterable<string>): Effect.fn.Return<Brought<Ancestors>> {
-		const props = HIERARCHY;
-		const out: Ancestors = new Map(props.map((t) => [t, new Map()])), gaps: Gap[] = [];
-		yield* Effect.all(chunk([...values], 300).map(Effect.fnUntraced(function*(group) {
-			// Which hierarchies the values have only narrows the reads below. Without the answer, every hierarchy is read.
-			const present = yield* select(`SELECT DISTINCT ?t WHERE { VALUES ?v { ${wd(group)} } VALUES ?t { ${props.map((t) => 'wdt:' + t).join(' ')} } ?v ?t ?o }`, ['t'], 10000, true).pipe(
-				Effect.match({ onFailure: () => props, onSuccess: (which) => which.map((r) => idOf(r.t.value)) }));
-			yield* Effect.all(present.map(Effect.fnUntraced(function*(t) {
-				const found = yield* Effect.option(select(`SELECT ?v ?a WHERE { VALUES ?v { ${wd(group)} } ?v wdt:${t}+ ?a }`, ['v', 'a'], 15000, true));
-				if (Option.isNone(found)) { gaps.push({ what: 'ancestors', of: [t, ...group] }); return; }
-				for (const r of found.value) {
-					const v = idOf(r.v.value), m = out.get(t)!;
-					(m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(r.a.value));
+				const above: ReadonlyMap<Value, ReadonlySet<string>> = under.get(f.t) ?? new Map();
+				for (const [x, vs] of m) {
+					const position = at.get(x);
+					if (position !== undefined && Function.pipe(vs, Arr.some((v) => v === f.v || above.get(v)?.has(f.v) === true))) b.set(position);
 				}
-			})), { concurrency: 'unbounded' });
-		})), { concurrency: 'unbounded' });
-		return { got: out, gaps };
+				continue;
+			}
+			let lo = f.lo;
+			let hi = f.hi;
+			for (const [x, y] of Function.pipe([...m], Arr.flatMap(([x, vs]) => Function.pipe(vs, Arr.map((v) => [x, v] as const))))) {
+				if (typeof y !== 'number') continue;
+				lo = Math.min(lo, y);
+				hi = Math.max(hi, y);
+				const position = at.get(x);
+				if (position !== undefined && Num.between(y, { minimum: f.lo, maximum: f.hi })) b.set(position);
+			}
+			span.set(f, [lo, hi]);
+		}
+		return { bits: finishBits(), span, failed };
 	});
 
-	const membersOf = (facts: Fact[], cap: number, limitMs = 30000) =>
-		Effect.map(select(`SELECT DISTINCT ?x WHERE {\n${where(facts)}\n} LIMIT ${cap}`, ['x'], limitMs), (rows) => rows.map((row) => idOf(row.x.value)));
-
-	const test = Effect.fnUntraced(function*(facts: Fact[], ids: string[], at: Map<string, number>, size = ids.length): Effect.fn.Return<Tested> {
-		const bits = new Map<Fact, Bits>(facts.map((f) => [f, empty(size)]));
-		const span = new Map<Fact, [number, number]>(), failed = new Set<Fact>();
-		yield* Effect.all(groupsOf(facts).flatMap((group) => chunk(ids, 3000).map(Effect.fnUntraced(function*(part) {
-			if (group[0].kind === 'item') {
-				const { p, t } = group[0];
-				if (!group.every((f) => f.kind === 'item')) throw new Error('Mixed fact group');
-				const byValue = new Map<string, Bits>(group.map((f) => [f.v, bits.get(f)!]));
-				const wanted = wd(group.map((f) => f.v));
+	const test = Effect.fnUntraced(function*(facts: ReadonlyArray<Fact>, ids: ReadonlyArray<string>, at: ReadonlyMap<string, number>, size: number = ids.length): Effect.fn.Return<Tested> {
+		const writers = new Map(Function.pipe(facts, Arr.map((f): [Fact, BitWriter] => [f, builder(size)])));
+		const span = new Map<Fact, readonly [number, number]>();
+		const failed = new Set<Fact>();
+		const reads = Function.pipe(groupsOf(facts), Arr.flatMap((group) => Function.pipe(chunk(ids, 3000), Arr.map((part) => ({ group, part })))));
+		yield* Effect.forEach(reads, Effect.fnUntraced(function*({ group, part }) {
+			const [first] = group;
+			if (first === undefined) return yield* Effect.void;
+			if (first.kind === 'item') {
+				const { p, t } = first;
+				const items = Arr.filter(group, (f): f is ItemFact => f.kind === 'item');
+				if (items.length !== group.length) return yield* Effect.die('Mixed fact group');
+				const byValue = new Map(Arr.getSomes(Function.pipe(items, Arr.map((f) => Option.map(Option.fromUndefinedOr(writers.get(f)), (w) => [f.v, w] as const)))));
+				const wanted = wd(Function.pipe(items, Arr.map((f) => f.v)));
 				// The endpoint sometimes plans this from the wrong end and runs out of time. Asking for the things' values
 				// first, and then which of those values lie under the wanted ones, is always quick.
 				const stepwise = Effect.gen(function*() {
 					const held = yield* select(`SELECT ?x ?m WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${p} ?m }`, ['x', 'm'], 20000);
-					const values = [...new Set(held.map((r) => idOf(r.m.value)).filter((m) => /^Q\d+$/.test(m)))].sort(), under = new Map<string, Bound<'a'>['a'][]>();
-					const within = group.map((f) => 'wd:' + f.v).join(', ');
-					const parts = yield* Effect.all(chunk(values, 500).map((some) => select(`SELECT ?m ?a WHERE { VALUES ?m { ${wd(some)} } ?m wdt:${t}* ?a . FILTER(?a IN (${within})) }`, ['m', 'a'], 20000)), { concurrency: 'unbounded' });
-					for (const row of parts.flat()) (under.get(idOf(row.m.value)) ?? under.set(idOf(row.m.value), []).get(idOf(row.m.value))!).push(row.a);
-					return held.flatMap((r) => (under.get(idOf(r.m.value)) ?? []).map((a) => ({ x: r.x, a })));
+					const values = [...new Set(Function.pipe(held, Arr.map((r) => idOf(r.m.value)), Arr.filter((m) => isQ(m))))].sort();
+					const under = new Map<string, Array<Bound<'a'>['a']>>();
+					const within = Function.pipe(items, Arr.map((f) => 'wd:' + f.v), Arr.join(', '));
+					const parts = yield* Effect.forEach(chunk(values, 500), (some) => select(`SELECT ?m ?a WHERE { VALUES ?m { ${wd(some)} } ?m wdt:${t}* ?a . FILTER(?a IN (${within})) }`, ['m', 'a'], 20000), { concurrency: 'unbounded' });
+					for (const row of Arr.flatten(parts)) (under.get(idOf(row.m.value)) ?? under.set(idOf(row.m.value), []).get(idOf(row.m.value))!).push(row.a);
+					return Function.pipe(held, Arr.flatMap((r) => Function.pipe(under.get(idOf(r.m.value)) ?? [], Arr.map((a) => ({ x: r.x, a })))));
 				});
-				const found = yield* Effect.option(select(`SELECT DISTINCT ?x ?a WHERE { VALUES ?x { ${wd(part)} } VALUES ?a { ${wanted} } ?x wdt:${p}/wdt:${t}* ?a }`, ['x', 'a'], 2500, true).pipe(
-					Effect.catchTag('TooSlow', () => stepwise)));
+				const found = yield* select(`SELECT DISTINCT ?x ?a WHERE { VALUES ?x { ${wd(part)} } VALUES ?a { ${wanted} } ?x wdt:${p}/wdt:${t}* ?a }`, ['x', 'a'], 2500, true).pipe(
+					Effect.catchTag('TooSlow', () => stepwise),
+					Effect.option
+				);
 				// Any other failure, or a failed stepwise read, leaves these facts unread: `space.ts` reports them as a `facts` gap.
-				if (Option.isNone(found)) { for (const f of group) failed.add(f); return; }
-				for (const r of found.value) setBit(byValue.get(idOf(r.a.value))!, at.get(idOf(r.x.value))!);
-			} else {
-				const f = group[0];
-				const r = yield* Effect.option(select(`SELECT ?x ?d WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${f.p} ?d }`, ['x', 'd']));
-				if (Option.isNone(r)) { failed.add(f); return; }
-				let [lo, hi] = span.get(f) ?? [f.lo, f.hi];
-				for (const row of r.value) {
-					const y = factValue(row.d);
-					if (typeof y !== 'number') continue;
-					lo = Math.min(lo, y); hi = Math.max(hi, y);
-					if (y >= f.lo && y <= f.hi) setBit(bits.get(f)!, at.get(idOf(row.x.value))!);
+				if (Option.isNone(found)) {
+					for (const f of group) failed.add(f);
+					return yield* Effect.void;
 				}
-				span.set(f, [lo, hi]);
+				for (const r of found.value) {
+					const target = byValue.get(idOf(r.a.value));
+					const position = at.get(idOf(r.x.value));
+					if (target !== undefined && position !== undefined) target.set(position);
+				}
+				return yield* Effect.void;
 			}
-		}))), { concurrency: 'unbounded' });
+			const f = first;
+			const r = yield* Effect.option(select(`SELECT ?x ?d WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${f.p} ?d }`, ['x', 'd']));
+			if (Option.isNone(r)) {
+				failed.add(f);
+				return yield* Effect.void;
+			}
+			let [lo, hi] = span.get(f) ?? [f.lo, f.hi];
+			const target = writers.get(f);
+			for (const row of r.value) {
+				const y = factValue(row.d);
+				if (typeof y !== 'number') continue;
+				lo = Math.min(lo, y);
+				hi = Math.max(hi, y);
+				const position = at.get(idOf(row.x.value));
+				if (target !== undefined && position !== undefined && Num.between(y, { minimum: f.lo, maximum: f.hi })) target.set(position);
+			}
+			span.set(f, [lo, hi]);
+			return yield* Effect.void;
+		}), { concurrency: 'unbounded' });
+		const bits = new Map(Arr.getSomes(Function.pipe([...writers], Arr.map(([f, w]) => failed.has(f) ? Option.none() : Option.some([f, w.bits()] as const)))));
 		return { bits, span, failed };
 	});
 
-	const fameOf = Effect.fnUntraced(function*(ids: string[]): Effect.fn.Return<Brought<Map<string, number>>> {
-		const out = new Map<string, number>(), gaps: Gap[] = [];
+	const fameOf = Effect.fnUntraced(function*(ids: ReadonlyArray<string>): Effect.fn.Return<Brought<Map<string, number>>> {
+		const out = new Map<string, number>();
+		const gaps: Array<Gap> = [];
 		const groups = chunk(ids, 3000);
-		const results = yield* Effect.all(groups.map(part =>
-			client.sparql(`SELECT ?x ?n WHERE { VALUES ?x { ${wd(part)} } ?x wikibase:sitelinks ?n }`, ['x', 'n'])
-		), { mode: 'result', concurrency: 'unbounded' });
-		for (const [index, result] of results.entries()) {
-			Match.value(result).pipe(
-				Match.tag('Failure', () => { gaps.push({ what: 'fame', of: groups[index] }); }),
-				Match.tag('Success', ({ success }) => {
+		const results = yield* Effect.all(Function.pipe(groups, Arr.map((part) =>
+			client.sparql(`SELECT ?x ?n WHERE { VALUES ?x { ${wd(part)} } ?x wikibase:sitelinks ?n }`, ['x', 'n']))), { mode: 'result', concurrency: 'unbounded' });
+		for (const [group, result] of Arr.zip(groups, results)) {
+			Match.valueTags(result, {
+				Failure: () => { gaps.push({ what: 'fame', of: group }); },
+				Success: ({ success }) => {
 					for (const r of success) out.set(idOf(r.x.value), Number(r.n.value));
-				}),
-				Match.exhaustive
-			);
+				}
+			});
 		}
 		return { got: out, gaps };
 	});
@@ -288,147 +393,169 @@ export function createReader(client: Client) {
 	// Wikipedia's list articles state what they list ("is a list of" a class, P360) and its category items state what
 	// they contain ("category contains", P4224), each with qualifiers for the conditions, e.g. "Category:Films directed
 	// by Ridley Scott" contains films with director Ridley Scott. These rules are lists that people made.
-	const keptLists = Effect.fnUntraced(function*(pairs: Condition[]): Effect.fn.Return<Brought<KeptList[]>> {
-		const out = new Map<string, KeptList>(), gaps: Gap[] = [];
-		yield* Effect.all(chunk(pairs, 30).map(Effect.fnUntraced(function*(group) {
-			const found = yield* select(`SELECT ?item ?st ?kind ?q ?w ?l ?page WHERE { VALUES (?pq ?v) { ${group.map(({ p, v }) => `(pq:${p} wd:${v})`).join(' ')} } ?st ?pq ?v . { ?item p:P4224 ?st . ?st ps:P4224 ?kind } UNION { ?item p:P360 ?st . ?st ps:P360 ?kind } ?st ?qq ?w . ?q wikibase:qualifier ?qq . OPTIONAL { ?item rdfs:label ?l . FILTER(LANG(?l) = "en") } OPTIONAL { ?page schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> } } LIMIT 50000`, ['item', 'st', 'kind', 'q', 'w'], 8000, true).pipe(Effect.option);
-			if (Option.isNone(found)) { gaps.push({ what: 'rules', of: group.map(({ p, v }) => p + '=' + v) }); return; }
+	const keptLists = Effect.fnUntraced(function*(pairs: ReadonlyArray<Condition>): Effect.fn.Return<Brought<ReadonlyArray<KeptList>>> {
+		const out = new Map<string, { readonly item: string; readonly label: string; readonly url: string | null; readonly kind: string; readonly conditions: Array<Condition> }>();
+		const gaps: Array<Gap> = [];
+		yield* Effect.forEach(chunk(pairs, 30), Effect.fnUntraced(function*(group) {
+			const found = yield* select(`SELECT ?item ?st ?kind ?q ?w ?l ?page WHERE { VALUES (?pq ?v) { ${Function.pipe(group, Arr.map(({ p, v }) => `(pq:${p} wd:${v})`), Arr.join(' '))} } ?st ?pq ?v . { ?item p:P4224 ?st . ?st ps:P4224 ?kind } UNION { ?item p:P360 ?st . ?st ps:P360 ?kind } ?st ?qq ?w . ?q wikibase:qualifier ?qq . OPTIONAL { ?item rdfs:label ?l . FILTER(LANG(?l) = "en") } OPTIONAL { ?page schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> } } LIMIT 50000`, ['item', 'st', 'kind', 'q', 'w'], 8000, true).pipe(Effect.option);
+			if (Option.isNone(found)) {
+				gaps.push({ what: 'rules', of: Function.pipe(group, Arr.map(({ p, v }) => p + '=' + v)) });
+				return;
+			}
 			for (const r of found.value) {
 				const rule = out.get(r.st.value) ?? out.set(r.st.value, { item: idOf(r.item.value), label: r.l?.value ?? '', url: r.page?.value ?? null, kind: idOf(r.kind.value), conditions: [] }).get(r.st.value)!;
-				const p = idOf(r.q.value), v = itemId(r.w);
-				if (v && !rule.conditions.some((c) => c.p === p && c.v === v)) rule.conditions.push({ p, v });
+				const p = idOf(r.q.value);
+				const v = itemId(r.w);
+				if (v !== undefined && !Function.pipe(rule.conditions, Arr.some((c) => c.p === p && c.v === v))) rule.conditions.push({ p, v });
 			}
-		})), { concurrency: 'unbounded' });
-		return { got: [...out.values()].filter((r) => /^Q\d+$/.test(r.kind) && r.conditions.length), gaps };
+		}), { concurrency: 'unbounded' });
+		return { got: Function.pipe([...out.values()], Arr.filter((r) => isQ(r.kind) && r.conditions.length > 0)), gaps };
 	});
 
 	/** @param most categories with more articles are skipped */
-	const sharedCategories = Effect.fnUntraced(function*(ids: string[], most: number, titles: Map<string, string>): Effect.fn.Return<Brought<Category[]>> {
-		if (titles.size < ids.length || ids.length < 2) return { got: [], gaps: [] };
-		const per = new Map<string, Set<string>>(), gaps: Gap[] = [];
+	const sharedCategories = Effect.fnUntraced(function*(ids: ReadonlyArray<string>, most: number, titles: ReadonlyMap<string, string>): Effect.fn.Return<Brought<Array<Category>>> {
+		if (!Num.between(ids.length, { minimum: 2, maximum: titles.size })) return { got: [], gaps: [] };
+		const per = new Map<string, Set<string>>();
+		const gaps: Array<Gap> = [];
 		let next: Continue = {};
 		for (let page = 0; page < 5; page++) {
-			const j = yield* get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', prop: 'categories', clshow: '!hidden', cllimit: 'max', titles: [...titles.values()].join('|'), ...next }), decode.categories).pipe(Effect.option);
+			const j = yield* get(wikipedia({ action: 'query', format: 'json', formatversion: '2', origin: '*', prop: 'categories', clshow: '!hidden', cllimit: 'max', titles: Arr.join([...titles.values()], '|'), ...next }), decode.categories).pipe(Effect.option);
 			if (Option.isNone(j)) return { got: [], gaps: [{ what: 'categories', of: [...titles.values()] }] };
 			for (const pg of j.value.query?.pages ?? []) for (const c of pg.categories ?? []) (per.get(pg.title) ?? per.set(pg.title, new Set()).get(pg.title)!).add(c.title);
-			if (!j.value.continue) break;
+			if (j.value.continue === undefined) break;
 			next = j.value.continue;
 		}
-		const sets = [...titles.values()].map((t) => per.get(t) ?? new Set<string>());
-		const shared = [...sets[0]].filter((c) => sets.every((set) => set.has(c)) && isSetCategory(c)).sort();
+		const sets = Function.pipe([...titles.values()], Arr.map((t) => per.get(t) ?? new Set<string>()));
+		const shared = Function.pipe([...(sets[0] ?? [])], Arr.filter((c) => Function.pipe(sets, Arr.every((set) => set.has(c))) && isSetCategory(c))).sort();
 		// A category holds its own main article ("Galilean moons" in Category:Galilean moons) and often a list article
 		// ("List of moons of Jupiter"). Neither is a member of the list the category names, so both stay out.
-		const name = (title: string) => title.replace(/^Category:/, '').toLowerCase();
+		const name = (title: string) => Function.pipe(title, Str.replace(/^Category:/u, ''), Str.toLowerCase);
 		// The main article can be the singular of the category's name: "Big cat" in Category:Big cats.
-		const forms = (title: string) => { const n = name(title); return [n, n.replace(/es$/, ''), n.replace(/s$/, '')]; };
-		const member = (pageTitle: string, categoryTitle: string) => !forms(categoryTitle).includes(pageTitle.toLowerCase()) && !/^lists? of /i.test(pageTitle);
-		const out = yield* Effect.all(shared.slice(0, 8).map(Effect.fnUntraced(function*(title) {
+		const forms = (title: string) => {
+			const n = name(title);
+			return [n, Str.replace(n, /es$/u, ''), Str.replace(n, /s$/u, '')];
+		};
+		const member = (pageTitle: string, categoryTitle: string) => !forms(categoryTitle).includes(Str.toLowerCase(pageTitle)) && !/^lists? of /iu.test(pageTitle);
+		const out = yield* Effect.forEach(Arr.take(shared, 8), Effect.fnUntraced(function*(title) {
 			const members = new Set<string>();
 			const unmatched = new Set<string>();
-			let next: Continue = {};
-			for (let page = 0; page < Math.ceil(most / 500) + 1; page++) {
-				const j = yield* get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'categorymembers', gcmtitle: title, gcmnamespace: '0', gcmlimit: 'max', prop: 'pageprops', ppprop: 'wikibase_item', ...next }), decode.categoryMembers).pipe(Effect.option);
-				if (Option.isNone(j)) { gaps.push({ what: 'categories', of: [title] }); return null; }
+			const last = Math.ceil(most / 500);
+			let more: Continue = {};
+			for (let page = 0; page < last + 1; page++) {
+				const j = yield* get(wikipedia({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'categorymembers', gcmtitle: title, gcmnamespace: '0', gcmlimit: 'max', prop: 'pageprops', ppprop: 'wikibase_item', ...more }), decode.categoryMembers).pipe(Effect.option);
+				if (Option.isNone(j)) {
+					gaps.push({ what: 'categories', of: [title] });
+					return null;
+				}
 				for (const pg of j.value.query?.pages ?? []) {
 					if (!member(pg.title, title)) continue;
 					const id = pg.pageprops?.wikibase_item;
-					if (id && /^Q\d+$/.test(id)) members.add(id);
+					if (id !== undefined && isQ(id)) members.add(id);
 					else unmatched.add(pg.title);
 				}
-				if (!j.value.continue) break;
-				if (members.size > most || page === Math.ceil(most / 500)) return null;
-				next = j.value.continue;
+				if (j.value.continue === undefined) break;
+				if (members.size > most || page === last) return null;
+				more = j.value.continue;
 			}
-			if (members.size > most || !ids.every((id) => members.has(id))) return null;
-			return { title, url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(title.replace(/ /g, '_')), members: [...members].sort(), unmatched: unmatched.size };
-		})), { concurrency: 'unbounded' });
-		return { got: out.filter(x => x !== null).sort((a, b) => a.members.length - b.members.length).slice(0, 4), gaps };
+			if (members.size > most || !Function.pipe(ids, Arr.every((id) => members.has(id)))) return null;
+			return { title, url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(Str.replaceAll(title, ' ', '_')), members: [...members].sort(), unmatched: unmatched.size };
+		}), { concurrency: 'unbounded' });
+		return { got: Arr.take(Function.pipe(out, Arr.filter((x) => x !== null)).sort((a, b) => a.members.length - b.members.length), 4), gaps };
 	});
 
 	// English Wikipedia's prefix search ranks by how much people read each article, so it answers which "Alien" a person
 	// most likely means. Wikidata's own search fills in things with no English article. Disambiguation pages are left out.
-	const searchNames = Effect.fnUntraced(function*(text: string, limit = 8, withWikipedia = true): Effect.fn.Return<Hit[], Failure> {
-		const get = client.search;
+	const searchNames = Effect.fnUntraced(function*(text: string, limit: number = 8, withWikipedia: boolean = true): Effect.fn.Return<Array<Hit>, Failure> {
+		const find = client.search;
 		// Both services are asked. When either cannot answer, the search fails, so a partial list never passes for a complete one.
 		const [wiki, data] = yield* Effect.all([
-			!withWikipedia ? Effect.succeed(undefined) : get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'prefixsearch', gpssearch: text, gpslimit: String(limit), redirects: '1', prop: 'pageprops', ppprop: 'wikibase_item|disambiguation' }), decode.pageSearch),
+			withWikipedia ? find(wikipedia({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'prefixsearch', gpssearch: text, gpslimit: String(limit), redirects: '1', prop: 'pageprops', ppprop: 'wikibase_item|disambiguation' }), decode.pageSearch) : Effect.undefined,
 			api({ action: 'wbsearchentities', search: text, language: 'en', uselang: 'en', type: 'item', limit: String(limit) }, decode.entitySearch),
 		], { concurrency: 'unbounded' });
-		const out: Hit[] = [];
+		const out: Array<Hit> = [];
 		const pages = [...(wiki?.query?.pages ?? [])].sort((a, b) => a.index - b.index);
 		// When the exact name is a disambiguation page, as "Io" and "Mercury" are, prefix search ranks only by reading
 		// and leaves out the meanings named exactly that: "Io" brings iOS and Iowa but not the moon. Full-text search
 		// ranks "Io (moon)" and "Io (mythology)" near the top, so those meanings lead the list.
-		const bare = (title: string) => title.replace(/\s*\([^)]*\)$/, '').trim().toLowerCase();
-		const wanted = text.trim().toLowerCase();
-		if (withWikipedia && pages.some((page) => page.pageprops?.disambiguation !== undefined && page.title.toLowerCase() === wanted)) {
-			const found = yield* get(WIKIPEDIA_API + '?' + new URLSearchParams({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'search', gsrsearch: text, gsrlimit: String(limit), redirects: '1', prop: 'pageprops', ppprop: 'wikibase_item|disambiguation' }), decode.pageSearch);
-			const meanings = [...(found.query?.pages ?? [])].sort((a, b) => a.index - b.index).filter((page) => bare(page.title) === wanted);
+		const bare = (title: string) => Function.pipe(title, Str.replace(/\s*\([^)]*\)$/u, ''), Str.trim, Str.toLowerCase);
+		const wanted = Function.pipe(text, Str.trim, Str.toLowerCase);
+		if (withWikipedia && Function.pipe(pages, Arr.some((page) => page.pageprops?.disambiguation !== undefined && Str.toLowerCase(page.title) === wanted))) {
+			const found = yield* find(wikipedia({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'search', gsrsearch: text, gsrlimit: String(limit), redirects: '1', prop: 'pageprops', ppprop: 'wikibase_item|disambiguation' }), decode.pageSearch);
+			const meanings = Function.pipe([...(found.query?.pages ?? [])].sort((a, b) => a.index - b.index), Arr.filter((page) => bare(page.title) === wanted));
 			pages.unshift(...meanings);
 		}
 		const entities = data.search;
-		const descriptions = new Map(entities.map(s => [s.id, (s.description ?? s.display?.description?.value ?? '').trim()]));
+		const descriptions = new Map(Function.pipe(entities, Arr.map((s) => [s.id, Str.trim(s.description ?? s.display?.description?.value ?? '')] as const)));
 		for (const page of pages) {
 			const id = page.pageprops?.wikibase_item;
-			if (!isItem(id) || page.pageprops?.disambiguation !== undefined || out.some((x) => x.id === id)) continue;
+			if (!isItem(id) || page.pageprops?.disambiguation !== undefined || Function.pipe(out, Arr.some((x) => x.id === id))) continue;
 			out.push({ id, label: page.title, description: descriptions.get(id) ?? '' });
 		}
 		for (const s of entities) {
 			const description = descriptions.get(s.id) ?? '';
-			if (!isItem(s.id) || out.some((x) => x.id === s.id) || /disambiguation page/i.test(description)) continue;
+			if (!isItem(s.id) || Function.pipe(out, Arr.some((x) => x.id === s.id)) || /disambiguation page/iu.test(description)) continue;
 			out.push({ id: s.id, label: s.label ?? s.display?.label?.value ?? s.id, description });
 		}
-		return out.slice(0, limit + 2);
+		return Arr.take(out, limit + 2);
 	});
 
 	const direct = (v: string) => `STRSTARTS(STR(${v}), "${DIRECT}")`;
-	const shapes: Record<Path['shape'], Shape> = {
+	const shapes: Readonly<Record<Path['shape'], Shape>> = {
 		out: { find: (es, vs) => `SELECT ?e ?p ?v WHERE { VALUES ?e { ${es} } VALUES ?v { ${vs} } ?e ?p ?v . FILTER(${direct('?p')}) }`, hop: (k, x, v) => `${x} wdt:${k[0]} ${v} .`, steps: 1, back: 0 },
 		in: { find: (es, vs) => `SELECT ?e ?p ?v WHERE { VALUES ?e { ${es} } VALUES ?v { ${vs} } ?v ?p ?e . FILTER(${direct('?p')}) }`, hop: (k, x, v) => `${v} wdt:${k[0]} ${x} .`, steps: 1, back: 1 },
-		out2: { find: (es, vs) => `SELECT ?e ?p ?q ?v WHERE { VALUES ?e { ${es} } VALUES ?v { ${vs} } ?e ?p ?m . ?m ?q ?v . FILTER(${direct('?p')} && ${direct('?q')}) }`, hop: (k, x, v) => `${x} wdt:${k[0]}/wdt:${k[1]} ${v} .`, steps: 2, back: 0 },
+		out2: { find: (es, vs) => `SELECT ?e ?p ?q ?v WHERE { VALUES ?e { ${es} } VALUES ?v { ${vs} } ?e ?p ?m . ?m ?q ?v . FILTER(${direct('?p')} && ${direct('?q')}) }`, hop: (k, x, v) => `${x} wdt:${k[0]}/wdt:${String(k[1])} ${v} .`, steps: 2, back: 0 },
 		year: { find: (es, ys) => `SELECT ?e ?p ?v WHERE { VALUES ?e { ${es} } ?e ?p ?d . FILTER(${direct('?p')} && DATATYPE(?d) = <http://www.w3.org/2001/XMLSchema#dateTime>) BIND(YEAR(?d) AS ?v) FILTER(?v IN (${ys})) }`, hop: (k, x, v) => `${x} wdt:${k[0]} ${v}date . BIND(YEAR(${v}date) AS ${v})`, steps: 1, back: 0 },
 	};
 	const hop = (path: Path, x = '?x', v = '?v'): string => shapes[path.shape].hop(path.key, x, v);
+	const use = (c: Candidate) => Option.getOrElse(Rec.get(STATIC_WEIGHTS, Arr.lastNonEmpty(c.key)), () => 0);
+	const age = (c: Candidate) => Function.pipe(c.key, Arr.reduce(0, (sum, p) => sum + Number(Str.slice(p, 1))));
 
 	/**
 	 * For each typed column, the paths that hold in every row that has a cell there, cheapest first. A path costs the
 	 * naming of each step among the properties the rows have, one more bit for a backward step, and log2 of the number
 	 * of values the path gives in each row.
 	 */
-	const columns = Effect.fnUntraced(function*(rows_: TypedRow[]): Effect.fn.Return<Column[], Failure> {
-		const width = Math.max(0, ...rows_.map((r) => r.cells.length)); if (!width) return [];
-		const words = yield* select(`SELECT (COUNT(DISTINCT ?p) AS ?n) WHERE { VALUES ?e { ${wd(rows_.map((r) => r.id))} } ?e ?p ?o . FILTER(STRSTARTS(STR(?p), "${DIRECT}")) }`, ['n']);
+	const columns = Effect.fnUntraced(function*(rows: ReadonlyArray<TypedRow>): Effect.fn.Return<Array<Column>, Failure> {
+		const width = Function.pipe(rows, Arr.reduce(0, (most, r) => Math.max(most, r.cells.length)));
+		if (width === 0) return [];
+		const words = yield* select(`SELECT (COUNT(DISTINCT ?p) AS ?n) WHERE { VALUES ?e { ${wd(Function.pipe(rows, Arr.map((r) => r.id)))} } ?e ?p ?o . FILTER(STRSTARTS(STR(?p), "${DIRECT}")) }`, ['n']);
 		const vocabulary = Number(words[0]?.n.value ?? 100);
-		return yield* Effect.all(Array.from({ length: width }, Effect.fnUntraced(function*(_, j): Effect.fn.Return<Column, Failure> {
-			const filled = rows_.filter((r) => r.cells[j]); if (!filled.length) return { kind: null, candidates: [], constant: null };
-			const kind = filled[0].cells[j]!.kind, same = filled.filter((r) => r.cells[j]!.kind === kind), matches: Path[] = [];
-			const values = same.map((r) => {
+		return yield* Effect.forEach(Arr.range(0, width - 1), Effect.fnUntraced(function*(j): Effect.fn.Return<Column, Failure> {
+			const filled = Function.pipe(rows, Arr.flatMap((r) => {
 				const cell = r.cells[j];
-				if (!cell) throw new Error('Missing typed cell');
-				return cell.kind === 'item' ? cell.id : String(cell.year);
-			});
-			const wanted = new Set(same.map((r, i) => r.id + ' ' + values[i])), distinct = [...new Set(values)];
-			const es = wd(same.map((r) => r.id)), vs = kind === 'item' ? wd(distinct) : distinct.join(', ');
-			const paths: Path['shape'][] = kind === 'item' ? ['out', 'in', 'out2'] : ['year'];
-			yield* Effect.all(paths.map(Effect.fnUntraced(function*(shape) {
-				const seen = new Map<string, { key: string[]; rows: Set<string> }>();
-				for (const r of yield* select(shapes[shape].find(es, vs), ['e', 'p', 'v'], 20000)) {
+				return cell === undefined || cell === null ? [] : [{ id: r.id, cell }];
+			}));
+			const [first] = filled;
+			if (first === undefined) return { kind: null, candidates: [], constant: null };
+			const kind = first.cell.kind;
+			const same = Function.pipe(filled, Arr.filter((r) => r.cell.kind === kind), Arr.map(({ id, cell }) => ({ id, value: cell.kind === 'item' ? cell.id : String(cell.year) })));
+			const values = Function.pipe(same, Arr.map((r) => r.value));
+			const matches: Array<Path> = [];
+			const wanted = new Set(Function.pipe(same, Arr.map((r) => r.id + ' ' + r.value)));
+			const distinct = [...new Set(values)];
+			const es = wd(Function.pipe(same, Arr.map((r) => r.id)));
+			const vs = kind === 'item' ? wd(distinct) : Arr.join(distinct, ', ');
+			const paths: Array<Path['shape']> = kind === 'item' ? ['out', 'in', 'out2'] : ['year'];
+			yield* Effect.forEach(paths, Effect.fnUntraced(function*(shape) {
+				const seen = new Map<string, { key: Arr.NonEmptyReadonlyArray<string>; rows: Set<string> }>();
+				const found = yield* select(shapes[shape].find(es, vs), ['e', 'p', 'v'], 20000);
+				for (const r of found) {
 					if ((kind === 'item') !== (r.v.type === 'uri') || !wanted.has(idOf(r.e.value) + ' ' + idOf(r.v.value))) continue;
-					const key = [r.p.value, r.q?.value].filter((k): k is string => !!k).map(x => idOf(x)), k = key.join('/'); (seen.get(k) ?? seen.set(k, { key, rows: new Set() }).get(k)!).rows.add(idOf(r.e.value));
+					const key: Arr.NonEmptyReadonlyArray<string> = r.q === undefined ? [idOf(r.p.value)] : [idOf(r.p.value), idOf(r.q.value)];
+					const k = Arr.join(key, '/');
+					(seen.get(k) ?? seen.set(k, { key, rows: new Set() }).get(k)!).rows.add(idOf(r.e.value));
 				}
 				for (const { key, rows: held } of seen.values()) if (held.size === same.length) matches.push({ shape, key });
-			})), { concurrency: 'unbounded' });
-			const candidates = yield* Effect.all(matches.map(Effect.fnUntraced(function*(c) {
-				const fan = yield* select(`SELECT ?x (COUNT(DISTINCT ?v) AS ?n) WHERE { VALUES ?x { ${wd(same.map((r) => r.id))} } ${hop(c)} } GROUP BY ?x`, ['n'], 20000);
-				const bits = shapes[c.shape].steps * Math.log2(Math.max(2, vocabulary)) + shapes[c.shape].back + fan.reduce((sum, r) => sum + Math.log2(Math.max(1, Number(r.n.value))), 0);
+			}), { concurrency: 'unbounded' });
+			const candidates = yield* Effect.forEach(matches, Effect.fnUntraced(function*(c) {
+				const fan = yield* select(`SELECT ?x (COUNT(DISTINCT ?v) AS ?n) WHERE { VALUES ?x { ${wd(Function.pipe(same, Arr.map((r) => r.id)))} } ${hop(c)} } GROUP BY ?x`, ['n'], 20000);
+				const bits = shapes[c.shape].steps * Math.log2(Math.max(2, vocabulary)) + shapes[c.shape].back + Function.pipe(fan, Arr.reduce(0, (sum, r) => sum + Math.log2(Math.max(1, Number(r.n.value)))));
 				return { ...c, bits };
-			})), { concurrency: 'unbounded' });
-			const use = (c: Candidate) => STATIC_WEIGHTS[c.key[c.key.length - 1]] ?? 0;
-			const age = (c: Candidate) => c.key.reduce((sum, p) => sum + Number(p.slice(1)), 0);
-			candidates.sort((a, b) => a.bits - b.bits || use(b) - use(a) || age(a) - age(b) || order(a.key.join('/'), b.key.join('/')));
-			const constant = kind === 'item' && same.length > 1 && distinct.length === 1 ? distinct[0] : null;
+			}), { concurrency: 'unbounded' });
+			candidates.sort((a, b) => a.bits - b.bits || use(b) - use(a) || age(a) - age(b) || order(Arr.join(a.key, '/'), Arr.join(b.key, '/')));
+			const constant = kind === 'item' && same.length > 1 && distinct.length === 1 ? distinct[0] ?? null : null;
 			return { kind, candidates, constant };
-		})), { concurrency: 'unbounded' });
+		}), { concurrency: 'unbounded' });
 	});
 
 	/**
@@ -436,31 +563,40 @@ export function createReader(client: Client) {
 	 * can link to its source. A thing with no value has no cells. When a part cannot be read, the fill fails, so an
 	 * outage is told as one and never shown as a blank cell.
 	 */
-	const fill = Effect.fnUntraced(function*(ids: string[], path: Path): Effect.fn.Return<Map<string, Filled[]>, Failure> {
-		const out = new Map<string, Filled[]>();
+	const fill = Effect.fnUntraced(function*(ids: ReadonlyArray<string>, path: Path): Effect.fn.Return<Map<string, Array<Filled>>, Failure> {
+		const out = new Map<string, Array<Filled>>();
+		const property = Arr.lastNonEmpty(path.key);
 		const holderOf = (x: string, v: string, m: string) => (path.shape === 'in' ? v : path.shape === 'out2' ? m : x);
-		const query = path.shape === 'out2'
-			? (part: string[]) => `SELECT ?x ?v ?m WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${path.key[0]} ?m . ?m wdt:${path.key[1]} ?v . }`
-			: (part: string[]) => `SELECT ?x ?v WHERE { VALUES ?x { ${wd(part)} } ${hop(path)} }`;
-		yield* Effect.all(chunk([...new Set(ids)].sort(), 400).map(Effect.fnUntraced(function*(part) {
-			const read = path.shape === 'out2' ? select(query(part), ['x', 'v', 'm'], 20000) : select(query(part), ['x', 'v'], 20000);
-			const found = yield* read;
+		const read = (part: ReadonlyArray<string>) => path.shape === 'out2'
+			? select(`SELECT ?x ?v ?m WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${path.key[0]} ?m . ?m wdt:${String(path.key[1])} ?v . }`, ['x', 'v', 'm'], 20000)
+			: select(`SELECT ?x ?v WHERE { VALUES ?x { ${wd(part)} } ${hop(path)} }`, ['x', 'v'], 20000);
+		yield* Effect.forEach(chunk([...new Set(ids)].sort(), 400), Effect.fnUntraced(function*(part) {
+			const found = yield* read(part);
 			for (const id of part) out.set(id, []);
 			for (const r of found) {
-				const id = idOf(r.x.value), item = itemId(r.v), v = item ?? r.v.value;
+				const id = idOf(r.x.value);
+				const item = itemId(r.v);
+				const v = item ?? r.v.value;
+				const isItemValue = item !== undefined;
 				const list = out.get(id) ?? out.set(id, []).get(id)!;
-				if (!list.some((c) => c.value === v && c.item === !!item)) list.push({ value: v, item: !!item, holder: holderOf(id, v, r.m ? idOf(r.m.value) : id), property: path.key[path.key.length - 1] });
+				if (!Function.pipe(list, Arr.some((c) => c.value === v && c.item === isItemValue))) list.push({ value: v, item: isItemValue, holder: holderOf(id, v, r.m === undefined ? id : idOf(r.m.value)), property });
 			}
-		})), { concurrency: 'unbounded' });
+		}), { concurrency: 'unbounded' });
 		return out;
 	});
 
 	/** How many of the things have each property, without the properties that describe Wikidata's record and not the thing. */
-	const commonProperties = Effect.fnUntraced(function*(ids: string[]): Effect.fn.Return<Common[], Failure> {
-		if (!ids.length) return [];
-		const found = yield* select(`SELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { ${wd(ids)} } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (${Object.keys(DETAIL_KINDS).map((name) => 'wikibase:' + name).join(', ')})) } GROUP BY ?p ?type HAVING (SUM(IF(isIRI(?v) && ?x = ?v, 0, 1)) > 0)`, ['p', 'type', 'n'], 15000);
-		const kinds: Record<string, DetailKind | undefined> = DETAIL_KINDS;
-		return found.flatMap((r) => { const p = idOf(r.p.value), kind = kinds[r.type.value.slice(r.type.value.lastIndexOf('#') + 1)]; return kind && !record.has(p) ? [{ p, n: Number(r.n.value), kind }] : []; });
+	const commonProperties = Effect.fnUntraced(function*(ids: ReadonlyArray<string>): Effect.fn.Return<Array<Common>, Failure> {
+		if (ids.length === 0) return [];
+		const types = Function.pipe(Rec.keys(DETAIL_KINDS), Arr.map((name) => 'wikibase:' + name), Arr.join(', '));
+		const found = yield* select(`SELECT ?p ?type (COUNT(DISTINCT ?x) AS ?n) WHERE { VALUES ?x { ${wd(ids)} } ?x ?d ?v . ?p wikibase:directClaim ?d . ?p wikibase:propertyType ?type . FILTER(?type IN (${types})) } GROUP BY ?p ?type HAVING (SUM(IF(isIRI(?v) && ?x = ?v, 0, 1)) > 0)`, ['p', 'type', 'n'], 15000);
+		const kinds: Readonly<Record<string, DetailKind>> = DETAIL_KINDS;
+		return Function.pipe(found, Arr.flatMap((r) => {
+			const p = idOf(r.p.value);
+			return Function.pipe(Rec.get(kinds, afterLast(r.type.value, '#')),
+				Option.filter(() => !RECORD.has(p)),
+				Option.match({ onNone: () => [], onSome: (kind) => [{ p, n: Number(r.n.value), kind }] }));
+		}));
 	});
 
 	return { things, looks, test, fameOf, keptLists, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, commonProperties };

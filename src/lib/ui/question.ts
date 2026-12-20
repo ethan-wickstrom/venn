@@ -3,43 +3,46 @@ import type { Machine } from '#lib/machine.ts';
 import type { Answer, Question } from '#lib/contract.ts';
 
 export interface Timing {
-	questionIn: number; // ms after an answer before the next question may arrive
-	working: number; // ms after an answer before a line says what the engine is doing
+	/** ms after an answer before the next question may arrive */
+	readonly questionIn: number;
+	/** ms after an answer before a line says what the engine is doing */
+	readonly working: number;
 }
 
 /** `pressed` dims the pressed button until the next question arrives. */
 export type Card =
-	| { _tag: 'empty' }
-	| { _tag: 'open'; question: Question; pressed: number | null }
-	| { _tag: 'answered'; question: Question; pressed: number | null; working: boolean; late: number };
+	| { readonly _tag: 'empty' }
+	| { readonly _tag: 'open'; readonly question: Question; readonly pressed: number | null }
+	| { readonly _tag: 'answered'; readonly question: Question; readonly pressed: number | null; readonly working: boolean; readonly late: number };
 
 export interface State {
-	card: Card;
-	answeredAt: number;
-	next: { question: Question | null; ticket: number } | null; // arrives when its swap timer is due
-	tickets: number;
+	readonly card: Card;
+	readonly answeredAt: number;
+	/** arrives when its swap timer is due */
+	readonly next: { readonly question: Question | null; readonly ticket: number } | null;
+	readonly tickets: number;
 }
 
 type Timer = 'swap' | 'late';
 
 export type Event =
-	| { _tag: 'changed'; question: Question | null; now: number; smooth: boolean }
-	| { _tag: 'pressed'; index: number; current: Question | null; pending: boolean }
-	| { _tag: 'answered'; value: Answer; now: number }
-	| { _tag: 'due'; timer: Timer; ticket: number; pending: boolean };
+	| { readonly _tag: 'changed'; readonly question: Question | null; readonly now: number; readonly smooth: boolean }
+	| { readonly _tag: 'pressed'; readonly index: number; readonly current: Question | null; readonly pending: boolean }
+	| { readonly _tag: 'answered'; readonly value: Answer; readonly now: number }
+	| { readonly _tag: 'due'; readonly timer: Timer; readonly ticket: number; readonly pending: boolean };
 
 export type Effect =
-	| { _tag: 'wait'; timer: Timer; ms: number; ticket: number }
-	| { _tag: 'revealed'; question: Question | null }
-	| { _tag: 'choose'; index: number }
-	| { _tag: 'answer'; question: Question; value: Answer };
+	| { readonly _tag: 'wait'; readonly timer: Timer; readonly ms: number; readonly ticket: number }
+	| { readonly _tag: 'revealed'; readonly question: Question | null }
+	| { readonly _tag: 'choose'; readonly index: number }
+	| { readonly _tag: 'answer'; readonly question: Question; readonly value: Answer };
 
-type Step = [State, Effect[]];
+type Step = [State, Array<Effect>];
 
 const shownOf = (card: Card): Question | null => (card._tag === 'empty' ? null : card.question);
 
 const reveal = (state: State, question: Question | null): Step => [
-	{ ...state, card: question ? { _tag: 'open', question, pressed: null } : { _tag: 'empty' }, next: null },
+	{ ...state, card: question === null ? { _tag: 'empty' } : { _tag: 'open', question, pressed: null }, next: null },
 	[{ _tag: 'revealed', question }]
 ];
 

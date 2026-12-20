@@ -2,6 +2,20 @@
 	"extends": "$app/tsconfig",
 	"compilerOptions": {
 		"strict": true,
+		"exactOptionalPropertyTypes": true,
+		"noUncheckedIndexedAccess": true,
+		"noPropertyAccessFromIndexSignature": true,
+		"noImplicitOverride": true,
+		"noImplicitReturns": true,
+		"noFallthroughCasesInSwitch": true,
+		"noUnusedLocals": true,
+		"noUnusedParameters": true,
+		"allowUnusedLabels": false,
+		"allowUnreachableCode": false,
+		"verbatimModuleSyntax": true,
+		"erasableSyntaxOnly": true,
+		"moduleDetection": "force",
+		"noErrorTruncation": true,
 		"types": ["$app/types", "node"],
 		"plugins": [
 			{
@@ -13,9 +27,13 @@
 					"@effect/platform-browser",
 					"effect/http",
 					"effect/FileSystem",
+					"effect/Path",
 					"effect/PlatformError",
+					"effect/process",
+					"effect/socket",
 					"effect/testing"
-				]
+				],
+				"namespaceImportPackages": ["effect", "@effect/*"]
 			}
 		]
 	},

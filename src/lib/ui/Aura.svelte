@@ -19,7 +19,7 @@
 	let target = 0;
 	let frame = 0;
 
-	const uniforms = (colors: Rgb[]) => ({
+	const uniforms = (colors: Array<Rgb>) => ({
 		u_colors: colors.map((color) => [...color, 1]),
 		u_colorsCount: colors.length,
 		u_distortion: TUNE.field.distortion,
@@ -45,6 +45,7 @@
 				mount = new ShaderMount(host, meshGradientFragmentShader, uniforms(resting()), undefined, 0, 2400, 1, 1920 * 1080);
 				steer();
 				requestAnimationFrame(() => (ready = true));
+				return null;
 			})
 			.catch(() => {
 				mount = null;

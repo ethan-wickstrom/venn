@@ -14,9 +14,9 @@ export type Event<Key, Id, Ask> =
 
 export type Effect<Key, Ask> = { _tag: 'ask'; list: Key; ask: Ask } | { _tag: 'cancel' };
 
-function step<Key, Id, Ask>(state: State<Key, Id>, event: Event<Key, Id, Ask>): [State<Key, Id>, Effect<Key, Ask>[]] {
+function step<Key, Id, Ask>(state: Readonly<State<Key, Id>>, event: Readonly<Event<Key, Id, Ask>>): [State<Key, Id>, Array<Effect<Key, Ask>>] {
 	return Match.value(event).pipe(
-		Match.withReturnType<[State<Key, Id>, Effect<Key, Ask>[]]>(),
+		Match.withReturnType<[State<Key, Id>, Array<Effect<Key, Ask>>]>(),
 		Match.tag('pointed', (event) => [{ _tag: 'asking', list: event.list, size: event.size }, [{ _tag: 'cancel' }, { _tag: 'ask', list: event.list, ask: event.ask }]]),
 		Match.tag('previewed', (event) => [state._tag === 'asking' && state.list === event.list ? { ...state, _tag: 'shown', ids: event.ids } : state, []]),
 		Match.tag('left', () => state._tag === 'away' ? [state, []] : [{ _tag: 'away' }, [{ _tag: 'cancel' }]]),

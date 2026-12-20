@@ -1,5 +1,8 @@
+import * as Arr from 'effect/Array';
 import * as Effect from 'effect/Effect';
 import * as Fiber from 'effect/Fiber';
+import * as Function from 'effect/Function';
+import * as Option from 'effect/Option';
 import type * as Scope from 'effect/Scope';
 
 /**
@@ -8,24 +11,24 @@ import type * as Scope from 'effect/Scope';
  * it. A key its read brings no value for is not kept, so the next load reads it again. A read that fails keeps
  * nothing, and every load waiting on it fails with it.
  */
-export interface Cache<K, V extends {}, E = never> {
+export interface Cache<K, V, E = never> {
 	get(key: K): V | undefined;
-	load(keys: readonly K[], read: (missing: K[]) => Effect.Effect<(key: K) => V | undefined, E>): Effect.Effect<void, E>;
+	load(keys: ReadonlyArray<K>, read: (missing: ReadonlyArray<K>) => Effect.Effect<(key: K) => V | undefined, E>): Effect.Effect<void, E>;
 }
 
 /** A cache to read from and not to fill. */
-export type Reads<K, V extends {}> = Pick<Cache<K, V>, 'get'>;
+export type Reads<K, V> = Pick<Cache<K, V>, 'get'>;
 
-export function cache<K, V extends {}, E = never>(owner: Scope.Scope): Cache<K, V, E> {
+export function cache<K, V, E = never>(owner: Scope.Scope): Cache<K, V, E> {
 	const values = new Map<K, V>();
 	const reads = new Map<K, Fiber.Fiber<void, E>>();
 	return {
 		get: (key) => values.get(key),
-		load: Effect.fnUntraced(function*(keys: readonly K[], read: (missing: K[]) => Effect.Effect<(key: K) => V | undefined, E>) {
+		load: Effect.fnUntraced(function*(keys: ReadonlyArray<K>, read: (missing: ReadonlyArray<K>) => Effect.Effect<(key: K) => V | undefined, E>) {
 			const wanted = [...new Set(keys)];
-			const missing = wanted.filter((key) => !values.has(key) && !reads.has(key));
-			const pending = new Set(wanted.map(key => reads.get(key)));
-			if (missing.length) {
+			const missing = Arr.filter(wanted, (key) => !values.has(key) && !reads.has(key));
+			const pending = new Set(Arr.getSomes(Function.pipe(wanted, Arr.map((key) => Option.fromUndefinedOr(reads.get(key))))));
+			if (missing.length > 0) {
 				const arriving = yield* Effect.forkIn(Effect.map(read(missing), (valueOf) => {
 					for (const key of missing) {
 						const value = valueOf(key);
@@ -38,7 +41,7 @@ export function cache<K, V extends {}, E = never>(owner: Scope.Scope): Cache<K, 
 					for (const key of missing) reads.delete(key);
 				});
 			}
-			for (const fiber of pending) if (fiber) yield* Fiber.join(fiber);
+			for (const fiber of pending) yield* Fiber.join(fiber);
 		}),
 	};
 }

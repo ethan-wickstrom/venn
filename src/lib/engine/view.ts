@@ -1,87 +1,114 @@
-import { isItem } from '../contract.ts';
+import * as Arr from 'effect/Array';
+import * as Option from 'effect/Option';
+import * as Result from 'effect/Result';
+import * as Str from 'effect/String';
+import { isItem, type Cell, type Change, type Column, type Command, type ItemId, type List, type Outcome, type PropertyId, type Question, type Row, type Suggestion, type Table, type Thing, type View, type Zone } from '../contract.ts';
 import { membershipText } from '../words.ts';
-import { WDQS } from './wdqs.ts';
-import { getBit } from './bits.ts';
-import { INSTANCE_OF, keyOf, wd, where } from './facts.ts';
-import { difference, DOUBT, SURE, tableOf } from './decide.ts';
-import { factText, keptTitle, lowerFirst, predicateText, titleOf as fallbackTitle } from './words.ts';
-import { STATIC_WEIGHTS } from './weights.ts';
-import { RATING_PROPS } from './static.ts';
-import type { Cell, Change, Column, Command, ItemId, List, Outcome, PropertyId, Question, Row, Suggestion, Table, Thing, View, Zone } from '../contract.ts';
-import type { Bits } from './bits.ts';
+import { getBit, sizeOf, subset } from './bits.ts';
 import type { Reads } from './cache.ts';
-import type { Ahead, Decision, FullDecision } from './decide.ts';
-import type { Fact, ItemFact, Known } from './facts.ts';
+import { difference, DOUBT, SURE, tableOf, type Ahead, type Decision, type FullDecision } from './decide.ts';
+import { INSTANCE_OF, keyOf, wd, where, type Fact, type ItemFact, type Known } from './facts.ts';
 import type { Folded } from './fold.ts';
-import type { ListDef, ProvisionalList, Space } from './space.ts';
+import type { ListDef, Space } from './space.ts';
+import { RATING_PROPS } from './static.ts';
+import { WDQS } from './wdqs.ts';
+import { STATIC_WEIGHTS } from './weights.ts';
 import type { Common, DetailKind, Filled, Hit, Look, Path } from './wikidata.ts';
-import type { Name, TheData } from './words.ts';
+import { factText, keptTitle, lowerFirst, predicateText, titleOf as fallbackTitle, type Name, type TheData } from './words.ts';
 
 /** A list's title and the phrase a sentence uses. `natural` marks the name of a group named for its members. */
-export interface Title { title: string; phrase: string; natural?: boolean }
+export interface Title { readonly title: string; readonly phrase: string; readonly natural?: boolean }
 /**
  * The page's way to word a list: its class, its other facts, its size, and the names of every id in them. When it
- * cannot word the list it returns an Error, which has no title, or throws; the engine then uses its own wording.
+ * cannot word the list it returns an Err Result; the engine then uses its own wording.
  */
-export type TitleOf = (list: { cls: string | null; facts: { property: string; value: string }[]; size: number }, labels: Map<string, string>) => Title | (Error & { title?: undefined });
+export type TitleOf = (
+	list: { readonly cls: string | null; readonly facts: ReadonlyArray<{ readonly property: string; readonly value: string }>; readonly size: number },
+	labels: ReadonlyMap<string, string>
+) => Result.Result<Title, { readonly message: string }>;
 
 /** The label and description of each thing and property that has been looked up. */
 export type Looks = Reads<string, Look>;
-export type Offered = Common & { p: PropertyId };
+export type Offered = Common & { readonly p: PropertyId };
 
 /** What the session has read so far. A View is built from it and changes none of it. */
 export interface Loaded {
-	looks: Looks;
+	readonly looks: Looks;
 	/** By column, then by thing. */
-	cells: Reads<string, Reads<string, Filled[]>>;
+	readonly cells: Reads<string, Reads<string, ReadonlyArray<Filled>>>;
 	/** The columns a person could add, by list. */
-	offered: Reads<string, Offered[]>;
+	readonly offered: Reads<string, ReadonlyArray<Offered>>;
 	/** The path each typed column stands for, by the named things and what was typed beside them. */
-	typed: Reads<string, (Path | null)[]>;
+	readonly typed: Reads<string, ReadonlyArray<Path | null>>;
 }
 
 /** The page's own wording, when it gave any. */
-export interface Wording { titleOf: TitleOf | null; theData: TheData | null }
+export interface Wording { readonly titleOf: TitleOf | null; readonly theData: TheData | null }
 
-type Titled = Pick<ListDef, 'kept' | 'facts' | 'kind' | 'size'>;
-interface ShownRow { id: string; zone: Zone; exception?: 'added' | 'dropped' }
-interface ColumnPath { key: string; path: Path; from: 'typed' | 'offered' }
+/** What a list's title is worded from. */
+interface Titled {
+	readonly kept: { readonly label: string } | null;
+	readonly facts: ReadonlyArray<Fact>;
+	readonly kind: Fact | null;
+	readonly size: number;
+}
+interface ShownRow { readonly id: string; readonly zone: Zone; readonly exception?: 'added' | 'dropped' }
+/** A column the table shows: a detail typed beside the named things, `at` its place among them, or an added column. */
+type ColumnPath =
+	| { readonly key: string; readonly path: Path; readonly from: 'typed'; readonly at: number }
+	| { readonly key: string; readonly path: Path; readonly from: 'offered' };
 type Natural = ((f: Fact) => number) | null;
 
-const isProperty = (id: string): id is PropertyId => /^P\d+$/.test(id);
+const isProperty = (id: string): id is PropertyId => /^P\d+$/u.test(id);
 
-const MOST_ROWS = 300; // rows a View carries; the rest are counted in `more`
+/** Rows a View carries; the rest are counted in `more`. */
+const MOST_ROWS = 300;
 const SHOWN_LISTS = 6;
 const SHOWN_FACTS = 12;
 
 /** A read the table waits for. The session carries it out. */
 export type Need =
-	| { _tag: 'typed'; key: string; rows: { id: ItemId; texts: string[] }[] }
-	| { _tag: 'cells'; key: string; path: Path; ids: string[] }
-	| { _tag: 'offered'; list: string; sample: string[]; defining: string[] }
-	| { _tag: 'looks'; ids: string[] };
+	| { readonly _tag: 'typed'; readonly key: string; readonly rows: ReadonlyArray<{ readonly id: ItemId; readonly texts: ReadonlyArray<string> }> }
+	| { readonly _tag: 'cells'; readonly key: string; readonly path: Path; readonly ids: ReadonlyArray<string> }
+	| { readonly _tag: 'offered'; readonly list: string; readonly sample: ReadonlyArray<string>; readonly defining: ReadonlyArray<string> }
+	| { readonly _tag: 'looks'; readonly ids: ReadonlyArray<string> };
 
 const propertyUrl = (item: string, property: string) => `https://www.wikidata.org/wiki/${item}#${property}`;
 
 /** A thing or property whose look has not been read goes by its id. */
-const namer = (looks: Looks): Name => (id) => (looks.get(id) ? looks.get(id)!.label || (/^P\d+$/.test(id) ? 'property' : 'unnamed thing') : id);
+const namer = (looks: Looks): Name => (id) => {
+	const look = looks.get(id);
+	if (look === undefined) return id;
+	if (look.label !== '') return look.label;
+	return isProperty(id) ? 'property' : 'unnamed thing';
+};
+
+/** The page's wording of a list, unless it cannot word it. */
+function pageTitle(list: Titled, name: Name, titleOf: TitleOf): Title | null {
+	const kind = Arr.findFirst(list.facts, (f) => f.kind === 'item' && f.p === INSTANCE_OF).pipe(Option.getOrElse(() => list.kind));
+	const others = Arr.filter(list.facts, (f) => f !== kind);
+	const facts = Arr.map(others, (f) => (f.kind === 'item' ? { property: f.p, value: f.v } : { property: f.p, value: `${f.lo}..${f.hi}` }));
+	const labels = new Map<string, string>();
+	for (const fact of facts) {
+		labels.set(fact.property, name(fact.property));
+		if (/^Q\d+$/u.test(fact.value)) labels.set(fact.value, name(fact.value));
+	}
+	const cls = kind !== null && kind.kind === 'item' ? kind.v : null;
+	if (cls !== null) labels.set(cls, name(cls));
+	return Result.match(titleOf({ cls, facts, size: list.size }, labels), {
+		onFailure: () => null,
+		onSuccess: (worded) => worded.title === '' ? null : worded
+	});
+}
 
 function titled(list: Titled, looks: Looks, titleOf: TitleOf | null): Title {
 	const name = namer(looks);
-	if (list.kept) {
+	if (list.kept !== null) {
 		const title = keptTitle(list.kept.label);
 		return { title, phrase: `the ${list.size.toLocaleString('en-US')} ${lowerFirst(title)}` };
 	}
-	if (titleOf) {
-		const kind = list.facts.find((f) => f.kind === 'item' && f.p === INSTANCE_OF) ?? list.kind;
-		const facts = list.facts.filter((f) => f !== kind).map((f) => (f.kind === 'item' ? { property: f.p, value: f.v } : { property: f.p, value: `${f.lo}..${f.hi}` }));
-		const labels = new Map<string, string>();
-		for (const f of facts) { labels.set(f.property, name(f.property)); if (/^Q\d+$/.test(String(f.value))) labels.set(String(f.value), name(String(f.value))); }
-		const cls = kind && kind.kind === 'item' ? kind.v : null;
-		if (cls) labels.set(cls, name(cls));
-		try { const t = titleOf({ cls, facts, size: list.size }, labels); if (t?.title) return t; } catch { }
-	}
-	return fallbackTitle(list, name);
+	const worded = titleOf === null ? null : pageTitle(list, name, titleOf);
+	return worded ?? fallbackTitle(list, name);
 }
 
 /**
@@ -89,76 +116,89 @@ function titled(list: Titled, looks: Looks, titleOf: TitleOf | null): Title {
  * Wikipedia's lists and categories use most (director, award, genre), with technical ones (aspect ratio, color) last.
  * natural(f) is the prior's cost of a fact when the space is built; before that, the property weights decide.
  */
-function sharedFacts(shared: Fact[], single: Map<Fact, number>, looks: Looks, natural: Natural = null, theData: TheData | null = null): View['shared'] {
-	const size = (f: Fact) => single.get(f) ?? Infinity;
-	return shownShared(shared, single, looks, natural, theData).map(({ fact, label }) => ({ label, count: Number.isFinite(size(fact)) ? size(fact) : -1, kind: fact.kind === 'item' && fact.p === INSTANCE_OF }));
+function sharedFacts(shared: ReadonlyArray<Fact>, single: ReadonlyMap<Fact, number>, looks: Looks, natural: Natural = null, theData: TheData | null = null): View['shared'] {
+	return Arr.map(shownShared(shared, single, looks, natural, theData), ({ fact, label }) => {
+		const size = single.get(fact);
+		return { label, count: size !== undefined && Number.isFinite(size) ? size : -1, kind: fact.kind === 'item' && fact.p === INSTANCE_OF };
+	});
 }
 
 /**
  * Every id the shared facts of a View name: those of the facts it shows, and every kind the things share, since a kind
  * found in nature changes a wording. Which facts are shown depends on their wording, so this can change as looks arrive.
  */
-function sharedIds(shared: Fact[], single: Map<Fact, number>, looks: Looks, natural: Natural = null, theData: TheData | null = null): string[] {
-	const kinds = shared.filter((f): f is ItemFact => f.kind === 'item' && f.p === INSTANCE_OF).map((f) => f.v);
-	return [...shownShared(shared, single, looks, natural, theData).flatMap(({ fact }) => (fact.kind === 'item' ? [fact.p, fact.v] : [fact.p])), ...kinds];
+function sharedIds(shared: ReadonlyArray<Fact>, single: ReadonlyMap<Fact, number>, looks: Looks, natural: Natural = null, theData: TheData | null = null): Array<string> {
+	const kinds = Arr.map(Arr.filter(shared, (f): f is ItemFact => f.kind === 'item' && f.p === INSTANCE_OF), (f) => f.v);
+	const shown = Arr.flatMap(shownShared(shared, single, looks, natural, theData), ({ fact }) => (fact.kind === 'item' ? [fact.p, fact.v] : [fact.p]));
+	return [...shown, ...kinds];
 }
 
 /** The shared facts a View shows, each with its wording: one for each wording, SHOWN_FACTS at most. */
-function shownShared(shared: Fact[], single: Map<Fact, number>, looks: Looks, natural: Natural, theData: TheData | null): { fact: Fact; label: string }[] {
+function shownShared(shared: ReadonlyArray<Fact>, single: ReadonlyMap<Fact, number>, looks: Looks, natural: Natural, theData: TheData | null): Array<{ fact: Fact; label: string }> {
 	const name = namer(looks);
 	// Wikidata has one property for "discoverer or inventor". Things found in nature were discovered; for anything
 	// else both words stay, since the page cannot tell an invention from a discovery.
-	const found = shared.some((f) => f.kind === 'item' && f.p === INSTANCE_OF && FOUND_IN_NATURE.test(name(f.v) ?? ''));
-	const reword = (label: string) => (found ? label.replace(/^were discovered or invented by /, 'were discovered by ') : label);
+	const found = Arr.some(shared, (f) => f.kind === 'item' && f.p === INSTANCE_OF && FOUND_IN_NATURE.test(name(f.v)));
+	const reword = (label: string) => (found ? Str.replace(label, /^were discovered or invented by /u, 'were discovered by ') : label);
+	const worded = Arr.map(sharedOrder(shared, single, natural), (fact) => ({ fact, label: reword(predicateText(fact, name, theData)) }));
 	const seen = new Set<string>();
-	return sharedOrder(shared, single, natural)
-		.map((fact) => ({ fact, label: reword(predicateText(fact, name, theData)) }))
-		.filter(({ label }) => !seen.has(label) && seen.add(label))
-		.slice(0, SHOWN_FACTS);
+	const firsts = Arr.filter(worded, ({ label }) => {
+		if (seen.has(label)) return false;
+		seen.add(label);
+		return true;
+	});
+	return firsts.slice(0, SHOWN_FACTS);
 }
 
-const FOUND_IN_NATURE = /\b(moons?|planets?|asteroids?|comets?|stars?|galax|nebula|satellites?|elements?|minerals?|species|taxon|taxa|exoplanets?|volcano|lakes?|rivers?|mountains?|islands?)\b/i;
+const FOUND_IN_NATURE = /\b(moons?|planets?|asteroids?|comets?|stars?|galax|nebula|satellites?|elements?|minerals?|species|taxon|taxa|exoplanets?|volcano|lakes?|rivers?|mountains?|islands?)\b/iu;
 
 /* Classes that say what kind of record a thing is rather than what it is: "taxon" fits every animal and plant, so it
 	 never leads the sentence. Properties whose wording is too technical to lead go after the rest. */
 const RECORD_KINDS = new Set(['Q16521']);
 const LAST_PROPERTIES = new Set(['P1552', 'P2061', 'P462', 'P2047', 'P2048', 'P2049', 'P2067']);
 
-function sharedOrder(shared: Fact[], single: Map<Fact, number>, natural: Natural = null): Fact[] {
+function sharedOrder(shared: ReadonlyArray<Fact>, single: ReadonlyMap<Fact, number>, natural: Natural = null): Array<Fact> {
 	const size = (f: Fact) => single.get(f) ?? Infinity;
-	const allKinds = shared.filter((f) => f.kind === 'item').filter((f) => f.p === INSTANCE_OF).sort((a, b) => size(a) - size(b));
-	const kinds = [...allKinds.filter((f) => !RECORD_KINDS.has(f.v)), ...allKinds.filter((f) => RECORD_KINDS.has(f.v))];
+	const allKinds = Arr.filter(shared, (f): f is ItemFact => f.kind === 'item' && f.p === INSTANCE_OF).sort((a, b) => size(a) - size(b));
+	const kinds = [...Arr.filter(allKinds, (f) => !RECORD_KINDS.has(f.v)), ...Arr.filter(allKinds, (f) => RECORD_KINDS.has(f.v))];
 	const base = natural ?? ((f: Fact) => -Math.log2((STATIC_WEIGHTS[f.p] ?? 0) + 1));
 	const cost = (f: Fact) => base(f) + 0.5 * Math.log2(Number.isFinite(size(f)) ? Math.max(2, size(f)) : 2 ** 30);
-	const conditions = shared.filter((f) => f.kind === 'item' && f.p !== INSTANCE_OF).sort((a, b) => cost(a) - cost(b) || size(a) - size(b));
-	const lead = kinds.filter((f) => !RECORD_KINDS.has(f.v)).slice(0, 1);
-	const plain = conditions.filter((f) => !LAST_PROPERTIES.has(f.p));
-	const last = conditions.filter((f) => LAST_PROPERTIES.has(f.p));
-	return [...lead, ...plain, ...kinds.filter((f) => !lead.includes(f)), ...last];
+	const conditions = Arr.filter(shared, (f): f is ItemFact => f.kind === 'item' && f.p !== INSTANCE_OF).sort((a, b) => cost(a) - cost(b) || size(a) - size(b));
+	const lead = Arr.filter(kinds, (f) => !RECORD_KINDS.has(f.v)).slice(0, 1);
+	const plain = Arr.filter(conditions, (f) => !LAST_PROPERTIES.has(f.p));
+	const last = Arr.filter(conditions, (f) => LAST_PROPERTIES.has(f.p));
+	return [...lead, ...plain, ...Arr.filter(kinds, (f) => !lead.includes(f)), ...last];
 }
 
 function rowsOf(space: Space, folded: Folded, state: Decision) {
 	const { answers } = folded.evidence;
-	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
+	const guess = space.lists[state.guess];
 	const fame = (id: string) => space.fame.get(id) ?? 0;
-	const chanceOf = (id: string) => (space.at.has(id) ? state.belief.chance[space.at.get(id)!] : 0);
-	const yours = [...space.named.map((id): ShownRow => ({ id, zone: 'yours' }))];
+	const chanceOf = (id: string) => {
+		const at = space.at.get(id);
+		return at === undefined ? 0 : state.belief.chance[at] ?? 0;
+	};
+	const yours = Arr.map(space.named, (id): ShownRow => ({ id, zone: 'yours' }));
 	for (const [id, a] of answers) {
 		if (a.value !== 'yes' || space.named.includes(id)) continue;
 		const at = space.at.get(id);
-		const member = guess && (at === undefined ? state.extra.get(id)?.get(guess.key) : !!getBit(guess.set, at));
-		yours.push({ id, zone: 'yours', exception: member === false ? 'added' : undefined });
+		const member = guess === undefined ? undefined : at === undefined ? state.extra.get(id)?.get(guess.key) : getBit(guess.set, at) === 1;
+		yours.push(member === false ? { id, zone: 'yours', exception: 'added' } : { id, zone: 'yours' });
 	}
-	const sure: ShownRow[] = [], doubt: ShownRow[] = [], dropped: ShownRow[] = [];
-	for (let i = 0; i < space.index.length; i++) {
-		const id = space.index[i];
+	const sure: Array<ShownRow> = [];
+	const doubt: Array<ShownRow> = [];
+	const dropped: Array<ShownRow> = [];
+	for (const [i, id] of space.index.entries()) {
 		if (space.named.includes(id)) continue;
 		const a = answers.get(id);
-		if (a?.how === 'drop') { dropped.push({ id, zone: 'out', exception: 'dropped' }); continue; }
-		if (a && a.value !== 'unsure') continue;
-		const c = state.belief.chance[i];
-		if (c >= SURE) sure.push({ id, zone: 'sure' });
-		else if (c >= DOUBT) doubt.push({ id, zone: 'doubt' });
+		if (a?.how === 'drop') {
+			dropped.push({ id, zone: 'out', exception: 'dropped' });
+			continue;
+		}
+		if (a !== undefined && a.value !== 'unsure') continue;
+		const chance = state.belief.chance[i] ?? 0;
+		if (chance >= SURE) sure.push({ id, zone: 'sure' });
+		else if (chance >= DOUBT) doubt.push({ id, zone: 'doubt' });
 	}
 	for (const [id, a] of answers) if (a.how === 'drop' && !space.at.has(id)) dropped.push({ id, zone: 'out', exception: 'dropped' });
 	sure.sort((a, b) => fame(b.id) - fame(a.id) || (a.id < b.id ? -1 : 1));
@@ -168,167 +208,205 @@ function rowsOf(space: Space, folded: Folded, state: Decision) {
 	return { shown: [...shown, ...dropped], more: all.length - shown.length, chanceOf };
 }
 
-function columnsOf(space: Space, folded: Folded, loaded: Loaded): ColumnPath[] {
+function columnsOf(folded: Folded, loaded: Loaded): Array<ColumnPath> {
 	const typed = loaded.typed.get(typedKey(folded)) ?? [];
-	const columns: ColumnPath[] = [];
-	typed.forEach((c, j) => { if (c) columns.push({ key: `typed:${j}`, path: c, from: 'typed' }); });
+	const columns: Array<ColumnPath> = [];
+	for (const [at, path] of typed.entries()) if (path !== null) columns.push({ key: `typed:${at}`, path, from: 'typed', at });
 	for (const p of folded.columns) columns.push({ key: p, path: { shape: 'out', key: [p] }, from: 'offered' });
 	return columns;
 }
-const typedKey = (folded: Folded) => JSON.stringify(folded.named.map((id) => [id, folded.cellsOf.get(id) ?? []]));
-const pathKey = (path: Path) => `${path.shape}:${path.key.join('/')}`;
 
-const YEAR_WORDS: Record<string, string> = { P577: 'Release year', P569: 'Birth year', P570: 'Death year', P571: 'Year founded', P580: 'Start year', P582: 'End year', P585: 'Year', P1191: 'First performed', P575: 'Year discovered', P729: 'Year in service' };
-const BOOKISH = /\b(book|novel|literary|literature|written|poem|play|story|text|publication)\b/i;
+/**
+ * One key for the named things and what was typed beside each. Every text carries its length, and an id holds no
+ * `|` or space, so two different sets of names and texts never share a key.
+ */
+const typedKey = (folded: Folded) => Arr.join(Arr.map(folded.named, (id) => id + Arr.join(Arr.map(folded.cellsOf.get(id) ?? [], (text) => `|${text.length}:${text}`), '')), ' ');
+const pathKey = (path: Path) => `${path.shape}:${Arr.join(path.key, '/')}`;
+
+const YEAR_WORDS: Partial<Record<string, string>> = { P577: 'Release year', P569: 'Birth year', P570: 'Death year', P571: 'Year founded', P580: 'Start year', P582: 'End year', P585: 'Year', P1191: 'First performed', P575: 'Year discovered', P729: 'Year in service' };
+const BOOKISH = /\b(book|novel|literary|literature|written|poem|play|story|text|publication)\b/iu;
 
 function headerOf(column: ColumnPath, looks: Looks, kindLabel = ''): Column {
-	const name = namer(looks), { shape, key } = column.path;
-	const wikidata = shape === 'in' ? `is ${name(key[0])} of` : shape === 'out2' ? `${name(key[0])}, then ${name(key[1])}` : name(key[0]);
+	const name = namer(looks);
+	const { shape, key } = column.path;
+	const [first] = key;
+	const wikidata = shape === 'in' ? `is ${name(first)} of` : shape === 'out2' ? Arr.join(Arr.map(key, (p) => name(p)), ', then ') : name(first);
 	const label = shape === 'year'
-		? (key[0] === 'P577' && BOOKISH.test(kindLabel) ? 'Publication year' : YEAR_WORDS[key[0]] ?? 'Year')
-		: wikidata.charAt(0).toUpperCase() + wikidata.slice(1);
-	return { key: column.key, label, note: wikidata, ...((shape === 'out' || shape === 'year') && isProperty(key[0]) ? { property: key[0] } : {}), from: column.from };
+		? (first === 'P577' && BOOKISH.test(kindLabel) ? 'Publication year' : YEAR_WORDS[first] ?? 'Year')
+		: Str.capitalize(wikidata);
+	return { key: column.key, label, note: wikidata, ...((shape === 'out' || shape === 'year') && isProperty(first) ? { property: first } : {}), from: column.from };
 }
 
 function cellOf(column: ColumnPath, id: string, typedText: string | undefined, loaded: Loaded): Cell {
-	const values = loaded.cells.get(pathKey(column.path))?.get(id);
+	const values = loaded.cells.get(pathKey(column.path))?.get(id) ?? [];
 	const name = namer(loaded.looks);
-	if (values?.length) {
-		const years = values.filter((v) => !v.item && /^-?\d+$/.test(v.value)).sort((a, b) => Number(a.value) - Number(b.value));
-		const chosen = years.length ? [years[0]] : column.from === 'typed' ? [values[0]] : values.slice(0, 3);
-		return { text: chosen.map((v) => (v.item ? name(v.value) : v.value)).join(', '), url: propertyUrl(chosen[0].holder, chosen[0].property), source: 'Wikidata' };
+	if (Arr.isReadonlyArrayNonEmpty(values)) {
+		const years = Arr.filter(values, (v) => !v.item && /^-?\d+$/u.test(v.value)).sort((a, b) => Number(a.value) - Number(b.value));
+		const [head, ...rest] = values;
+		const chosen: Arr.NonEmptyReadonlyArray<Filled> = Arr.isArrayNonEmpty(years) ? [years[0]] : column.from === 'typed' ? [head] : [head, ...rest.slice(0, 2)];
+		const shown = Arr.headNonEmpty(chosen);
+		return { text: Arr.join(Arr.map(chosen, (v) => (v.item ? name(v.value) : v.value)), ', '), url: propertyUrl(shown.holder, shown.property), source: 'Wikidata' };
 	}
-	if (typedText) return { text: typedText, source: 'You' };
+	if (typedText !== undefined && typedText !== '') return { text: typedText, source: 'You' };
 	return { text: '', source: 'Wikidata' };
 }
 
-function queryOf(space: Space, folded: Folded, state: Decision, columns: ColumnPath[], title: string, looks: Looks): View['query'] {
-	if (state.guess < 0) return null;
+/** A SPARQL clause that binds `?value{n}` to the English label of `x`, else its label for every language, else its id. */
+const named = (x: string, n: number) => `OPTIONAL { ${x} rdfs:label ?en${n} . FILTER(LANG(?en${n}) = "en") } OPTIONAL { ${x} rdfs:label ?mul${n} . FILTER(LANG(?mul${n}) = "mul") } BIND(COALESCE(?en${n}, ?mul${n}, STRAFTER(STR(${x}), "/entity/")) AS ?value${n})`;
+
+/** The SPARQL that steps from `x` along a column's path to `v`. */
+function hop(path: Path, x: string, v: string) {
+	const [first] = path.key;
+	return path.shape === 'in' ? `${v} wdt:${first} ${x} .`
+		: path.shape === 'out2' ? `${x} wdt:${Arr.join(path.key, '/wdt:')} ${v} .`
+			: path.shape === 'year' ? `${x} wdt:${first} ${v}date . BIND(YEAR(${v}date) AS ${v})`
+				: `${x} wdt:${first} ${v} .`;
+}
+
+function queryOf(space: Space, folded: Folded, state: Decision, columns: ReadonlyArray<ColumnPath>, title: string, looks: Looks): View['query'] {
 	const list = space.lists[state.guess];
+	if (list === undefined) return null;
 	const { answers } = folded.evidence;
-	const mine = [...space.named, ...[...answers].filter(([, a]) => a.value === 'yes').map(([id]) => id)];
-	const removed = [...answers].filter(([, a]) => a.value === 'no').map(([id]) => id);
-	const named = (x: string, n: number) => `OPTIONAL { ${x} rdfs:label ?en${n} . FILTER(LANG(?en${n}) = "en") } OPTIONAL { ${x} rdfs:label ?mul${n} . FILTER(LANG(?mul${n}) = "mul") } BIND(COALESCE(?en${n}, ?mul${n}, STRAFTER(STR(${x}), "/entity/")) AS ?value${n})`;
-	const taken = new Set(['item', 'name', ...list.facts.map(f => `d${f.p}`)]);
+	const mine = [...space.named, ...Arr.map(Arr.filter(answers, ([, a]) => a.value === 'yes'), ([id]) => id)];
+	const removed = Arr.map(Arr.filter(answers, ([, a]) => a.value === 'no'), ([id]) => id);
+	const taken = new Set(['item', 'name', ...Arr.map(list.facts, (f) => `d${f.p}`)]);
 	for (let i = 1; i <= columns.length + 1; i++) {
 		for (const variable of [`en${i}`, `mul${i}`, `value${i}`, `value${i}date`, `thing${i}`]) taken.add(variable);
 	}
-	const varName = (text: string) => { let v = text.normalize('NFKD').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'column'; if (/^\d/.test(v)) v = 'c' + v; while (taken.has(v)) v += '_'; taken.add(v); return v; };
-	const pattern = list.memberIds
-		? `VALUES ?item { ${wd(space.index.filter((_, i) => getBit(list.set, i)))} }`
-		: where(list.facts, '?item');
-	const hop = (path: Path, x: string, v: string) => (path.shape === 'in' ? `${v} wdt:${path.key[0]} ${x} .` : path.shape === 'out2' ? `${x} wdt:${path.key[0]}/wdt:${path.key[1]} ${v} .` : path.shape === 'year' ? `${x} wdt:${path.key[0]} ${v}date . BIND(YEAR(${v}date) AS ${v})` : `${x} wdt:${path.key[0]} ${v} .`);
-	const cols = columns.map((c, j) => ({ c, j: j + 2, name: varName(headerOf(c, looks).label) }));
-	const sparql = [
+	const varName = (text: string) => {
+		const cleaned = Str.replaceAll(Str.replaceAll(Str.normalize('NFKD')(text), /[^A-Za-z0-9]+/gu, '_'), /^_+|_+$/gu, '');
+		let v = cleaned === '' ? 'column' : cleaned;
+		if (/^\d/u.test(v)) v = 'c' + v;
+		while (taken.has(v)) v += '_';
+		taken.add(v);
+		return v;
+	};
+	const pattern = list.memberIds === undefined
+		? where(list.facts, '?item')
+		: `VALUES ?item { ${wd(Arr.filter(space.index, (_, i) => getBit(list.set, i) === 1))} }`;
+	const cols = Arr.map(columns, (c, j) => ({ c, j: j + 2, name: varName(headerOf(c, looks).label) }));
+	const selected = Arr.map(cols, ({ c, j, name }) => (c.path.shape === 'year' ? `(MIN(?value${j}) AS ?${name})` : `(GROUP_CONCAT(DISTINCT ?value${j}; separator=", ") AS ?${name})`));
+	const sparql = Arr.join([
 		'PREFIX wd: <http://www.wikidata.org/entity/>', 'PREFIX wdt: <http://www.wikidata.org/prop/direct/>', 'PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>',
 		`# ${title}`,
-		`SELECT ?item (SAMPLE(?value1) AS ?name) ${cols.map(({ c, j, name }) => (c.path.shape === 'year' ? `(MIN(?value${j}) AS ?${name})` : `(GROUP_CONCAT(DISTINCT ?value${j}; separator=", ") AS ?${name})`)).join(' ')} WHERE {`,
+		`SELECT ?item (SAMPLE(?value1) AS ?name) ${Arr.join(selected, ' ')} WHERE {`,
 		`  { ${pattern} }`,
 		`  UNION { VALUES ?item { ${wd(mine)} } }`,
-		...(removed.length ? [`  FILTER(?item NOT IN (${removed.map((id) => 'wd:' + id).join(', ')}))`] : []),
+		...(removed.length > 0 ? [`  FILTER(?item NOT IN (${Arr.join(Arr.map(removed, (id) => 'wd:' + id), ', ')}))`] : []),
 		`  ${named('?item', 1)}`,
-		...cols.map(({ c, j }) => (c.path.shape === 'year' ? `  OPTIONAL { ${hop(c.path, '?item', `?value${j}`)} }` : `  OPTIONAL { ${hop(c.path, '?item', `?thing${j}`)} ${named(`?thing${j}`, j)} }`)),
+		...Arr.map(cols, ({ c, j }) => (c.path.shape === 'year' ? `  OPTIONAL { ${hop(c.path, '?item', `?value${j}`)} }` : `  OPTIONAL { ${hop(c.path, '?item', `?thing${j}`)} ${named(`?thing${j}`, j)} }`)),
 		'}',
 		'GROUP BY ?item',
 		'LIMIT 100000',
-	].join('\n');
+	], '\n');
 	return { sparql, url: `${WDQS}/#` + encodeURIComponent(sparql) };
 }
+
+/** A list the View shows, with the chance of its class. */
+interface Shown { readonly list: ListDef; readonly chance: number }
 
 function view(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, last: Command | undefined, loaded: Loaded, wording: Wording, slow: string): View {
 	const { looks } = loaded;
 	const name = namer(looks);
-	const nameOf = (k: number): Title => titled(space.lists[k], looks, wording.titleOf);
+	const nameOf = (list: Titled): Title => titled(list, looks, wording.titleOf);
 	const thingOf = (id: ItemId): Thing => ({ id, label: name(id), description: looks.get(id)?.description ?? '' });
 	const { belief, classes } = state;
-	const listOf = (k: number) => space.lists[k];
 
 	const shownClasses = classes.slice(0, SHOWN_LISTS);
-	if (state.guess >= 0 && !shownClasses.some((c) => c.lead === state.guess)) shownClasses.unshift({ lead: state.guess, members: [state.guess], mass: state.guessMass });
-	const lists = shownClasses.map((c): List => {
-		const l = listOf(c.lead), t = nameOf(c.lead);
-		const inside = shownClasses.filter((d) => d !== c && subsetOf(l, listOf(d.lead))).map((d) => listOf(d.lead).key);
-		const loaded = l.loaded ? l.size : countBits(l.set);
-		const shelf = l.category;
-		const source = shelf ? { label: keptTitle(shelf.title), url: shelf.url, size: shelf.size } : l.kept?.url ? { label: keptTitle(l.kept.label), url: l.kept.url } : null;
-		return { key: l.key, title: t.title, size: l.size, loaded, chance: c.lead === state.guess ? state.guessMass : c.mass, inside, ...(source ? { source } : {}) };
+	if (state.guess >= 0 && !Arr.some(shownClasses, (c) => c.lead === state.guess)) shownClasses.unshift({ lead: state.guess, members: [state.guess], mass: state.guessMass });
+	const shownLists = Arr.flatMap(shownClasses, (c): Array<Shown> => {
+		const list = space.lists[c.lead];
+		return list === undefined ? [] : [{ list, chance: c.lead === state.guess ? state.guessMass : c.mass }];
 	});
-	const guess = state.guess >= 0 ? listOf(state.guess) : null;
-	const guessTitle = guess ? nameOf(state.guess) : null;
+	const lists = Arr.map(shownLists, ({ list: l, chance }): List => {
+		const inside = Arr.map(Arr.filter(shownLists, (d) => d.list !== l && subsetOf(l, d.list)), (d) => d.list.key);
+		const shelf = l.category;
+		const source = shelf === undefined
+			? (l.kept !== null && l.kept.url !== null && l.kept.url !== '' ? { label: keptTitle(l.kept.label), url: l.kept.url } : null)
+			: { label: keptTitle(shelf.title), url: shelf.url, size: shelf.size };
+		return { key: l.key, title: nameOf(l).title, size: l.size, loaded: l.loaded ? l.size : sizeOf(l.set), chance, inside, ...(source === null ? {} : { source }) };
+	});
+	const guess = space.lists[state.guess];
+	const guessTitle = guess === undefined ? undefined : nameOf(guess);
 
-	const partial = space.gaps.length ? 'list' : [...state.extra.values()].some((known) => known.size < space.lists.length) ? 'membership' : undefined;
-	let question: Question | null = null;
+	const partial = space.gaps.length > 0 ? 'list' : Arr.some([...state.extra.values()], (known) => known.size < space.lists.length) ? 'membership' : undefined;
 	const outcome = (o: Ahead): Outcome => {
-		const g = o.guessIndex >= 0 ? listOf(o.guessIndex) : null;
-		const t = g ? nameOf(o.guessIndex) : null;
-		return { guess: o.guess, guessTitle: t?.title ?? '', guessSize: g?.size ?? 0, chance: o.chance, rowsIn: o.rowsIn, rowsOut: o.rowsOut, done: o.done };
+		const g = space.lists[o.guessIndex];
+		return { guess: o.guess, guessTitle: g === undefined ? '' : nameOf(g).title, guessSize: g?.size ?? 0, chance: o.chance, rowsIn: o.rowsIn, rowsOut: o.rowsOut, done: o.done };
 	};
-	if (state.question?.kind === 'thing') {
-		const id = state.question.id, i = space.at.get(id)!;
+	const outcomesOf = (outcomes: Readonly<Record<'yes' | 'no' | 'unsure', Ahead>>) => ({ yes: outcome(outcomes.yes), no: outcome(outcomes.no), unsure: outcome(outcomes.unsure) });
+	let question: Question | null = null;
+	if (state.question?.kind === 'thing' && state.outcomes !== null) {
+		const { id } = state.question;
+		const at = space.at.get(id);
 		if (!isItem(id)) throw new Error(`Invalid question item: ${id}`);
-		const on = shownClasses.filter((c) => getBit(listOf(c.lead).set, i)).map((c) => listOf(c.lead).key);
-		const why = membershipText(name(id), lists, on, !!partial);
-		question = { _tag: 'thing', thing: thingOf(id), why, on, outcomes: { yes: outcome(state.outcomes!.yes), no: outcome(state.outcomes!.no), unsure: outcome(state.outcomes!.unsure) } };
-	} else if (state.question?.kind === 'rule') {
+		const on = at === undefined ? [] : Arr.map(Arr.filter(shownLists, ({ list }) => getBit(list.set, at) === 1), ({ list }) => list.key);
+		const why = membershipText(name(id), lists, on, partial !== undefined);
+		question = { _tag: 'thing', thing: thingOf(id), why, on, outcomes: outcomesOf(state.outcomes) };
+	} else if (state.question?.kind === 'rule' && state.outcomes !== null) {
 		const { key } = state.question;
-		const at = space.lists.findIndex((x) => x.key === key), l = space.lists[at], t = nameOf(at);
-		const text = l === guess ? `Is your list “${t.title}”?` : `Could it be “${t.title}” instead?`;
-		question = { _tag: 'rule', list: l.key, text, outcomes: { yes: outcome(state.outcomes!.yes), no: outcome(state.outcomes!.no), unsure: outcome(state.outcomes!.unsure) } };
-	} else if (state.phase === 'guessed' && guess && folded.evidence.picked !== guess.key) {
-		const text = folded.evidence.picked ? 'I couldn’t find the list you chose. Is this one right?' : 'Is this your whole list?';
+		const asked = Arr.findFirst(space.lists, (x) => x.key === key);
+		if (Option.isSome(asked)) {
+			const t = nameOf(asked.value);
+			const text = asked.value === guess ? `Is your list “${t.title}”?` : `Could it be “${t.title}” instead?`;
+			question = { _tag: 'rule', list: asked.value.key, text, outcomes: outcomesOf(state.outcomes) };
+		}
+	} else if (state.phase === 'guessed' && guess !== undefined && folded.evidence.picked !== guess.key) {
+		const text = folded.evidence.picked === null ? 'Is this your whole list?' : 'I couldn’t find the list you chose. Is this one right?';
 		question = { _tag: 'closing', list: guess.key, text };
 	}
 
 	const { shown, more, chanceOf } = rowsOf(space, folded, state);
-	const columns = columnsOf(space, folded, loaded);
-	const typedText = (id: ItemId, column: ColumnPath) => (column.from === 'typed' ? folded.cellsOf.get(id)?.[Number(column.key.split(':')[1])] : undefined);
-	const rows = shown.map((r): Row => {
+	const columns = columnsOf(folded, loaded);
+	const typedText = (id: ItemId, column: ColumnPath) => (column.from === 'typed' ? folded.cellsOf.get(id)?.[column.at] : undefined);
+	const rows = Arr.map(shown, (r): Row => {
 		const { id } = r;
 		if (!isItem(id)) throw new Error(`Invalid row item: ${id}`);
 		return {
-			...thingOf(id), chance: r.zone === 'yours' ? 1 : r.zone === 'out' ? 0 : chanceOf(id), zone: r.zone, ...(r.exception ? { exception: r.exception } : {}),
-			cells: columns.map((c) => cellOf(c, id, typedText(id, c), loaded)),
+			...thingOf(id), chance: r.zone === 'yours' ? 1 : r.zone === 'out' ? 0 : chanceOf(id), zone: r.zone, ...(r.exception === undefined ? {} : { exception: r.exception }),
+			cells: Arr.map(columns, (c) => cellOf(c, id, typedText(id, c), loaded)),
 		};
 	});
 	const kindLabel = guess?.kind?.kind === 'item' ? name(guess.kind.v) : 'thing';
-	const offered = ((guess && loaded.offered.get(guess.key)) ?? [])
-		.filter((x) => !folded.columns.includes(x.p) && !columns.some((c) => c.path.key[0] === x.p))
-		.filter((x) => looks.get(x.p)?.label && name(x.p) !== x.p)
-		.map((x): Column => ({ key: x.p, label: name(x.p).charAt(0).toUpperCase() + name(x.p).slice(1), note: name(x.p), property: x.p, from: 'offered', searchOnly: RATING_PROPS.includes(x.p) }));
-	const table: Table = { columns: [{ key: 'name', label: kindLabel.charAt(0).toUpperCase() + kindLabel.slice(1), from: 'name' }, ...columns.map((c) => headerOf(c, looks, kindLabel))], rows, offered, more };
+	const offerable = (guess === undefined ? undefined : loaded.offered.get(guess.key)) ?? [];
+	const unshown = Arr.filter(offerable, (x) => !folded.columns.includes(x.p) && !Arr.some(columns, (c) => c.path.key[0] === x.p) && (looks.get(x.p)?.label ?? '') !== '' && name(x.p) !== x.p);
+	const offered = Arr.map(unshown, (x): Column => ({ key: x.p, label: Str.capitalize(name(x.p)), note: name(x.p), property: x.p, from: 'offered', searchOnly: RATING_PROPS.includes(x.p) }));
+	const table: Table = { columns: [{ key: 'name', label: Str.capitalize(kindLabel), from: 'name' }, ...Arr.map(columns, (c) => headerOf(c, looks, kindLabel))], rows, offered, more };
 
 	let change: Change | null = null;
-	if (previous && last && (last._tag === 'pick' ? last.list === guess?.key : ['answer', 'rule', 'missing', 'drop'].includes(last._tag))) {
-		const was = tableOf(space, { ...folded, evidence: previous.evidence ?? folded.evidence }, previous.belief);
-		const { joined, left } = difference(space, was, state.table ?? tableOf(space, folded, belief));
-		if (!joined.every(isItem) || !left.every(isItem)) throw new Error('Invalid item in table change');
+	if (previous !== null && last !== undefined && (last._tag === 'pick' ? last.list === guess?.key : ['answer', 'rule', 'missing', 'drop'].includes(last._tag))) {
+		const was = tableOf(space, { ...folded, evidence: previous.evidence }, previous.belief);
+		const { joined, left } = difference(space, was, state.table);
+		if (!Arr.every(joined, (id): id is ItemId => isItem(id)) || !Arr.every(left, (id): id is ItemId => isItem(id))) throw new Error('Invalid item in table change');
 		const cause = last._tag === 'missing' ? ` after you added ${name(last.id)}` : last._tag === 'drop' ? ` after you removed ${name(last.id)}` : '';
-		const wasGuess = previous.guess >= 0 ? listOf(previous.guess) : null;
-		const move = !guess ? 'I couldn’t find a list that fits your answers'
-			: last._tag === 'pick' ? `Your list is now ${guessTitle?.phrase ?? 'the list you chose'}`
-				: wasGuess?.key === guess.key ? 'My guess stayed the same' : `My guess changed to ${guessTitle!.phrase}`;
-		const rowsText = joined.length && left.length ? `${joined.length} ${joined.length === 1 ? 'row' : 'rows'} joined the table and ${left.length} left`
-			: joined.length ? `${joined.length} ${joined.length === 1 ? 'row' : 'rows'} joined the table`
-				: left.length ? `${left.length} ${left.length === 1 ? 'row' : 'rows'} left the table` : '';
-		change = { text: `${move}${cause}${rowsText && last._tag !== 'pick' ? `, and ${rowsText}` : ''}.`, joined, left };
+		const wasGuess = space.lists[previous.guess];
+		const move = guess === undefined || guessTitle === undefined ? 'I couldn’t find a list that fits your answers'
+			: last._tag === 'pick' ? `Your list is now ${guessTitle.phrase}`
+				: wasGuess?.key === guess.key ? 'My guess stayed the same' : `My guess changed to ${guessTitle.phrase}`;
+		const rowsText = joined.length > 0 && left.length > 0 ? `${joined.length} ${joined.length === 1 ? 'row' : 'rows'} joined the table and ${left.length} left`
+			: joined.length > 0 ? `${joined.length} ${joined.length === 1 ? 'row' : 'rows'} joined the table`
+				: left.length > 0 ? `${left.length} ${left.length === 1 ? 'row' : 'rows'} left the table` : '';
+		change = { text: `${move}${cause}${rowsText !== '' && last._tag !== 'pick' ? `, and ${rowsText}` : ''}.`, joined, left };
 	}
 
 	const phase = state.phase;
-	const lead = lists.find((list) => list.key === guess?.key);
+	const unmatched = guess?.category?.unmatched;
+	const sample = Arr.findFirst(lists, (list) => list.key === guess?.key).pipe(Option.filter((list) => list.loaded < list.size));
 	const limit: View['status']['limit'] = phase === 'nothing' ? undefined
-		: guess?.category?.unmatched ? { _tag: 'unmatched', articles: guess.category.unmatched }
-		: lead && lead.loaded < lead.size ? { _tag: 'sample', loaded: lead.loaded, total: lead.size } : undefined;
-	const note = phase === 'asking' ? (guessTitle ? `My guess is ${guessTitle.phrase}.` : 'I have a question about your list.')
+		: unmatched !== undefined && unmatched !== 0 ? { _tag: 'unmatched', articles: unmatched }
+			: Option.isSome(sample) ? { _tag: 'sample', loaded: sample.value.loaded, total: sample.value.size } : undefined;
+	const note = phase === 'asking' ? (guessTitle === undefined ? 'I have a question about your list.' : `My guess is ${guessTitle.phrase}.`)
 		: phase === 'guessed' ? `I think your list is ${guessTitle?.phrase ?? 'this one'}.`
-			: space.named.length > 2 || folded.evidence.answers.size
+			: space.named.length > 2 || folded.evidence.answers.size > 0
 				? 'I can’t find a list that fits your answers. Name one more thing on your list, or change an answer.'
-				: `I can’t find a list with both ${space.named.map((id) => name(id)).join(' and ')} on it. Name a third thing on your list, or remove one that doesn’t belong.`;
-	const named = folded.named.map(x => thingOf(x));
+				: `I can’t find a list with both ${Arr.join(Arr.map(space.named, (id) => name(id)), ' and ')} on it. Name a third thing on your list, or remove one that doesn’t belong.`;
 	return {
-		status: { phase, note, ...(slow ? { slow } : {}), partial, limit,
-			...(space.gaps.length ? { gaps: [...new Set(space.gaps.map(gap => gap.what))].sort() } : {}) },
-		named,
-		shared: sharedFacts(space.shared, space.single, looks, space.natural, wording.theData),
+		status: {
+			phase, note, ...(slow === '' ? {} : { slow }), ...(partial === undefined ? {} : { partial }), ...(limit === undefined ? {} : { limit }),
+			...(space.gaps.length > 0 ? { gaps: [...new Set(Arr.map(space.gaps, (gap) => gap.what))].sort() } : {})
+		},
+		named: Arr.map(folded.named, (id) => thingOf(id)),
+		shared: sharedFacts(space.shared, space.single, looks, space.natural ?? null, wording.theData),
 		lists,
 		other: belief.other,
 		guess: phase === 'nothing' ? null : guess?.key ?? null,
@@ -339,53 +417,68 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 	};
 }
 
-const subsetOf = (a: ListDef, b: ListDef) => { if (a === b || a.size > b.size) return false; for (let i = 0; i < a.set.length; i++) if ((a.set[i] & ~b.set[i]) !== 0) return false; return true; };
-const countBits = (bits: Bits) => { let n = 0; for (let w of bits) { while (w) { w &= w - 1; n++; } } return n; };
+/** Whether every member of `a` is in `b`, for two different lists. */
+const subsetOf = (a: ListDef, b: ListDef) => a !== b && a.size <= b.size && subset(a.set, b.set);
 
-function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded, wording: Wording): string[] {
+function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded, wording: Wording): Array<string> {
 	const ids = new Set<string>(folded.named);
 	const { shown } = rowsOf(space, folded, state);
 	for (const r of shown) ids.add(r.id);
-	for (const column of columnsOf(space, folded, loaded)) {
+	for (const column of columnsOf(folded, loaded)) {
 		for (const p of column.path.key) ids.add(p);
 		const have = loaded.cells.get(pathKey(column.path));
-		if (have) for (const r of shown) for (const v of have.get(r.id) ?? []) if (v.item) ids.add(v.value);
+		const values = have === undefined ? [] : Arr.flatMap(shown, (r) => have.get(r.id) ?? []);
+		for (const v of values) if (v.item) ids.add(v.value);
 	}
 	for (const c of state.classes.slice(0, SHOWN_LISTS + 1)) {
 		const l = space.lists[c.lead];
-		for (const f of l.facts) { ids.add(f.p); if (f.kind === 'item') ids.add(f.v); }
+		if (l === undefined) continue;
+		for (const f of l.facts) {
+			ids.add(f.p);
+			if (f.kind === 'item') ids.add(f.v);
+		}
 		if (l.kind?.kind === 'item') ids.add(l.kind.v);
 	}
-	if (previous && previous.guess >= 0) for (const f of space.lists[previous.guess].facts) { ids.add(f.p); if (f.kind === 'item') ids.add(f.v); }
+	const before = previous === null ? undefined : space.lists[previous.guess];
+	for (const f of before?.facts ?? []) {
+		ids.add(f.p);
+		if (f.kind === 'item') ids.add(f.v);
+	}
 	if (state.question?.kind === 'thing') ids.add(state.question.id);
-	for (const id of sharedIds(space.shared, space.single, loaded.looks, space.natural, wording.theData)) ids.add(id);
+	for (const id of sharedIds(space.shared, space.single, loaded.looks, space.natural ?? null, wording.theData)) ids.add(id);
 	for (const p of folded.columns) ids.add(p);
-	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
-	for (const x of (guess && loaded.offered.get(guess.key)) ?? []) ids.add(x.p);
+	const guess = space.lists[state.guess];
+	for (const x of (guess === undefined ? undefined : loaded.offered.get(guess.key)) ?? []) ids.add(x.p);
 	return [...ids];
 }
 
 /** The looks still to read for ids a View names. None when all are read. */
-const unread = (ids: string[], looks: Looks): Extract<Need, { _tag: 'looks' }>[] => { const nameless = ids.filter((id) => id && !looks.get(id)); return nameless.length ? [{ _tag: 'looks', ids: nameless }] : []; };
+const unread = (ids: ReadonlyArray<string>, looks: Looks): Array<Extract<Need, { _tag: 'looks' }>> => {
+	const nameless = Arr.filter(ids, (id) => id !== '' && looks.get(id) === undefined);
+	return nameless.length > 0 ? [{ _tag: 'looks', ids: nameless }] : [];
+};
 
 /**
  * The reads a whole View still waits for, in the order to start them: the paths of typed columns, the cells of every
  * shown row, the columns a person could add, and the looks of everything the View names. None when nothing is missing.
  */
-function needs(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded, wording: Wording): Need[] {
-	const out: Need[] = [];
+function needs(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded, wording: Wording): Array<Need> {
+	const out: Array<Need> = [];
 	const key = typedKey(folded);
-	const typedRows = folded.named.filter((id) => folded.cellsOf.get(id)?.length);
-	if (typedRows.length && !loaded.typed.get(key)) out.push({ _tag: 'typed', key, rows: typedRows.map((id) => ({ id, texts: folded.cellsOf.get(id)! })) });
+	const typedRows = Arr.flatMap(folded.named, (id) => {
+		const texts = folded.cellsOf.get(id) ?? [];
+		return texts.length > 0 ? [{ id, texts }] : [];
+	});
+	if (typedRows.length > 0 && loaded.typed.get(key) === undefined) out.push({ _tag: 'typed', key, rows: typedRows });
 	const { shown } = rowsOf(space, folded, state);
-	const ids = shown.map((r) => r.id);
-	for (const column of columnsOf(space, folded, loaded)) {
+	const ids = Arr.map(shown, (r) => r.id);
+	for (const column of columnsOf(folded, loaded)) {
 		const have = loaded.cells.get(pathKey(column.path));
-		const missing = ids.filter((id) => !have?.get(id));
-		if (missing.length) out.push({ _tag: 'cells', key: pathKey(column.path), path: column.path, ids: missing });
+		const missing = Arr.filter(ids, (id) => have?.get(id) === undefined);
+		if (missing.length > 0) out.push({ _tag: 'cells', key: pathKey(column.path), path: column.path, ids: missing });
 	}
-	const guess = state.guess >= 0 ? space.lists[state.guess] : null;
-	if (guess && !loaded.offered.get(guess.key)) out.push({ _tag: 'offered', list: guess.key, sample: sampleOf(space, guess), defining: guess.facts.map((f) => f.p) });
+	const guess = space.lists[state.guess];
+	if (guess !== undefined && loaded.offered.get(guess.key) === undefined) out.push({ _tag: 'offered', list: guess.key, sample: sampleOf(space, guess), defining: Arr.map(guess.facts, (f) => f.p) });
 	return [...out, ...unread(idsWanted(space, folded, state, previous, loaded, wording), loaded.looks)];
 }
 
@@ -393,14 +486,14 @@ function needs(space: Space, folded: Folded, state: FullDecision, previous: Deci
  * The things a list's offered columns are read from: the named things, then the list's best-known members. They are
  * chosen from the list alone, so a list is offered the same columns whatever was answered before it was first guessed.
  */
-function sampleOf(space: Space, list: ListDef): string[] {
+function sampleOf(space: Space, list: ListDef): Array<string> {
 	const fame = (id: string) => space.fame.get(id) ?? 0;
-	const members = space.index.filter((id, i) => getBit(list.set, i) && !space.named.includes(id)).sort((a, b) => fame(b) - fame(a) || (a < b ? -1 : 1));
+	const members = Arr.filter(space.index, (id, i) => getBit(list.set, i) === 1 && !space.named.includes(id)).sort((a, b) => fame(b) - fame(a) || (a < b ? -1 : 1));
 	return [...space.named, ...members].slice(0, 15);
 }
 
 /** The place each kind of detail takes when the kinds take turns. */
-const TURN: Record<DetailKind, number> = { item: 0, date: 1, amount: 2 };
+const TURN: Readonly<Record<DetailKind, number>> = { item: 0, date: 1, amount: 2 };
 
 /**
  * The properties most of a sample of the list's things have, without the ones that define the list, in the order to
@@ -409,18 +502,19 @@ const TURN: Record<DetailKind, number> = { item: 0, date: 1, amount: 2 };
  * first, but its first things before its first dates and those before its first amounts, so age alone would offer
  * the plainest amounts (population, mass) after many less plain things.
  */
-function offeredFrom(common: Common[], need: Extract<Need, { _tag: 'offered' }>): Offered[] {
+function offeredFrom(common: ReadonlyArray<Readonly<Common>>, need: { readonly sample: ReadonlyArray<string>; readonly defining: ReadonlyArray<string> }): Array<Offered> {
 	const defining = new Set(need.defining);
-	const age = (x: Common) => Number(x.p.slice(1));
-	const oldestFirst = common.filter((x): x is Offered => isProperty(x.p) && x.n >= Math.max(2, need.sample.length * 0.6) && !defining.has(x.p) && x.p !== INSTANCE_OF).sort((a, b) => b.n - a.n || age(a) - age(b));
-	const round = new Map(oldestFirst.map((x, i) => [x, oldestFirst.slice(0, i).filter((y) => y.n === x.n && y.kind === x.kind).length]));
-	return oldestFirst.sort((a, b) => b.n - a.n || round.get(a)! - round.get(b)! || TURN[a.kind] - TURN[b.kind]);
+	const age = (x: Common) => Number(Str.slice(x.p, 1));
+	const oldestFirst = Arr.filter(common, (x): x is Offered => isProperty(x.p) && x.n >= Math.max(2, need.sample.length * 0.6) && !defining.has(x.p) && x.p !== INSTANCE_OF).sort((a, b) => b.n - a.n || age(a) - age(b));
+	const ranked = Arr.map(oldestFirst, (offered, i) => ({ offered, round: Arr.filter(oldestFirst.slice(0, i), (y) => y.n === offered.n && y.kind === offered.kind).length }));
+	ranked.sort((a, b) => b.offered.n - a.offered.n || a.round - b.round || TURN[a.offered.kind] - TURN[b.offered.kind]);
+	return Arr.map(ranked, ({ offered }) => offered);
 }
 
 /** The facts every one of these things has. */
-function commonFacts(things: Known[]): ItemFact[] {
-	const common: ItemFact[] = [];
-	for (const [p, values] of things[0]?.items ?? []) for (const v of values) if (things.every((k) => k.items.get(p)?.has(v))) common.push({ kind: 'item', p, t: p, v });
+function commonFacts(things: ReadonlyArray<Known>): Array<ItemFact> {
+	const common: Array<ItemFact> = [];
+	for (const [p, values] of things[0]?.items ?? []) for (const v of values) if (Arr.every(things, (k) => k.items.get(p)?.has(v) === true)) common.push({ kind: 'item', p, t: p, v });
 	return common;
 }
 
@@ -428,26 +522,26 @@ function commonFacts(things: Known[]): ItemFact[] {
  * Suggestions for a name being typed, in the order they were found, those that share a fact with the named things
  * first. Each says up to three of the facts it shares.
  */
-function suggestions(hits: Hit[], things: Map<string, Known>, common: ItemFact[], looks: Looks): Suggestion[] {
+function suggestions(hits: ReadonlyArray<Readonly<Hit>>, things: ReadonlyMap<string, Known>, common: ReadonlyArray<ItemFact>, looks: Looks): Array<Suggestion> {
 	const name = namer(looks);
-	const out = hits.map((h, rank) => {
-		const thing = things.get(h.id);
-		const shared = common.filter((f) => thing?.items.get(f.p)?.has(f.v))
+	const ranked = Arr.map(hits, (hit, rank) => {
+		const thing = things.get(hit.id);
+		const shared = Arr.filter(common, (f) => thing?.items.get(f.p)?.has(f.v) === true)
 			.sort((a, b) => Number(a.p === INSTANCE_OF) - Number(b.p === INSTANCE_OF) || (STATIC_WEIGHTS[b.p] ?? 0) - (STATIC_WEIGHTS[a.p] ?? 0))
-			.slice(0, 3).map((f) => factText(f, name));
-		return { ...h, shared, rank };
+			.slice(0, 3);
+		return { suggestion: { ...hit, shared: Arr.map(shared, (f) => factText(f, name)) }, rank };
 	});
-	out.sort((a, b) => Math.min(b.shared.length, 1) - Math.min(a.shared.length, 1) || a.rank - b.rank);
-	return out.map(({ rank, ...s }) => s);
+	ranked.sort((a, b) => Math.min(b.suggestion.shared.length, 1) - Math.min(a.suggestion.shared.length, 1) || a.rank - b.rank);
+	return Arr.map(ranked, ({ suggestion }) => suggestion);
 }
 
-function provisionalLists(early: ProvisionalList[], looks: Looks, titleOf: TitleOf | null): List[] {
-	return early.map((l) => ({ key: l.key, title: titled(l, looks, titleOf).title, size: l.size, loaded: 0, chance: 0, inside: [] }));
+function provisionalLists(early: ReadonlyArray<Titled & { readonly key: string }>, looks: Looks, titleOf: TitleOf | null): Array<List> {
+	return Arr.map(early, (l) => ({ key: l.key, title: titled(l, looks, titleOf).title, size: l.size, loaded: 0, chance: 0, inside: [] }));
 }
 
-function likelyThings(space: Space, state: Decision): string[] {
-	const out: string[] = [];
-	for (let i = 0; i < space.index.length; i++) if (state.belief.chance[i] >= 0.001) out.push(space.index[i]);
+function likelyThings(space: Space, state: Decision): Array<string> {
+	const out: Array<string> = [];
+	for (const [i, id] of space.index.entries()) if ((state.belief.chance[i] ?? 0) >= 0.001) out.push(id);
 	return out.sort((a, b) => (space.fame.get(b) ?? 0) - (space.fame.get(a) ?? 0)).slice(0, 1500);
 }
 

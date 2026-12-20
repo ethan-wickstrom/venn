@@ -18,7 +18,7 @@ export const QUERY_GAP = Duration.millis(350);
  */
 export class Pacer extends Context.Service<Pacer, {
 	paced<A, E, R>(start: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>;
-}>()('venn/Pacer') {
+}>()('site/lib/engine/wdqs/Pacer') {
 	static readonly make = Effect.fnUntraced(function*(gap: Duration.Duration) {
 		const turn = yield* Semaphore.make(1);
 		let next = Number.NEGATIVE_INFINITY;

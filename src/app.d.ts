@@ -1,8 +1,8 @@
+import type { Page } from './lib/page.svelte.ts';
+
 declare global {
 	namespace App {}
 	interface Window {
-		listPage?: import('./lib/page.svelte.ts').Page;
+		listPage?: Page;
 	}
 }
-
-export {};

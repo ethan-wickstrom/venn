@@ -4,14 +4,19 @@
 
 import { fragmentParam, openingOf, type Opening } from './address.ts';
 
-export async function opening(fragment: string): Promise<Opening> {
-	if (import.meta.env.VITE_FIXTURES === '1') {
+export function opening(fragment: string): Promise<Opening> {
+	if (import.meta.env['VITE_FIXTURES'] === '1') {
 		const name = fragmentParam(fragment, 'fixture');
-		const scene = name === null ? undefined : (await import('./fixtures/scenes.ts')).scenes[name];
-		if (scene) {
-			const session = { commands: scene.commands, labels: scene.labels ?? {} };
-			return scene.view ? { _tag: 'scene', view: scene.view, ...session } : { _tag: 'session', ...session };
+		if (name !== null) {
+			return import('./fixtures/scenes.ts').then(({ scenes }) => {
+				const scene = scenes[name];
+				if (scene !== undefined) {
+					const session = { commands: scene.commands, labels: scene.labels ?? {} };
+					return scene.view === undefined ? { _tag: 'session', ...session } : { _tag: 'scene', view: scene.view, ...session };
+				}
+				return openingOf(fragment);
+			});
 		}
 	}
-	return openingOf(fragment);
+	return Promise.resolve(openingOf(fragment));
 }

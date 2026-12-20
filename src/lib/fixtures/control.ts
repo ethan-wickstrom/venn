@@ -1,3 +1,4 @@
+import * as Arr from 'effect/Array';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
@@ -9,11 +10,13 @@ import type { EngineSession } from '../engine/index.ts';
 import { Session } from '../engine/tag.ts';
 
 type Call =
-	| { _tag: 'session'; id: number; commands: Command[]; retry: boolean }
-	| { _tag: 'search'; id: number; text: string; named: ItemId[] }
-	| { _tag: 'cancel'; id: number };
-type Step = { _tag: 'view'; id: number; view: View; done: boolean } | { _tag: 'error'; id: number; message: string };
-type Reply = Step | { _tag: 'suggestions'; id: number; items: Suggestion[] };
+	| { readonly _tag: 'session'; readonly id: number; readonly commands: ReadonlyArray<Command>; readonly retry: boolean }
+	| { readonly _tag: 'search'; readonly id: number; readonly text: string; readonly named: ReadonlyArray<ItemId> }
+	| { readonly _tag: 'cancel'; readonly id: number };
+type Step =
+	| { readonly _tag: 'view'; readonly id: number; readonly view: View; readonly done: boolean }
+	| { readonly _tag: 'error'; readonly id: number; readonly message: string };
+type Reply = Step | { readonly _tag: 'suggestions'; readonly id: number; readonly items: ReadonlyArray<Suggestion> };
 
 /**
  * Puts the page's real Connection on an engine the check answers by hand, and makes it the page's root until
@@ -22,16 +25,19 @@ type Reply = Step | { _tag: 'suggestions'; id: number; items: Suggestion[] };
  * way a run fails. Previews get no engine: they wait forever, as nothing in the checks answers them. With `answer`,
  * every run gets that View at once and finishes.
  */
-export function control(answer?: (commands: Command[]) => View) {
-	const requests: Call[] = [];
+export function control(answer?: (commands: ReadonlyArray<Command>) => View) {
+	const requests: Array<Call> = [];
 	const runs = new Map<number, Queue.Queue<Step>>();
-	const searches = new Map<number, Deferred.Deferred<Suggestion[]>>();
+	const searches = new Map<number, Deferred.Deferred<ReadonlyArray<Suggestion>>>();
 	const session: EngineSession = {
 		run: (commands, retry, emit) => {
 			const id = requests.length + 1;
 			return Effect.gen(function*() {
 				requests.push({ _tag: 'session', id, commands, retry });
-				if (answer) return yield* emit(answer(commands));
+				if (answer !== undefined) {
+					yield* emit(answer(commands));
+					return;
+				}
 				const steps = yield* Queue.unbounded<Step>();
 				runs.set(id, steps);
 				let done = false;
@@ -52,9 +58,10 @@ export function control(answer?: (commands: Command[]) => View) {
 			const id = requests.length + 1;
 			return Effect.gen(function*() {
 				requests.push({ _tag: 'search', id, text, named });
-				const items = yield* Deferred.make<Suggestion[]>();
+				const items = yield* Deferred.make<ReadonlyArray<Suggestion>>();
 				searches.set(id, items);
-				return yield* Deferred.await(items);
+				const found = yield* Deferred.await(items);
+				return Arr.copy(found);
 			}).pipe(Effect.ensuring(Effect.sync(() => { searches.delete(id); })));
 		}
 	};
@@ -67,11 +74,16 @@ export function control(answer?: (commands: Command[]) => View) {
 		requests,
 		restore() { delete window.listEngine; },
 		reply(data: Reply) {
-			Match.value(data).pipe(
-				Match.tag('suggestions', (data) => { const items = searches.get(data.id); if (items) Deferred.doneUnsafe(items, Effect.succeed(data.items)); }),
-				Match.tag('view', 'error', (data) => { const steps = runs.get(data.id); if (steps) Queue.offerUnsafe(steps, data); }),
-				Match.exhaustive
-			);
+			Match.exhaustive(Match.value(data).pipe(
+				Match.tag('suggestions', (data) => {
+					const items = searches.get(data.id);
+					if (items !== undefined) Deferred.doneUnsafe(items, Effect.succeed(data.items));
+				}),
+				Match.tag('view', 'error', (data) => {
+					const steps = runs.get(data.id);
+					if (steps !== undefined) Queue.offerUnsafe(steps, data);
+				})
+			));
 		}
 	};
 }

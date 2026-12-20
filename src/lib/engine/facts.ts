@@ -1,44 +1,84 @@
-export interface ItemFact { kind: 'item'; p: string; t: string; v: string; stated?: boolean }
-export interface YearFact { kind: 'year'; p: string; lo: number; hi: number }
+import * as Arr from 'effect/Array';
+import * as Function from 'effect/Function';
+import * as Option from 'effect/Option';
+import * as Order from 'effect/Order';
+import * as Str from 'effect/String';
+
+export interface ItemFact { readonly kind: 'item'; readonly p: string; readonly t: string; readonly v: string; readonly stated?: boolean }
+export interface YearFact { readonly kind: 'year'; readonly p: string; readonly lo: number; readonly hi: number }
 export type Fact = ItemFact | YearFact;
-export interface Known { id: string; items: Map<string, Set<string>>; years: Map<string, number[]> }
+export interface Known {
+	readonly id: string;
+	readonly items: ReadonlyMap<string, ReadonlySet<string>>;
+	readonly years: ReadonlyMap<string, ReadonlyArray<number>>;
+}
+/** Hierarchy -> value -> the values above it. */
+export type Ancestry = ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>;
 
 export const INSTANCE_OF = 'P31';
 export const SUBCLASS_OF = 'P279';
 
-export const order = (a: string, b: string) => (a === b ? 0 : a < b ? -1 : 1);
-export const chunk = <T>(xs: T[], n: number) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
-export const idOf = (uri: string) => uri.slice(uri.lastIndexOf('/') + 1);
-export const wd = (ids: string[]) => ids.map((id) => 'wd:' + id).join(' ');
-export const yearOf = (time: string) => parseInt(time.slice(0, time.indexOf('-', 1)), 10);
+/** Strings by UTF-16 code units, as `<` compares them. */
+export const order: Order.Order<string> = Order.String;
+/** Consecutive groups of `n`, the last one shorter. */
+export const chunk = Arr.chunksOf;
+export const idOf = (uri: string): string => Option.match(Str.lastIndexOf(uri, '/'), {
+	onNone: () => uri,
+	onSome: (at) => Str.slice(uri, at + 1)
+});
+export const wd = (ids: ReadonlyArray<string>): string => Function.pipe(ids, Arr.map((id: string) => 'wd:' + id), Arr.join(' '));
 
-export const keyOf = (f: Fact) => (f.kind === 'item' ? `${f.p}/${f.t}*=${f.v}` : `${f.p}:${f.lo}..${f.hi}`);
+/** A Wikidata time's year, signed: the digits before its first `-` after the sign. */
+const YEAR = /^[+-]?\d+/u;
+export const yearOf = (time: string): number => {
+	const year = YEAR.exec(time);
+	return year === null ? Number.NaN : Number(year[0]);
+};
+
+export const keyOf = (f: Fact): string => (f.kind === 'item' ? `${f.p}/${f.t}*=${f.v}` : `${f.p}:${f.lo}..${f.hi}`);
 
 // Both bounds are whole years, not instants at midnight on January 1.
-export const where = (facts: Fact[], subject = '?x') => facts.map((f) => f.kind === 'item'
+const condition = (subject: string, f: Fact): string => f.kind === 'item'
 	? `${subject} wdt:${f.p}/wdt:${f.t}* wd:${f.v} .`
-	: `${subject} wdt:${f.p} ?d${f.p} . FILTER(YEAR(?d${f.p}) >= ${f.lo} && YEAR(?d${f.p}) <= ${f.hi})`).join('\n');
+	: `${subject} wdt:${f.p} ?d${f.p} . FILTER(YEAR(?d${f.p}) >= ${f.lo} && YEAR(?d${f.p}) <= ${f.hi})`;
 
-export const keyOfList = (facts: Fact[]) => facts.map(x => keyOf(x)).sort().join(' & ');
+export const where: {
+	(subject?: string): (facts: ReadonlyArray<Fact>) => string;
+	(facts: ReadonlyArray<Fact>, subject?: string): string;
+} = Function.dual(
+	(args) => Arr.isArray(args[0]),
+	(facts: ReadonlyArray<Fact>, subject: string = '?x'): string => Function.pipe(facts, Arr.map((f: Fact) => condition(subject, f)), Arr.join('\n'))
+);
 
-export const groupsOf = (facts: Fact[]) => {
-	const groups = new Map<string, Fact[]>();
-	for (const f of facts) { const k = f.kind === 'item' ? f.p + '/' + f.t : keyOf(f); (groups.get(k) ?? groups.set(k, []).get(k)!).push(f); }
+export const keyOfList = (facts: ReadonlyArray<Fact>): string =>
+	Function.pipe(facts, Arr.map((f: Fact) => keyOf(f)), Arr.sort(Order.String), Arr.join(' & '));
+
+export const groupsOf = (facts: ReadonlyArray<Fact>): ReadonlyArray<ReadonlyArray<Fact>> => {
+	const groups = new Map<string, Array<Fact>>();
+	for (const f of facts) {
+		const k = f.kind === 'item' ? `${f.p}/${f.t}` : keyOf(f);
+		const group = groups.get(k);
+		if (group === undefined) groups.set(k, [f]);
+		else group.push(f);
+	}
 	return [...groups.values()];
 };
 
 /**
  * Every item fact a thing satisfies: each stated value, and each value above it in a hierarchy.
  * A value is stated once, in the most converging hierarchy where it has a parent (subclass-of when it has none).
- * @param anc hierarchy -> value -> values above it
  */
-export function factsOf(thing: Known, anc: Map<string, Map<string, Set<string>>>): Map<string, ItemFact> {
+export const factsOf: {
+	(anc: Ancestry): (thing: Known) => ReadonlyMap<string, ItemFact>;
+	(thing: Known, anc: Ancestry): ReadonlyMap<string, ItemFact>;
+} = Function.dual(2, (thing: Known, anc: Ancestry): ReadonlyMap<string, ItemFact> => {
 	const facts = new Map<string, ItemFact>();
 	const add = (f: ItemFact) => facts.set(keyOf(f), f);
-	const props = [...anc.keys()];
+	const hierarchies = [...anc.keys()];
 	for (const [p, values] of thing.items) for (const v of values) {
-		add({ kind: 'item', p, t: props.find((t) => anc.get(t)!.has(v)) ?? SUBCLASS_OF, v, stated: true });
-		for (const t of props) for (const a of anc.get(t)!.get(v) ?? []) add({ kind: 'item', p, t, v: a });
+		const stated = Option.getOrElse(Arr.findFirst(hierarchies, (t) => anc.get(t)?.has(v) === true), () => SUBCLASS_OF);
+		add({ kind: 'item', p, t: stated, v, stated: true });
+		for (const [t, above] of anc) for (const a of above.get(v) ?? []) add({ kind: 'item', p, t, v: a });
 	}
 	return facts;
-}
+});

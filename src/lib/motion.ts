@@ -1,6 +1,8 @@
+import * as Num from 'effect/Number';
+import * as Str from 'effect/String';
 import { prefersReducedMotion } from 'svelte/motion';
 
-export function bezier(x1: number, y1: number, x2: number, y2: number): (t: number) => number {
+function bezier(x1: number, y1: number, x2: number, y2: number): (t: number) => number {
 	const cx = 3 * x1;
 	const bx = 3 * (x2 - x1) - cx;
 	const ax = 1 - cx - bx;
@@ -38,15 +40,15 @@ export const EASE_OUT_CSS = 'cubic-bezier(0.23, 1, 0.32, 1)';
 export const easeInOut = bezier(0.77, 0, 0.175, 1);
 
 let input: 'pointer' | 'keyboard' = 'pointer';
-export function noteInput(event: KeyboardEvent | PointerEvent): void {
-	input = event.type.startsWith('key') ? 'keyboard' : 'pointer';
+export function noteInput(event: Readonly<Pick<KeyboardEvent | PointerEvent, 'type'>>): void {
+	input = Str.startsWith(event.type, 'key') ? 'keyboard' : 'pointer';
 }
 export const fromKeyboard = (): boolean => input === 'keyboard';
 export const still = (): boolean => prefersReducedMotion.current;
 
 export function moveMs(distance: number): number {
 	if (still() || fromKeyboard()) return 0;
-	return Math.min(Math.max(2 * distance, 150), 270);
+	return Num.clamp(2 * distance, { minimum: 150, maximum: 270 });
 }
 
 /** The reveal when the first guess lands, Superlogical's: each part rises 12px and sharpens from 3px of blur over
@@ -55,9 +57,9 @@ export const REVEAL = { rise: 12, blur: 3, duration: 600, step: 40, most: 8 };
 const EASE_REVEAL_CSS = 'cubic-bezier(0.22, 1, 0.36, 1)';
 export const revealDelay = (index: number): number => Math.min(index, REVEAL.most) * REVEAL.step;
 
-export function reveal({ index = 0, flat = false }: { index?: number; flat?: boolean } = {}) {
-	return (node: HTMLElement) => {
-		if (still()) return;
+export function reveal({ index = 0, flat = false }: { readonly index?: number; readonly flat?: boolean } = {}) {
+	return (node: unknown): (() => void) => {
+		if (still() || !(node instanceof HTMLElement)) return () => {};
 		node.style.opacity = '0';
 		let frame = requestAnimationFrame(() => {
 			frame = requestAnimationFrame(() => {
@@ -77,7 +79,7 @@ export function reveal({ index = 0, flat = false }: { index?: number; flat?: boo
 /** Jakub Krehel's icon swap: the new mark grows from a quarter of its size and sharpens from 4px of blur, 300ms.
  *  Under reduced motion it only fades. */
 const swapEase = bezier(0.2, 0, 0, 1);
-export function swap(_node: Element) {
+export function swap(_node?: unknown) {
 	if (still()) return { duration: 150, css: (t: number) => `opacity: ${t}` };
 	return {
 		duration: 300,

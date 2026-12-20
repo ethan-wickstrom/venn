@@ -4,7 +4,8 @@
 	import { cubicOut } from 'svelte/easing';
 	import { LETTER, arcPath, type Circle } from '#lib/reading.ts';
 
-	const MOVE = 520; // ms for a circle to take its new size and place
+	/* ms for a circle to take its new size and place */
+	const MOVE = 520;
 
 	let {
 		circle,
@@ -24,8 +25,8 @@
 		interactive?: boolean;
 		dim?: boolean;
 		picked?: boolean;
-		onchoose?: (key: string) => void;
-		onpoint?: (key: string | null) => void;
+		onchoose?: ((key: string) => void) | undefined;
+		onpoint?: ((key: string | null) => void) | undefined;
 	} = $props();
 
 	function onkeydown(event: KeyboardEvent) {
