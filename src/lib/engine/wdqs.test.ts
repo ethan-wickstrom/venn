@@ -1,6 +1,7 @@
 import { expect, it } from '@effect/vitest';
 import * as Clock from 'effect/Clock';
 import * as Deferred from 'effect/Deferred';
+import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Fiber from 'effect/Fiber';
@@ -299,3 +300,111 @@ it.effect.each([
 		expect(rows).toEqual([]);
 	}).pipe(Effect.provide(Network.layerTest(reply)));
 });
+
+// Pacer stays instead of effect/persistence/RateLimiter: fixed-window and token-bucket limiters compute
+// per-request delays up front, so timers queued before a tab suspends all expire together on wake and release
+// a burst. Pacer serializes starts behind one permit and reads the clock again after each sleep wakes.
+it.effect('does not burst queued queries when a suspended tab wakes after a long sleep', () => Effect.gen(function*() {
+	const base = yield* TestClock.testClockWith((clock) => Effect.succeed(clock));
+	let suspendedMs = 0;
+	const now = () => base.currentTimeMillisUnsafe() + suspendedMs;
+	const suspendedClock: Clock.Clock = {
+		currentTimeMillisUnsafe: now,
+		currentTimeMillis: Effect.sync(now),
+		currentTimeNanosUnsafe: () => BigInt(now()) * BigInt(1_000_000),
+		currentTimeNanos: Effect.sync(() => BigInt(now()) * BigInt(1_000_000)),
+		monotonicTimeNanosUnsafe: () => BigInt(now()) * BigInt(1_000_000),
+		monotonicTimeNanos: Effect.sync(() => BigInt(now()) * BigInt(1_000_000)),
+		sleep: (duration) => base.sleep(duration)
+	};
+	const { reply, starts } = startTimes(() => Response.json({ results: { bindings: [] } }));
+	yield* Effect.gen(function*() {
+		const client = yield* Network;
+		const first = yield* Effect.forkChild(client.sparql('one', []));
+		const second = yield* Effect.forkChild(client.sparql('two', []));
+		const third = yield* Effect.forkChild(client.sparql('three', []));
+		const fourth = yield* Effect.forkChild(client.sparql('four', []));
+		yield* Fiber.join(first);
+		yield* base.withLive(Effect.yieldNow);
+		expect(starts).toEqual([0]);
+		// Only request 2 holds a timer; requests 3 and 4 wait on the semaphore instead of pre-reserving slots.
+		expect(base.stateUnsafe().sleeps).toHaveLength(1);
+		// Shifting the clock by 10_000 - 350 simulates a 10-second tab suspension where request 2's 350 ms
+		// timer does not wake until wall time is already 10_000. Step to the exact wake instant (350 ms), then
+		// check 349 ms later (still silent) and 1 ms after that (starts at 10_350).
+		suspendedMs = 10_000 - 350;
+		yield* base.adjust(350);
+		yield* base.withLive(Effect.yieldNow);
+		expect(starts).toEqual([0, 10_000]);
+		yield* base.adjust(349);
+		yield* base.withLive(Effect.yieldNow);
+		expect(starts).toEqual([0, 10_000]);
+		yield* base.adjust(1);
+		yield* base.withLive(Effect.yieldNow);
+		expect(starts).toEqual([0, 10_000, 10_350]);
+		yield* base.adjust(350);
+		yield* base.withLive(Effect.yieldNow);
+		yield* Effect.all([Fiber.join(second), Fiber.join(third), Fiber.join(fourth)], { concurrency: 'unbounded' });
+		expect(starts).toEqual([0, 10_000, 10_350, 10_700]);
+	}).pipe(
+		Effect.provide(Network.layerTest(reply, Pacer.layer)),
+		Effect.provideService(Clock.Clock, suspendedClock)
+	);
+}));
+
+it.effect('deduplicates SPARQL reads by (columns, query, limitMs) and emits Slow per caller optionality', () => Effect.gen(function*() {
+	const gate = yield* Deferred.make<void>();
+	const x = { type: 'uri', value: 'http://www.wikidata.org/entity/Q1' };
+	const e = { type: 'uri', value: 'http://www.wikidata.org/entity/Q2' };
+	const { reply, requests } = inTurn((nth) => (nth === 0
+		? Deferred.await(gate).pipe(Effect.as(Response.json({ results: { bindings: [{ x }] } })))
+		: Effect.succeed(Response.json({ results: { bindings: [{ x, e }] } }))));
+	yield* Effect.gen(function*() {
+		const client = yield* Network;
+		const firstFiber = yield* Effect.forkChild(client.sparql('same', ['x'], 30000, true), { startImmediately: true });
+		const secondFiber = yield* Effect.forkChild(client.sparql('same', ['x'], 30000, false), { startImmediately: true });
+		yield* Deferred.done(gate, Exit.void);
+		const [first, second] = yield* Effect.all([Fiber.join(firstFiber), Fiber.join(secondFiber)], { concurrency: 'unbounded' });
+		expect(second).toBe(first);
+		expect(requests.count).toBe(1);
+		const repeated = yield* client.sparql('same', ['x'], 30000, false);
+		expect(repeated).toBe(first);
+		expect(requests.count).toBe(1);
+		const distinctColumns = yield* client.sparql('same', ['x', 'e'], 30000, false);
+		expect(distinctColumns).toEqual([{ x, e }]);
+		expect(distinctColumns).not.toBe(first);
+		expect(requests.count).toBe(2);
+	}).pipe(Effect.provide(Network.layerTest(reply)));
+}));
+
+it.effect('isolates mismatched limitMs budgets and preserves required Slow notices across shared lookups', () => Effect.gen(function*() {
+	const x = { type: 'uri', value: 'http://www.wikidata.org/entity/Q1' };
+	const { reply: slowThenOk, requests: budgetRequests } = inTurn(() =>
+		Effect.sleep(Duration.millis(1500)).pipe(Effect.as(Response.json({ results: { bindings: [{ x }] } })))
+	);
+	yield* Effect.gen(function*() {
+		const client = yield* Network;
+		const shortFiber = yield* Effect.forkChild(client.sparql('budget', ['x'], 1000, true).pipe(Effect.exit), { startImmediately: true });
+		const longFiber = yield* Effect.forkChild(client.sparql('budget', ['x'], 30000, false), { startImmediately: true });
+		yield* TestClock.adjust(Duration.millis(1000));
+		const shortExit = yield* Fiber.join(shortFiber);
+		expect(Exit.isFailure(shortExit)).toBe(true);
+		yield* TestClock.adjust(Duration.millis(500));
+		const rows = yield* Fiber.join(longFiber);
+		expect(rows).toEqual([{ x }]);
+		expect(budgetRequests.count).toBe(2);
+	}).pipe(Effect.provide(Network.layerTest(slowThenOk)));
+
+	yield* Effect.scoped(Effect.gen(function*() {
+		const client = yield* Network;
+		const sub = yield* PubSub.subscribe(client.notices);
+		const optionalFiber = yield* Effect.forkChild(client.sparql('shared-slow', ['x'], 1000, true).pipe(Effect.exit), { startImmediately: true });
+		const requiredFiber = yield* Effect.forkChild(client.sparql('shared-slow', ['x'], 1000, false).pipe(Effect.exit), { startImmediately: true });
+		yield* TestClock.adjust(Duration.millis(1000));
+		const [optionalExit, requiredExit] = yield* Effect.all([Fiber.join(optionalFiber), Fiber.join(requiredFiber)], { concurrency: 'unbounded' });
+		expect(Exit.isFailure(optionalExit)).toBe(true);
+		expect(Exit.isFailure(requiredExit)).toBe(true);
+		const notices = yield* PubSub.takeUpTo(sub, 10);
+		expect(notices).toEqual([{ _tag: 'Slow', text: 'One lookup took too long. I’m continuing with the answers I have.' }]);
+	})).pipe(Effect.provide(Network.layerTest(() => Effect.never)));
+}));

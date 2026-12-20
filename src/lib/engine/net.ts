@@ -4,11 +4,16 @@ import * as Clock from 'effect/Clock';
 import * as Context from 'effect/Context';
 import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
+import * as Equal from 'effect/Equal';
+import type * as Exit from 'effect/Exit';
 import * as Fiber from 'effect/Fiber';
+import * as Hash from 'effect/Hash';
+import * as HashMap from 'effect/HashMap';
 import * as Layer from 'effect/Layer';
 import * as Match from 'effect/Match';
 import * as Option from 'effect/Option';
 import * as PubSub from 'effect/PubSub';
+import * as Ref from 'effect/Ref';
 import * as Result from 'effect/Result';
 import * as S from 'effect/Schema';
 import * as Semaphore from 'effect/Semaphore';
@@ -48,12 +53,17 @@ class Busy extends S.TaggedError<Busy, { readonly brand: unique symbol }>()('Bus
 /** What the network says to the person while a run waits on it. A recovery note is shown once. */
 export type Notice = { readonly _tag: 'Slow'; readonly text: string } | { readonly _tag: 'Recovered'; readonly text: string };
 
+const isBoundRow = <K extends keyof Row>(row: Row, need: ReadonlyArray<K>): row is Bound<K> =>
+	Arr.every(need, (k) => row[k] !== undefined);
+
+const isBoundArray = <K extends keyof Row>(rows: ReadonlyArray<Row>, need: ReadonlyArray<K>): rows is ReadonlyArray<Bound<K>> =>
+	Arr.every(rows, (row) => isBoundRow(row, need));
+
 /** The rows, if every one binds every variable in need, else an InvalidAnswer that names the first one missing. */
-function bound<K extends keyof Row>(rows: ReadonlyArray<Row>, need: ReadonlyArray<K>): Effect.Effect<Array<Bound<K>>, InvalidAnswer> {
-	const has = (row: Row): row is Bound<K> => Arr.every(need, (k) => row[k] !== undefined);
+function bound<K extends keyof Row>(rows: ReadonlyArray<Row>, need: ReadonlyArray<K>): Effect.Effect<ReadonlyArray<Bound<K>>, InvalidAnswer> {
 	const out: Array<Bound<K>> = [];
 	for (const row of rows) {
-		if (!has(row)) {
+		if (!isBoundRow(row, need)) {
 			const missing = Option.getOrElse(Arr.findFirst(need, (k) => row[k] === undefined), () => '');
 			return Effect.fail(InvalidAnswer.make({ message: `row ${out.length} of the answer does not bind ?${missing}` }));
 		}
@@ -71,6 +81,10 @@ function messageOf(error: unknown): string {
 const transport = (cause: unknown) => Transport.make({ message: messageOf(cause), cause });
 
 const DEFAULT_PAUSE = Duration.seconds(5);
+const SPARQL_HOST = new URL(endpoint).host;
+const SPARQL_PAUSED = 'Wikidata query service paused';
+const GET_LIMIT_MS = 8000;
+
 /** How long a busy host asked to be left alone: its Retry-After when that is a future time, five seconds otherwise. */
 function pauseFor(response: HttpClientResponse.HttpClientResponse, minimum: Duration.Duration, now: number) {
 	const header = response.headers['retry-after'];
@@ -83,14 +97,45 @@ function pauseFor(response: HttpClientResponse.HttpClientResponse, minimum: Dura
 	return Duration.max(minimum, asked !== undefined && Duration.isGreaterThan(asked, Duration.zero) ? asked : DEFAULT_PAUSE);
 }
 
-type Read = { readonly url: string } | { readonly query: string; readonly need: ReadonlyArray<keyof Row>; readonly limitMs: number; readonly optional: boolean };
-type Answer = { readonly _tag: 'Rows'; readonly columns: string; readonly rows: ReadonlyArray<Row> } | { readonly _tag: 'Body'; readonly body: unknown };
+/**
+ * Cache key for a SPARQL query. Equality and hashing depend on `(columns, query, limitMs)` so callers with the same
+ * timeout budget share one lookup, while notice optionality stays caller-local and distinct deadlines stay isolated.
+ */
+class SparqlKey implements Equal.Equal {
+	readonly columns: string;
+	readonly query: string;
+	readonly need: ReadonlyArray<keyof Row>;
+	readonly limitMs: number;
 
-function binds<K extends keyof Row>(answer: Answer, need: ReadonlyArray<K>): answer is { readonly _tag: 'Rows'; readonly columns: string; readonly rows: ReadonlyArray<Bound<K>> } {
-	return answer._tag === 'Rows' && answer.columns === Arr.join(need, ',');
+	constructor(query: string, need: ReadonlyArray<keyof Row>, limitMs: number) {
+		this.columns = Arr.join(need, ',');
+		this.query = query;
+		this.need = need;
+		this.limitMs = limitMs;
+	}
+
+	[Equal.symbol](that: Equal.Equal): boolean {
+		return that instanceof SparqlKey
+			&& this.columns === that.columns
+			&& this.query === that.query
+			&& this.limitMs === that.limitMs;
+	}
+
+	[Hash.symbol](): number {
+		return Hash.combine(Hash.combine(Hash.string(this.columns), Hash.string(this.query)), Hash.number(this.limitMs));
+	}
 }
 
-class Lookup extends Context.Service<Lookup, Effect.Effect<Answer, Failure>>()('site/lib/engine/net/Lookup') {}
+/** One fetched JSON body wrapped in a fresh object so `Cache.invalidateWhen` tracks fetch identity even for primitives. */
+interface BoxedBody {
+	readonly value: unknown;
+}
+
+const keepSuccess = <A, E>(exit: Exit.Exit<A, E>) => Match.value(exit).pipe(
+	Match.tag('Success', () => Infinity),
+	Match.tag('Failure', () => 0),
+	Match.exhaustive
+);
 
 export interface ClientOptions {
 	readonly headers?: Readonly<Record<string, string>>;
@@ -104,99 +149,152 @@ export const createClient = Effect.fnUntraced(function*({ headers = {}, parallel
 	const slots = yield* Semaphore.make(parallel);
 	const notices = yield* Effect.acquireRelease(PubSub.unbounded<Notice>(), (hub) => PubSub.shutdown(hub));
 	const notify = (notice: Notice) => PubSub.publish(notices, notice).pipe(Effect.asVoid);
-	const memo = yield* Cache.makeWith((_: string) => Lookup.use((task) => slots.withPermit(task)), {
-		capacity: Infinity,
-		requireServicesAt: 'lookup',
-		timeToLive: (exit) => Match.value(exit).pipe(
-			Match.tag('Success', () => Infinity),
-			Match.tag('Failure', () => 0),
-			Match.exhaustive
-		)
-	});
 
 	// A rate limit applies to the host, including queued work, not just the read that hit it.
-	const pausedUntil = new Map<string, number>();
-	const open = (host: string, message: string): Effect.Effect<void, Paused> => Clock.currentTimeMillis.pipe(
-		Effect.flatMap((now) => now < (pausedUntil.get(host) ?? Number.NEGATIVE_INFINITY) ? Effect.fail(Paused.make({ message })) : Effect.void)
-	);
+	const pausedUntil = yield* Ref.make(HashMap.empty<string, number>());
+	const open = Effect.fnUntraced(function*(host: string, message: string): Effect.fn.Return<void, Paused> {
+		const now = yield* Clock.currentTimeMillis;
+		const pauses = yield* Ref.get(pausedUntil);
+		const until = pauses.pipe(HashMap.get(host), Option.getOrElse(() => Number.NEGATIVE_INFINITY));
+		if (now < until) return yield* Paused.make({ message });
+		return undefined;
+	});
 	const pause = Effect.fnUntraced(function*(host: string, response: HttpClientResponse.HttpClientResponse, minimum: Duration.Duration) {
 		const now = yield* Clock.currentTimeMillis;
 		const delay = pauseFor(response, minimum, now);
-		pausedUntil.set(host, Math.max(pausedUntil.get(host) ?? now, now + Duration.toMillis(delay)));
+		const deadline = now + Duration.toMillis(delay);
+		yield* Ref.update(pausedUntil, (map) => {
+			const current = map.pipe(HashMap.get(host), Option.getOrElse(() => now));
+			return HashMap.set(map, host, Math.max(current, deadline));
+		});
 		return delay;
 	});
 
-	/** One request and its answer, with no retry. A busy host fails it with Busy. */
-	const attempt = Effect.fnUntraced(function*(read: Read, host: string, paused: string) {
-		const graph = 'query' in read;
-		const limit = Duration.millis(graph ? read.limitMs : 8000);
-		const request = graph
-			? HttpClientRequest.post(endpoint).pipe(
-				HttpClientRequest.setHeaders({ Accept: 'application/sparql-results+json' }),
-				// Sent as a form the browser encodes itself, and the shape recordings are keyed on.
-				HttpClientRequest.setBody(HttpBody.raw(new URLSearchParams({ query: PREFIXES + '\n' + read.query, timeout: `${read.limitMs}ms` }), { contentType: 'application/x-www-form-urlencoded' })))
-			: HttpClientRequest.get(read.url);
+	// A busy host is asked once more after the pause it asked for, unless that pause outlasts the read's own limit.
+	const retryBusy = <A>(
+		run: () => Effect.Effect<A, Failure | Busy>,
+		limitMs: number,
+		paused: string,
+		onRecover: Effect.Effect<void> = Effect.void
+	): Effect.Effect<A, Failure> => Effect.catchTag(run(), 'Busy', ({ delay }) => Effect.gen(function*() {
+		if (Duration.toMillis(delay) > limitMs) return yield* Paused.make({ message: paused });
+		yield* Effect.sleep(delay);
+		const answer = yield* Effect.catchTag(run(), 'Busy', () => Effect.fail(Paused.make({ message: paused })));
+		yield* onRecover;
+		return answer;
+	}));
+
+	/** One SPARQL request and its validated rows, with no retry. A busy host fails it with Busy. */
+	const attemptSparql = Effect.fnUntraced(function*(key: SparqlKey): Effect.fn.Return<ReadonlyArray<Row>, Failure | Busy> {
+		const request = HttpClientRequest.post(endpoint).pipe(
+			HttpClientRequest.setHeaders({ Accept: 'application/sparql-results+json' }),
+			// Sent as a form the browser encodes itself, and the shape recordings are keyed on.
+			HttpClientRequest.setBody(HttpBody.raw(new URLSearchParams({ query: PREFIXES + '\n' + key.query, timeout: `${key.limitMs}ms` }), { contentType: 'application/x-www-form-urlencoded' }))
+		);
 		const exchange = Effect.gen(function*() {
-			yield* open(host, paused);
+			yield* open(SPARQL_HOST, SPARQL_PAUSED);
 			const response = yield* http.execute(request).pipe(Effect.mapError(transport));
 			if (response.status === 429 || response.status === 503) {
-				const delay = yield* pause(host, response, graph ? Duration.seconds(1) : DEFAULT_PAUSE);
+				const delay = yield* pause(SPARQL_HOST, response, Duration.seconds(1));
 				return yield* Busy.make({ delay });
 			}
-			if (graph && response.status === 504) return yield* TooSlow.make({ message: 'ran out of time' });
-			if (response.status < 200 || response.status >= 300) return yield* Transport.make({ message: `${host} answered ${response.status}` });
-			if (graph) {
-				const decoded = yield* HttpClientResponse.schemaBodyJson(selectResults)(response).pipe(Effect.mapError(transport));
-				return { _tag: 'Rows', columns: Arr.join(read.need, ','), rows: yield* bound(decoded.results.bindings, read.need) } satisfies Answer;
-			}
-			const body = yield* response.json.pipe(Effect.mapError(transport));
-			if (S.is(throttled)(body)) {
+			if (response.status === 504) return yield* TooSlow.make({ message: 'ran out of time' });
+			if (response.status < 200 || response.status >= 300) return yield* Transport.make({ message: `${SPARQL_HOST} answered ${response.status}` });
+			const decoded = yield* HttpClientResponse.schemaBodyJson(selectResults)(response).pipe(Effect.mapError(transport));
+			return yield* bound(decoded.results.bindings, key.need);
+		}).pipe(
+			// The deadline covers the request and its body, and starts once the read's turn comes.
+			Effect.timeoutOrElse({ duration: Duration.millis(key.limitMs), orElse: () => Effect.fail(TooSlow.make({ message: 'ran out of time' })) })
+		);
+		yield* open(SPARQL_HOST, SPARQL_PAUSED);
+		return yield* pacer.paced(exchange);
+	});
+
+	/** One GET request and its boxed JSON body, with no retry. A busy host fails it with Busy. */
+	const attemptGet = Effect.fnUntraced(function*(url: string, host: string, paused: string): Effect.fn.Return<BoxedBody, Failure | Busy> {
+		const request = HttpClientRequest.get(url);
+		yield* open(host, paused);
+		return yield* Effect.gen(function*() {
+			const response = yield* http.execute(request).pipe(Effect.mapError(transport));
+			if (response.status === 429 || response.status === 503) {
 				const delay = yield* pause(host, response, DEFAULT_PAUSE);
 				return yield* Busy.make({ delay });
 			}
-			if (S.is(refusal)(body)) return yield* InvalidAnswer.make({ message: paused });
-			return { _tag: 'Body', body } satisfies Answer;
+			if (response.status < 200 || response.status >= 300) return yield* Transport.make({ message: `${host} answered ${response.status}` });
+			const value = yield* response.json.pipe(Effect.mapError(transport));
+			if (S.is(throttled)(value)) {
+				const delay = yield* pause(host, response, DEFAULT_PAUSE);
+				return yield* Busy.make({ delay });
+			}
+			if (S.is(refusal)(value)) return yield* InvalidAnswer.make({ message: paused });
+			return { value };
 		}).pipe(
-			// The deadline covers the request and its body, and starts once the read's turn comes.
-			Effect.timeoutOrElse({ duration: limit, orElse: () => Effect.fail(TooSlow.make({ message: 'ran out of time' })) })
+			Effect.timeoutOrElse({ duration: Duration.millis(GET_LIMIT_MS), orElse: () => Effect.fail(TooSlow.make({ message: 'ran out of time' })) })
 		);
-		yield* open(host, paused);
-		return yield* graph ? pacer.paced(exchange) : exchange;
 	});
 
-	function background(key: string, read: Read): Effect.Effect<Answer, Failure> {
-		const graph = 'query' in read;
-		const host = new URL(graph ? endpoint : read.url).host;
-		const paused = graph ? 'Wikidata query service paused' : `${host} did not answer`;
-		const limitMs = graph ? read.limitMs : 8000;
-		// A busy host is asked once more after the pause it asked for, unless that pause outlasts the read's own limit.
-		const lookup = Effect.catchTag(attempt(read, host, paused), 'Busy', ({ delay }) => Effect.gen(function*() {
-			if (Duration.toMillis(delay) > limitMs) return yield* Paused.make({ message: paused });
-			yield* Effect.sleep(delay);
-			const answer = yield* Effect.catchTag(attempt(read, host, paused), 'Busy', () => Effect.fail(Paused.make({ message: paused })));
-			if (graph) yield* notify({ _tag: 'Recovered', text: 'Wikidata’s query service is answering again.' });
-			return answer;
-		}));
-		const observed = graph ? Effect.tapError(lookup, (failure) => Match.value(failure).pipe(
-			Match.tagsExhaustive({
-				TooSlow: () => read.optional ? Effect.void : notify({ _tag: 'Slow', text: 'One lookup took too long. I’m continuing with the answers I have.' }),
-				Transport: () => notify({ _tag: 'Slow', text: 'One lookup failed. I’m continuing with the answers I have.' }),
-				InvalidAnswer: () => Effect.void,
-				Paused: () => Effect.void
-			})
-		)) : lookup;
-		// The read belongs to the client, so a reader that stops waiting does not cancel it for the others.
-		return Cache.get(memo, key).pipe(
-			Effect.provideService(Lookup, observed),
+	const lookupGet = Effect.fnUntraced(function*(url: string): Effect.fn.Return<BoxedBody, Failure> {
+		const host = new URL(url).host;
+		const paused = `${host} did not answer`;
+		return yield* retryBusy(() => attemptGet(url, host, paused), GET_LIMIT_MS, paused);
+	});
+
+	const sparqlCache: Cache.Cache<SparqlKey, ReadonlyArray<Row>, Failure> = yield* Cache.makeWith(
+		(key: SparqlKey) => slots.withPermit(
+			retryBusy(
+				() => attemptSparql(key),
+				key.limitMs,
+				SPARQL_PAUSED,
+				notify({ _tag: 'Recovered', text: 'Wikidata’s query service is answering again.' })
+			)
+		),
+		{ capacity: Infinity, timeToLive: keepSuccess }
+	);
+
+	const getCache: Cache.Cache<string, BoxedBody, Failure> = yield* Cache.makeWith(
+		(url: string) => slots.withPermit(lookupGet(url)),
+		{ capacity: Infinity, timeToLive: keepSuccess }
+	);
+
+	// The read belongs to the client, so a reader that stops waiting does not cancel it for the others.
+	const shared = <K extends SparqlKey | string, A>(cache: Cache.Cache<K, A, Failure>, key: K): Effect.Effect<A, Failure> =>
+		Cache.get(cache, key).pipe(
 			Effect.forkIn(owner, { startImmediately: true }),
 			Effect.flatMap((producer) => Fiber.join(producer))
 		);
-	}
 
-	const sparql = Effect.fn('Network.sparql')(function*<K extends keyof Row>(body: string, need: ReadonlyArray<K>, limitMs = 30000, optional = false): Effect.fn.Return<ReadonlyArray<Bound<K>>, Failure> {
-		const answer = yield* background(`sparql ${Arr.join(need, ',')} ${body}`, { query: body, need, limitMs, optional });
-		if (!binds(answer, need)) return yield* Effect.die('Mismatched SPARQL cache entry');
-		return answer.rows;
+	// Shared failed reads hand every waiter the same Failure instance; emit Slow once per distinct failure
+	// so an optional caller never suppresses a required caller's notice and duplicate waiters do not double-emit.
+	const announced = new WeakSet<object>();
+
+	const sparql = Effect.fn('Network.sparql')(function*<K extends keyof Row>(
+		body: string,
+		need: ReadonlyArray<K>,
+		limitMs = 30000,
+		optional = false
+	): Effect.fn.Return<ReadonlyArray<Bound<K>>, Failure> {
+		const rows = yield* shared(sparqlCache, new SparqlKey(body, need, limitMs)).pipe(
+			Effect.tapError((failure) => Match.value(failure).pipe(
+				Match.tagsExhaustive({
+					TooSlow: () => {
+						if (optional || announced.has(failure)) return Effect.void;
+						announced.add(failure);
+						return notify({ _tag: 'Slow', text: 'One lookup took too long. I’m continuing with the answers I have.' });
+					},
+					Transport: () => {
+						if (announced.has(failure)) return Effect.void;
+						announced.add(failure);
+						return notify({ _tag: 'Slow', text: 'One lookup failed. I’m continuing with the answers I have.' });
+					},
+					InvalidAnswer: () => Effect.void,
+					Paused: () => Effect.void
+				})
+			))
+		);
+		if (!isBoundArray(rows, need)) {
+			return yield* InvalidAnswer.make({ message: `SPARQL answer does not bind ${Arr.join(need, ',')}` });
+		}
+		return rows;
 	});
 
 	// Interactive requests must not queue behind inference or its retry delays, and do not wait out a pause.
@@ -215,12 +313,10 @@ export const createClient = Effect.fnUntraced(function*({ headers = {}, parallel
 
 	// A URL's body is fetched once and decoded for each reader. A body that does not decode is let go, unless a newer one took its place.
 	const get = Effect.fn('Network.get')(function*<A>(url: string, schema: S.Decoder<A>): Effect.fn.Return<A, Failure> {
-		const key = 'get ' + url;
-		const answer = yield* background(key, { url });
-		if (answer._tag !== 'Body') return yield* Effect.die('Mismatched GET cache entry');
-		return yield* S.decodeUnknownEffect(schema)(answer.body).pipe(
+		const box = yield* shared(getCache, url);
+		return yield* S.decodeUnknownEffect(schema)(box.value).pipe(
 			Effect.mapError((cause) => InvalidAnswer.make({ message: cause.message, cause })),
-			Effect.tapError(() => Cache.invalidateWhen(memo, key, (current) => current === answer))
+			Effect.tapError(() => Cache.invalidateWhen(getCache, url, (current) => current === box))
 		);
 	});
 
