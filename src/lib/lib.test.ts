@@ -1,4 +1,4 @@
-import { describe, expect, it } from '@effect/vitest';
+import { describe, expect, expectTypeOf, it } from '@effect/vitest';
 import * as Arr from 'effect/Array';
 import * as Cause from 'effect/Cause';
 import * as Context from 'effect/Context';
@@ -874,6 +874,63 @@ describe('the page program', () => {
 		yield* Fiber.join(reentrantFiber);
 		expect(trace).toEqual(['0:first', '1:start', '1:done']);
 	}));
+
+	it.effect.each([
+		['immediate success cached', [true, true, true]],
+		['all failures retry each call', [false, false, false]],
+		['single failure then recovery', [false, true, true]],
+		['multiple failures then recovery cached', [false, false, true, false, true]]
+	] as const)('recovers across leading Transport failures and caches the first Session.lazy success (%s)', ([, outcomes]) => Effect.gen(function*() {
+		let attempts = 0;
+		let cachedIndex = -1;
+		const scope = yield* Scope.make();
+		const built = yield* Layer.build(
+			Tag.Session.lazy(
+				Layer.effect(
+					Tag.Session,
+					Effect.suspend(() => {
+						const index = attempts++;
+						const shouldSucceed = outcomes[index] ?? true;
+						if (!shouldSucceed) {
+							return Effect.fail(Transport.make({ message: `load-${index}` }));
+						}
+						cachedIndex = index;
+						return Effect.succeed(quiet(() => Effect.succeed(view(`session-${index}`))));
+					})
+				)
+			)
+		).pipe(Scope.provide(scope));
+		const session = Context.get(built, Tag.Session);
+		let firstSuccessAttempt = -1;
+		for (let i = 0; i < outcomes.length; i += 1) {
+			const result = yield* Effect.result(session.run([]));
+			if (firstSuccessAttempt === -1) {
+				if (outcomes[i] === true) {
+					firstSuccessAttempt = i;
+					expect(Result.isSuccess(result)).toBe(true);
+					if (Result.isSuccess(result)) expect(result.success.status.note).toBe(`session-${i}`);
+				} else {
+					expect(Result.isFailure(result)).toBe(true);
+				}
+			} else {
+				expect(Result.isSuccess(result)).toBe(true);
+				if (Result.isSuccess(result)) expect(result.success.status.note).toBe(`session-${firstSuccessAttempt}`);
+			}
+		}
+		const expectedAttempts = firstSuccessAttempt === -1 ? outcomes.length : firstSuccessAttempt + 1;
+		expect(attempts).toBe(expectedAttempts);
+		if (firstSuccessAttempt !== -1) expect(cachedIndex).toBe(firstSuccessAttempt);
+		yield* Scope.close(scope, Exit.void);
+	}));
+
+	it('enforces scoped-free EngineSession.run and Session.lazy layer types at compile time', () => {
+		expectTypeOf<Tag.EngineSession['run']>().returns.toEqualTypeOf<Effect.Effect<View, Failure>>();
+		expectTypeOf<Tag.EngineSession['search']>().returns.toEqualTypeOf<Effect.Effect<ReadonlyArray<Suggestion>, Failure>>();
+		expectTypeOf(Tag.Session.lazy).toEqualTypeOf<
+			<R>(layer: Layer.Layer<Tag.Session, Failure, R>) => Layer.Layer<Tag.Session, never, R>
+		>();
+		expect(typeof Tag.Session.lazy).toBe('function');
+	});
 });
 
 describe('the fixtures', () => {

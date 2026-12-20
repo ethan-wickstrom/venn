@@ -8,16 +8,19 @@ import * as Match from 'effect/Match';
 import * as Option from 'effect/Option';
 import * as Rec from 'effect/Record';
 import * as Result from 'effect/Result';
+import * as Schema from 'effect/Schema';
 import * as Str from 'effect/String';
-import { decodeSession } from './address.ts';
+import { decodeSession, encodeSession } from './address.ts';
 import type { PageConnection } from './application.ts';
+import { subjectOf } from './commands.ts';
+import { fold } from './engine/fold.ts';
 import { Live } from './machine.svelte.ts';
 import { actor, replay, type Machine } from './machine.ts';
 import { notice } from './ui/notice.ts';
-import { peek } from './page/peek.ts';
+import { peek, type Event as PeekEvent, type State as PeekState } from './page/peek.ts';
 import { session, type Event as SessionEvent } from './page/session.ts';
-import { showing, type Event as ShowingEvent } from './page/showing.ts';
-import type { Command, ItemId, List, Question, Row, Thing, View, Zone } from './contract.ts';
+import { showing, type Event as ShowingEvent, type State as ShowingState } from './page/showing.ts';
+import type { Answer, Command, GapKind, ItemId, List, Phase, PropertyId, Question, Row, Thing, View, Zone } from './contract.ts';
 import { Page, type Address } from './page.svelte.ts';
 import { emptyView } from './view.ts';
 import { questionCard, type Effect as CardEffect, type Event as CardEvent, type State as CardState } from './ui/question.ts';
@@ -28,6 +31,14 @@ const row = (id: ItemId, zone: Zone): Row => ({ ...thing(id, `label of ${id}`), 
 const viewOf = (rows: ReadonlyArray<Row>, more: Readonly<Partial<View>> = {}): View => ({ ...emptyView, status: { phase: 'asking', note: '' }, table: { ...emptyView.table, rows }, ...more });
 /** The item at `at`; a test that reaches for a missing one fails there. */
 const nth = <A>(items: ReadonlyArray<A>, at: number): A => Option.getOrThrowWith(Arr.get(items, at), () => new Error(`nothing at ${at}`));
+
+const itemIdSchema = (maximum: number) => Schema.Literals(Arr.makeBy(maximum, (index): ItemId => `Q${index + 1}`));
+const propertyIdSchema = Schema.Literals(Arr.makeBy(99, (index): PropertyId => `P${index + 1}`));
+const answerSchema = Schema.Literals(['yes', 'no', 'unsure'] satisfies ReadonlyArray<Answer>);
+const zoneSchema = Schema.Literals(['yours', 'sure', 'doubt', 'out'] satisfies ReadonlyArray<Zone>);
+const phaseSchema = Schema.Literals(['empty', 'naming', 'reading', 'asking', 'guessed', 'nothing', 'error'] satisfies ReadonlyArray<Phase>);
+const gapKindSchema = Schema.Literals(['looks', 'categories', 'ancestors', 'counts', 'rules', 'members', 'facts', 'fame'] satisfies ReadonlyArray<GapKind>);
+const partialSchema = Schema.Union([Schema.Undefined, Schema.Literals(['list', 'membership'])]);
 
 describe('a running machine', () => {
 	type Event = 'first' | 'second';
@@ -176,6 +187,152 @@ describe('the session', () => {
 		expect(session.step(state, { _tag: 'revised', at: 7, value: null })).toEqual([state, []]);
 		expect(play([{ _tag: 'detailed', id: 'Q1', text: ' Galileo ' }], state).commands[0]).toEqual({ _tag: 'name', id: 'Q1', cells: ['1610', 'Galileo'] });
 	});
+
+	const sessionItemIdSchema = itemIdSchema(99);
+	const listKeySchema = Schema.Literals(Arr.makeBy(9, (index) => `list-${index + 1}`));
+	const labelTextSchema = Schema.Literals(['Io', 'Io (moon)', 'Europa', '(500) Days', '1610', 'Film: 1979', 'Galileo']);
+	const detailTextSchema = Schema.Literals(['', '  ', '1610', ' Galileo ', '1979: sci-fi']);
+	const cellTextSchema = Schema.Literals(['1610', '1979', 'moon', 'a:b']);
+	const cellsSchema = Schema.Array(cellTextSchema).check(Schema.isMaxLength(3));
+	const sessionThingSchema = Schema.Struct({ id: sessionItemIdSchema, label: labelTextSchema, description: Schema.Literal('') });
+	const subjectKeySchema = Schema.Union([sessionItemIdSchema, listKeySchema]);
+	const labelEntriesSchema = Schema.Array(Schema.Tuple([subjectKeySchema, labelTextSchema])).check(Schema.isMaxLength(6));
+	const namedEntrySchema = Schema.Struct({ thing: sessionThingSchema, cells: cellsSchema });
+
+	const commandSchema = Schema.Union([
+		Schema.TaggedStruct('name', { id: sessionItemIdSchema }),
+		Schema.TaggedStruct('name', {
+			id: sessionItemIdSchema,
+			cells: Schema.Array(cellTextSchema).check(Schema.isBetweenLength(1, 3))
+		}),
+		Schema.TaggedStruct('unname', { id: sessionItemIdSchema }),
+		Schema.TaggedStruct('answer', { thing: sessionItemIdSchema, value: answerSchema }),
+		Schema.TaggedStruct('rule', { list: listKeySchema, value: answerSchema }),
+		Schema.TaggedStruct('pick', { list: listKeySchema }),
+		Schema.TaggedStruct('missing', { id: sessionItemIdSchema }),
+		Schema.TaggedStruct('drop', { id: sessionItemIdSchema }),
+		Schema.TaggedStruct('column', { property: propertyIdSchema }),
+		Schema.TaggedStruct('uncolumn', { property: propertyIdSchema })
+	]);
+	const commandsSchema = Schema.Array(commandSchema).check(Schema.isMaxLength(30));
+
+	const sessionEventSpecSchema = Schema.Union([
+		Schema.TaggedStruct('opened', {
+			commands: Schema.Array(commandSchema).check(Schema.isMaxLength(6)),
+			labels: labelEntriesSchema
+		}),
+		Schema.TaggedStruct('unreadable', {}),
+		Schema.TaggedStruct('named', { thing: sessionThingSchema, cells: cellsSchema }),
+		Schema.TaggedStruct('began', { things: Schema.Array(namedEntrySchema).check(Schema.isMaxLength(4)) }),
+		Schema.TaggedStruct('did', {
+			command: commandSchema,
+			label: Schema.Union([Schema.Undefined, labelTextSchema])
+		}),
+		Schema.TaggedStruct('confirmed', { id: sessionItemIdSchema, label: labelTextSchema }),
+		Schema.TaggedStruct('detailed', { id: sessionItemIdSchema, text: detailTextSchema }),
+		Schema.TaggedStruct('undropped', { id: sessionItemIdSchema }),
+		Schema.TaggedStruct('revised', {
+			at: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 12 })),
+			value: Schema.NullOr(answerSchema)
+		}),
+		Schema.TaggedStruct('restarted', {}),
+		Schema.TaggedStruct('restored', {}),
+		Schema.TaggedStruct('learned', {
+			labels: labelEntriesSchema,
+			things: Schema.Array(sessionThingSchema).check(Schema.isMaxLength(3))
+		})
+	]);
+	const sessionEventsSchema = Schema.Array(sessionEventSpecSchema).check(Schema.isMaxLength(25));
+
+	const toSessionEvent = (spec: typeof sessionEventSpecSchema.Type): SessionEvent =>
+		Match.value(spec).pipe(
+			Match.withReturnType<SessionEvent>(),
+			Match.tag('opened', (opened) => ({ _tag: 'opened', commands: opened.commands, labels: Rec.fromEntries(opened.labels) })),
+			Match.tag('learned', (learned) => ({ _tag: 'learned', labels: Rec.fromEntries(learned.labels), things: learned.things })),
+			Match.tag('unreadable', 'named', 'began', 'did', 'confirmed', 'detailed', 'undropped', 'revised', 'restarted', 'restored', (event) => event),
+			Match.exhaustive
+		);
+
+	const assertFoldInvariants = (commands: ReadonlyArray<Command>) => {
+		const folded = fold(commands);
+		expect(new Set(folded.named).size).toBe(folded.named.length);
+		expect(new Set(folded.columns).size).toBe(folded.columns.length);
+		for (const id of folded.named) {
+			expect(folded.evidence.answers.has(id)).toBe(false);
+		}
+		for (const cells of folded.cellsOf.values()) {
+			expect(cells.length).toBeGreaterThan(0);
+		}
+		return folded;
+	};
+
+	it.prop(
+		'restores exact commands and labels when restarted is immediately followed by restored',
+		{ specs: sessionEventsSchema },
+		({ specs }) => {
+			const before = play(Arr.map(specs, (spec) => toSessionEvent(spec)));
+			const beforeFolded = assertFoldInvariants(before.commands);
+			const [cleared, clearEffects] = session.step(before, { _tag: 'restarted' });
+			expect(cleared.commands).toEqual([]);
+			expect(cleared.labels).toEqual({});
+			expect(clearEffects).toEqual([{ _tag: 'changed', commands: [], labels: {} }]);
+			const [restored, restoreEffects] = session.step(cleared, { _tag: 'restored' });
+			expect(restored.commands).toEqual(before.commands);
+			expect(restored.labels).toEqual(before.labels);
+			expect(restored.restarted).toBeNull();
+			const expectedSubjects = new Set(Arr.getSomes(Arr.map(before.commands, (command) => Option.fromNullishOr(subjectOf(command)))));
+			const expectedLabels = Rec.filter(before.labels, (_, key) => expectedSubjects.has(key));
+			expect(restoreEffects).toEqual([{ _tag: 'changed', commands: before.commands, labels: expectedLabels }]);
+			expect(fold(restored.commands)).toEqual(beforeFolded);
+		}
+	);
+
+	it.prop(
+		'emits changed effects whose label keys are all subjects of changed.commands',
+		{ specs: sessionEventsSchema },
+		({ specs }) => {
+			let state = session.initial;
+			for (const spec of specs) {
+				const [next, effects] = session.step(state, toSessionEvent(spec));
+				for (const effect of effects) {
+					const subjects = new Set(Arr.getSomes(Arr.map(effect.commands, (command) => Option.fromNullishOr(subjectOf(command)))));
+					for (const key of Rec.keys(effect.labels)) {
+						expect(subjects.has(key)).toBe(true);
+					}
+				}
+				state = next;
+			}
+		}
+	);
+
+	it.prop(
+		'round-trips valid commands and labels through session, address encoding, and fold without throwing',
+		{ commands: commandsSchema, labelEntries: labelEntriesSchema },
+		({ commands, labelEntries }) => {
+			const labels = Rec.fromEntries(labelEntries);
+			let state = session.step(session.initial, { _tag: 'opened', commands: [], labels })[0];
+			let lastChanged: Readonly<{ readonly commands: ReadonlyArray<Command>; readonly labels: Readonly<Record<string, string>> }> = {
+				commands: [],
+				labels: {}
+			};
+			for (const command of commands) {
+				const [next, effects] = session.step(state, { _tag: 'did', command });
+				state = next;
+				const changed = Arr.last(effects);
+				if (Option.isSome(changed)) {
+					lastChanged = { commands: changed.value.commands, labels: changed.value.labels };
+				}
+			}
+			expect(state.commands).toEqual(commands);
+			const folded = assertFoldInvariants(state.commands);
+			const decoded = decodeSession(encodeSession(lastChanged));
+			expect(Result.isSuccess(decoded)).toBe(true);
+			if (Result.isSuccess(decoded)) {
+				expect(decoded.success).toEqual(lastChanged);
+				expect(fold(decoded.success.commands)).toEqual(folded);
+			}
+		}
+	);
 });
 
 describe('the showing', () => {
@@ -322,6 +479,128 @@ describe('the showing', () => {
 		const frozen = play([{ _tag: 'froze', view: first }]);
 		expect(machine.step(frozen, { _tag: 'viewed', view: emptyView, done: true })).toEqual([frozen, []]);
 	});
+
+	const showingRowSpecSchema = Schema.Struct({ id: itemIdSchema(8), zone: zoneSchema });
+	const showingViewSpecSchema = Schema.Struct({
+		phase: phaseSchema,
+		partial: partialSchema,
+		hasGaps: Schema.Boolean,
+		gaps: Schema.Array(gapKindSchema).check(Schema.isMaxLength(4)),
+		guess: Schema.NullOr(Schema.Literals(['moons', 'planets', 'films'])),
+		hasQuestion: Schema.Boolean,
+		hasChange: Schema.Boolean,
+		rows: Schema.Array(showingRowSpecSchema).check(Schema.isMaxLength(6))
+	});
+	const showingEventSpecSchema = Schema.Union([
+		Schema.TaggedStruct('asked', { ask: Schema.Literals(['q1', 'q2']), replace: Schema.Boolean }),
+		Schema.TaggedStruct('cleared', {}),
+		Schema.TaggedStruct('viewed', { view: showingViewSpecSchema, done: Schema.Boolean }),
+		Schema.TaggedStruct('repaired', { view: showingViewSpecSchema }),
+		Schema.TaggedStruct('failed', { message: Schema.Literals(['timeout', 'offline']) }),
+		Schema.TaggedStruct('froze', { view: showingViewSpecSchema }),
+		Schema.TaggedStruct('swept', {})
+	]);
+	const showingEventsSchema = Schema.Array(showingEventSpecSchema).check(Schema.isMaxLength(25));
+
+	const uniqueRows = (rows: ReadonlyArray<Row>): Array<Row> =>
+		Arr.fromIterable(new Map(Arr.map(rows, (entry) => [entry.id, entry] as const)).values());
+	const toShowingView = (spec: typeof showingViewSpecSchema.Type): View =>
+		viewOf(uniqueRows(Arr.map(spec.rows, ({ id, zone }) => row(id, zone))), {
+			status: {
+				phase: spec.phase,
+				note: '',
+				...(spec.partial === undefined ? {} : { partial: spec.partial }),
+				...(spec.hasGaps ? { gaps: spec.gaps } : {})
+			},
+			guess: spec.guess,
+			question: spec.hasQuestion ? { _tag: 'closing', list: spec.guess ?? 'moons', text: 'Is this your whole list?' } : null,
+			change: spec.hasChange ? { text: 'updated', joined: [], left: [] } : null
+		});
+	const toShowingEvent = (spec: typeof showingEventSpecSchema.Type): ShowingEvent<string> =>
+		Match.value(spec).pipe(
+			Match.withReturnType<ShowingEvent<string>>(),
+			Match.tag('viewed', ({ view, done }) => ({ _tag: 'viewed', view: toShowingView(view), done })),
+			Match.tag('repaired', ({ view }) => ({ _tag: 'repaired', view: toShowingView(view) })),
+			Match.tag('froze', ({ view }) => ({ _tag: 'froze', view: toShowingView(view) })),
+			Match.tag('asked', 'cleared', 'failed', 'swept', (event) => event),
+			Match.exhaustive
+		);
+
+	it.prop('keeps beat monotonically non-decreasing across any event sequence', { specs: showingEventsSchema }, ({ specs }) => {
+		let state = machine.initial;
+		for (const spec of specs) {
+			const [next] = machine.step(state, toShowingEvent(spec));
+			expect(next.beat).toBeGreaterThanOrEqual(state.beat);
+			state = next;
+		}
+	});
+
+	it.prop(
+		'leaves state unchanged and emits no effects on viewed while idle or frozen',
+		{ specs: showingEventsSchema, viewSpec: showingViewSpecSchema, done: Schema.Boolean },
+		({ specs, viewSpec, done }) => {
+			let state = machine.initial;
+			for (const spec of specs) {
+				const event = toShowingEvent(spec);
+				if (event._tag === 'viewed' && (state.work._tag === 'idle' || state.work._tag === 'frozen')) {
+					const [next, effects] = machine.step(state, event);
+					expect(next).toBe(state);
+					expect(effects).toEqual([]);
+				}
+				state = machine.step(state, event)[0];
+			}
+			if (state.work._tag === 'idle' || state.work._tag === 'frozen') {
+				const [next, effects] = machine.step(state, { _tag: 'viewed', view: toShowingView(viewSpec), done });
+				expect(next).toBe(state);
+				expect(effects).toEqual([]);
+			}
+		}
+	);
+
+	it.prop(
+		'never applies repaired over an open question, non-idle work, or an error view',
+		{ specs: showingEventsSchema, repairSpec: showingViewSpecSchema },
+		({ specs, repairSpec }) => {
+			const checkRepair = (current: ShowingState, candidate: View) => {
+				const blocked =
+					current.view.question !== null ||
+					current.work._tag !== 'idle' ||
+					candidate.status.phase === 'error';
+				const [next, effects] = machine.step(current, { _tag: 'repaired', view: candidate });
+				if (blocked) {
+					expect(next).toBe(current);
+					expect(effects).toEqual([]);
+					expect(next.view.question).toBe(current.view.question);
+				}
+			};
+			let state = machine.initial;
+			for (const spec of specs) {
+				const event = toShowingEvent(spec);
+				if (event._tag === 'repaired') checkRepair(state, event.view);
+				state = machine.step(state, event)[0];
+			}
+			const repairView = toShowingView(repairSpec);
+			checkRepair(state, repairView);
+			checkRepair(state, { ...repairView, status: { ...repairView.status, phase: 'error' } });
+			checkRepair(state, { ...repairView, status: { phase: 'asking', note: '' } });
+		}
+	);
+
+	it.prop('removes all leaving rows on swept and never drops a non-leaving row', { specs: showingEventsSchema }, ({ specs }) => {
+		const checkSweep = (current: ShowingState) => {
+			const expected = Arr.filter(current.rows, (entry) => !entry.leaving);
+			const [next, effects] = machine.step(current, { _tag: 'swept' });
+			expect(effects).toEqual([]);
+			expect(Arr.some(next.rows, (entry) => entry.leaving)).toBe(false);
+			expect(next.rows).toEqual(expected);
+		};
+		let state = machine.initial;
+		for (const spec of specs) {
+			checkSweep(state);
+			state = machine.step(state, toShowingEvent(spec))[0];
+		}
+		checkSweep(state);
+	});
 });
 
 describe('the peek', () => {
@@ -347,6 +626,67 @@ describe('the peek', () => {
 		expect(machine.step(askingB, { _tag: 'failed', list: 'b' })).toEqual([{ _tag: 'away' }, []]);
 		expect(machine.step(machine.initial, { _tag: 'failed', list: 'a' })).toEqual([machine.initial, []]);
 	});
+
+	const peekListSchema = Schema.Literals(['a', 'b', 'c', 'd']);
+	const peekSizeSchema = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 }));
+	const peekAskSchema = Schema.Literals(['ask-1', 'ask-2', 'ask-3']);
+	const peekIdsSchema = Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8 }))).check(Schema.isMaxLength(5));
+	const peekEventSpecSchema = Schema.Union([
+		Schema.TaggedStruct('pointed', { list: peekListSchema, size: peekSizeSchema, ask: peekAskSchema }),
+		Schema.TaggedStruct('previewed', { list: peekListSchema, ids: peekIdsSchema }),
+		Schema.TaggedStruct('failed', { list: peekListSchema }),
+		Schema.TaggedStruct('left', {})
+	]);
+	const peekEventsSchema = Schema.Array(peekEventSpecSchema).check(Schema.isMaxLength(25));
+
+	const toPeekEvent = (spec: typeof peekEventSpecSchema.Type): PeekEvent<string, number, string> =>
+		Match.value(spec).pipe(
+			Match.withReturnType<PeekEvent<string, number, string>>(),
+			Match.tag('previewed', ({ list, ids }) => ({ _tag: 'previewed', list, ids: new Set(ids) })),
+			Match.tag('pointed', 'failed', 'left', (event) => event),
+			Match.exhaustive
+		);
+
+	it.prop('always lands in away on left from any reachable state', { specs: peekEventsSchema }, ({ specs }) => {
+		const state = Arr.reduce(specs, machine.initial, (current, spec) => machine.step(current, toPeekEvent(spec))[0]);
+		const [after, effects] = machine.step(state, { _tag: 'left' });
+		expect(after).toEqual({ _tag: 'away' });
+		expect(effects).toEqual(state._tag === 'away' ? [] : [{ _tag: 'cancel' }]);
+	});
+
+	it.prop(
+		'treats previewed for any list other than the currently asking list as a no-op',
+		{ specs: peekEventsSchema, list: peekListSchema, ids: peekIdsSchema },
+		({ specs, list, ids }) => {
+			const checkPreview = (current: Readonly<PeekState<string, number>>, target: string, nextIds: ReadonlySet<number>) => {
+				const [after, effects] = machine.step(current, { _tag: 'previewed', list: target, ids: nextIds });
+				expect(effects).toEqual([]);
+				if (current._tag !== 'asking' || current.list !== target) {
+					expect(after).toBe(current);
+				} else {
+					expect(after).toEqual({ _tag: 'shown', list: current.list, size: current.size, ids: nextIds });
+				}
+			};
+			let state = machine.initial;
+			for (const spec of specs) {
+				const event = toPeekEvent(spec);
+				if (event._tag === 'previewed') checkPreview(state, event.list, event.ids);
+				state = machine.step(state, event)[0];
+			}
+			checkPreview(state, list, new Set(ids));
+		}
+	);
+
+	it.prop(
+		'always emits cancel then ask for the new list and enters asking on pointed',
+		{ specs: peekEventsSchema, list: peekListSchema, size: peekSizeSchema, ask: peekAskSchema },
+		({ specs, list, size, ask }) => {
+			const state = Arr.reduce(specs, machine.initial, (current, spec) => machine.step(current, toPeekEvent(spec))[0]);
+			const [after, effects] = machine.step(state, { _tag: 'pointed', list, size, ask });
+			expect(after).toEqual({ _tag: 'asking', list, size });
+			expect(effects).toEqual([{ _tag: 'cancel' }, { _tag: 'ask', list, ask }]);
+		}
+	);
 });
 
 describe('the notice', () => {

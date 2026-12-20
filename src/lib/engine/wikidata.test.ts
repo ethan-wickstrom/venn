@@ -1,4 +1,4 @@
-import { expect, it } from '@effect/vitest';
+import { expect, expectTypeOf, it } from '@effect/vitest';
 import * as Arr from 'effect/Array';
 import * as Effect from 'effect/Effect';
 import * as Function from 'effect/Function';
@@ -10,7 +10,7 @@ import * as engineIndex from './index.ts';
 import * as net from './net.ts';
 import { pathProperties, Wikidata, type Path } from './wikidata.ts';
 import { getBit } from './bits.ts';
-import { groupsOf, where, type Fact, type ItemFact, type YearFact } from './facts.ts';
+import { groupsOf, where, type Fact, type FactGroup, type ItemFact, type YearFact } from './facts.ts';
 
 type Reply = net.Reply;
 
@@ -174,6 +174,32 @@ it('returns property tuples for every path variant and keeps error classes ident
 	expect(Function.pipe(paths, Arr.map((path) => pathProperties(path)))).toEqual([['P57'], ['P361'], ['P57', 'P19'], ['P577']]);
 	expect([net.Transport, net.TooSlow, net.InvalidAnswer, net.Paused]).toEqual([errors.Transport, errors.TooSlow, errors.InvalidAnswer, errors.Paused]);
 	expect([engineIndex.Transport, engineIndex.TooSlow, engineIndex.InvalidAnswer, engineIndex.Paused]).toEqual([errors.Transport, errors.TooSlow, errors.InvalidAnswer, errors.Paused]);
+});
+
+it('enforces compile-time contracts for FactGroup, Path, Fact tags, and pathProperties', () => {
+	type ItemsGroup = Extract<FactGroup, { readonly _tag: 'items' }>;
+	type Out2Path = Extract<Path, { readonly _tag: 'out2' }>;
+	type SingleHopPath = Extract<Path, { readonly _tag: 'out' | 'in' | 'year' }>;
+
+	expectTypeOf<ItemsGroup['facts']>().toEqualTypeOf<Arr.NonEmptyReadonlyArray<ItemFact>>();
+	expectTypeOf<Out2Path>().toEqualTypeOf<{ readonly _tag: 'out2'; readonly p: string; readonly q: string }>();
+	expectTypeOf<Out2Path['p']>().toEqualTypeOf<string>();
+	expectTypeOf<Out2Path['q']>().toEqualTypeOf<string>();
+	expectTypeOf<{ readonly _tag: 'out2'; readonly p: string }>().not.toExtend<Out2Path>();
+	expectTypeOf<{ readonly _tag: 'out2'; readonly q: string }>().not.toExtend<Out2Path>();
+	expectTypeOf<SingleHopPath>().not.toHaveProperty('q');
+	expectTypeOf<'q'>().not.toExtend<keyof SingleHopPath>();
+	expectTypeOf<ItemFact['_tag']>().toEqualTypeOf<'item'>();
+	expectTypeOf<YearFact['_tag']>().toEqualTypeOf<'year'>();
+	expectTypeOf(pathProperties).returns.toEqualTypeOf<Arr.NonEmptyReadonlyArray<string>>();
+
+	const itemFact: ItemFact = { _tag: 'item', p: 'P31', t: 'P279', v: 'Q5' };
+	const yearFact: YearFact = { _tag: 'year', p: 'P577', lo: 1979, hi: 1982 };
+	expect(groupsOf([itemFact, yearFact])).toEqual([
+		{ _tag: 'items', p: 'P31', t: 'P279', facts: [itemFact] },
+		{ _tag: 'year', fact: yearFact }
+	]);
+	expect(pathProperties({ _tag: 'out2', p: 'P57', q: 'P19' })).toEqual(['P57', 'P19']);
 });
 
 it.effect('rejects Q0 and non-item entity IDs at Wikidata parse boundaries', () => {

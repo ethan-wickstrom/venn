@@ -1,8 +1,11 @@
 import { expect, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as S from 'effect/Schema';
+import * as TestSchema from 'effect/testing/TestSchema';
+import { InvalidAnswer, Paused, TooSlow, Transport } from './errors.ts';
 import { Network, type Reply } from './net.ts';
-import { categoryMembers, selectResults } from './responses.ts';
+import { categoryMembers, refusal, selectResults, throttled } from './responses.ts';
 
 const members = S.decodeUnknownEffect(categoryMembers);
 const decodeRow = (row: unknown) => S.decodeUnknownEffect(selectResults)({ results: { bindings: [row] } }).pipe(
@@ -108,3 +111,33 @@ it.effect('a request does not resubmit a broken body, but allows a new lookup', 
 		expect(asked).toHaveLength(2);
 	}).pipe(Effect.provide(Network.layerTest(fetch)));
 });
+
+it.effect('validates response and error schema contracts with TestSchema.Asserts', () => Effect.gen(function*() {
+	const selectAsserts = new TestSchema.Asserts(selectResults);
+	const throttledAsserts = new TestSchema.Asserts(throttled);
+	const refusalAsserts = new TestSchema.Asserts(refusal);
+	const failureUnion = S.Union([Transport, TooSlow, InvalidAnswer, Paused]);
+	const failureAsserts = new TestSchema.Asserts(failureUnion);
+	const checks = yield* Effect.all([
+		selectAsserts.decoding().succeedEffect({
+			results: { bindings: [{ x: { type: 'uri', value: 'http://www.wikidata.org/entity/Q3123' } }] }
+		}),
+		selectAsserts.decoding().failEffect(
+			{ results: { bindings: [{ x: { type: 'bnode', value: 'b0' } }] } },
+			'Expected "uri"\n  at ["results"]["bindings"][0]["x"]["type"]'
+		),
+		throttledAsserts.decoding().succeedEffect({ error: { code: 'maxlag' } }),
+		throttledAsserts.decoding().succeedEffect({ error: { code: 'ratelimited' } }),
+		throttledAsserts.decoding().failEffect(
+			{ error: { code: 'other' } },
+			'Expected "maxlag" | "ratelimited"\n  at ["error"]["code"]'
+		),
+		refusalAsserts.decoding().succeedEffect({ error: { code: 'badquery' } }),
+		refusalAsserts.decoding().failEffect({ ok: true }, 'Missing key\n  at ["error"]'),
+		failureAsserts.make().succeedEffect(Transport.make({ message: 'offline' })),
+		failureAsserts.make().succeedEffect(TooSlow.make({ message: 'timeout' })),
+		failureAsserts.make().succeedEffect(InvalidAnswer.make({ message: 'bad shape' })),
+		failureAsserts.make().succeedEffect(Paused.make({ message: 'paused' }))
+	], { concurrency: 'unbounded' }).pipe(Effect.exit);
+	expect(Exit.isSuccess(checks)).toBe(true);
+}));

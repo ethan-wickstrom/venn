@@ -365,4 +365,41 @@ describe('PageHost', () => {
 		});
 		expect(unread).toEqual({ _tag: 'unread' });
 	}));
+
+	it.effect.each([
+		['single write', ['a']],
+		['two-write burst', ['a', 'b']],
+		['long burst keeping last', ['a', 'b', 'c', 'd', 'e']],
+		['repeated values', ['b', 'a', 'b', 'a', 'a', 'c']]
+	] as const)('coalesces Queue.sliding(1) bursts (%s) so writes stay serialized and keep the final fragment', ([, fragments]) => Effect.gen(function*() {
+		const scope = yield* Scope.make();
+		const written: Array<string> = [];
+		let active = 0;
+		let maxActive = 0;
+		const firstGate = yield* Deferred.make<void>();
+		const host = yield* makePageHost({
+			readAddress: () => '',
+			hrefAddress: () => 'https://example.test/',
+			writeAddress: (fragment) => Effect.gen(function*() {
+				active += 1;
+				maxActive = Math.max(maxActive, active);
+				if (written.length === 0) yield* Deferred.await(firstGate);
+				written.push(fragment);
+				active -= 1;
+			}),
+			downloadCsv: () => 'blob:unused',
+			revokeUrl: () => {}
+		}).pipe(
+			Scope.provide(scope),
+			Effect.provide(mockClipboard(() => Effect.void))
+		);
+		for (const fragment of fragments) host.address.write(fragment);
+		yield* Deferred.complete(firstGate, Effect.void);
+		yield* TestClock.adjust(Duration.millis(1));
+		yield* Effect.yieldNow;
+		expect(maxActive).toBe(1);
+		expect(written.at(-1)).toBe(fragments.at(-1));
+		expect(written.length).toBeLessThanOrEqual(2);
+		yield* Scope.close(scope, Exit.void);
+	}));
 });
