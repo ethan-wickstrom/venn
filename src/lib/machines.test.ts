@@ -591,6 +591,72 @@ describe('the page', () => {
 		unread.page.restart();
 		expect(unread.page.unread).toBe(false);
 	});
+	it('cancels pending session and preview slots when starting a scene, without connecting an unopened page', () => {
+		const active = world();
+		active.page.name(io, []);
+		nth(active.runs, 0).view(asking, true);
+		active.page.peek('galilean');
+		active.log.length = 0;
+		active.page.start({ _tag: 'scene', commands: [{ _tag: 'name', id: 'Q1' }], labels: {}, view: asking });
+		expect([active.log, active.page.preview, active.page.pending, active.page.recovered]).toEqual([
+			['cancel preview', 'cancel session'],
+			null,
+			false,
+			false
+		]);
+
+		// When peek is already away on a connected page, scene still cancels both session and preview slots once.
+		active.log.length = 0;
+		active.page.start({ _tag: 'scene', commands: [{ _tag: 'name', id: 'Q1' }], labels: {}, view: asking });
+		expect(active.log).toEqual(['cancel session', 'cancel preview']);
+	});
+	it('marks repair attempted only on completion or error, avoids repair loops, and resets on start()', () => {
+		const partialAsking: View = { ...asking, status: { ...asking.status, partial: 'list', gaps: ['categories'] } };
+		const { page, runs, waits } = world();
+
+		// Interrupted repair before completion leaves repair retryable for the same named items.
+		page.name(io, []);
+		nth(runs, 0).view(partialAsking, true);
+		expect(waits).toHaveLength(1);
+		nth(waits, 0).resume();
+		expect(runs).toHaveLength(2);
+		page.answer(page.view.question, 'no');
+		expect(runs).toHaveLength(3);
+		nth(runs, 2).view(partialAsking, true);
+		expect(waits).toHaveLength(2);
+
+		// Once repair completes (even still partial), no further repair is scheduled for the same named items.
+		nth(waits, 1).resume();
+		expect(runs).toHaveLength(4);
+		nth(runs, 3).view(partialAsking, true);
+		expect(waits).toHaveLength(2);
+		page.answer(page.view.question, 'no');
+		nth(runs, 4).view(partialAsking, true);
+		expect(waits).toHaveLength(2);
+
+		// A fresh start() resets #repairAttempted even when named items match the current view.
+		page.start({ _tag: 'session', commands: [{ _tag: 'name', id: 'Q1' }], labels: {} });
+		nth(runs, 5).view(partialAsking, true);
+		expect(waits).toHaveLength(3);
+
+		// A repair error also marks #repairAttempted so subsequent answers do not loop.
+		nth(waits, 2).resume();
+		nth(runs, 6).error('failed');
+		page.answer(page.view.question, 'no');
+		nth(runs, 7).view(partialAsking, true);
+		expect(waits).toHaveLength(3);
+
+		// Partial-improvement repair on a questionless view updates the view without scheduling an infinite loop.
+		const picked = world();
+		const bothGaps: View = { ...asking, question: null, status: { ...asking.status, partial: 'list', gaps: ['categories', 'facts'] } };
+		const oneGap: View = { ...asking, question: null, status: { ...asking.status, partial: 'list', gaps: ['categories'] } };
+		picked.page.name(io, []);
+		nth(picked.runs, 0).view(bothGaps, true);
+		expect(picked.waits).toHaveLength(1);
+		nth(picked.waits, 0).resume();
+		nth(picked.runs, 1).view(oneGap, true);
+		expect([picked.page.view.status.gaps, picked.waits.length]).toEqual([['categories'], 1]);
+	});
 });
 
 describe('the question card', () => {

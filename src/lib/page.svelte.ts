@@ -80,13 +80,17 @@ export class Page {
 				this.recovered = showed.before.status.partial === 'list' && showed.view.status.partial === undefined;
 				if (showed.view.status.partial !== undefined && !this.#repairAttempted) {
 					this.#engine().after(PAUSE, () => {
-						this.#repairAttempted = true;
 						this.#engine().session(
 							this.commands,
 							(view, done) => {
-								if (done) send({ _tag: 'repaired', view });
+								if (done) {
+									this.#repairAttempted = true;
+									send({ _tag: 'repaired', view });
+								}
 							},
-							() => {},
+							() => {
+								this.#repairAttempted = true;
+							},
 							true
 						);
 					});
@@ -185,11 +189,17 @@ export class Page {
 	});
 
 	start(opening: Opening): void {
+		this.#repairAttempted = false;
+		this.recovered = false;
 		Match.valueTags(opening, {
 			unread: () => {
 				this.#session.send({ _tag: 'unreadable' });
 			},
 			scene: (scene) => {
+				const hadPeek = this.#peek.state._tag !== 'away';
+				this.#peek.send({ _tag: 'left' });
+				this.#connection?.cancel('session');
+				if (!hadPeek) this.#connection?.cancel('preview');
 				this.#session.send({ _tag: 'opened', commands: scene.commands, labels: scene.labels });
 				this.#showing.send({ _tag: 'froze', view: scene.view });
 			},

@@ -1,14 +1,17 @@
 <script lang="ts">
+	import * as Effect from 'effect/Effect';
 	import { mount, onMount, tick, unmount, untrack } from 'svelte';
-	import { address, connectPage, copyText, saveCsv } from '#lib/browser.ts';
+	import { startBrowserHost } from '#lib/browser.ts';
 	import { still } from '#lib/motion.ts';
-	import { Page } from '#lib/page.svelte.ts';
+	import { Page, type Address } from '#lib/page.svelte.ts';
 	import { opening } from '#lib/source.ts';
+	import { closedConnection, type RunningPageHost } from '#lib/start.ts';
 	import Guess from '#lib/ui/Guess.svelte';
 	import Naming from '#lib/ui/Naming.svelte';
 	import Preview from '#lib/ui/Preview.svelte';
 	import Aura from '#lib/ui/Aura.svelte';
 	import { accepted } from '#lib/view.ts';
+	import type { Outside } from '#lib/ui/notice.svelte.ts';
 	import Question from '#lib/ui/Question.svelte';
 	import Shared from '#lib/ui/Shared.svelte';
 	import Reading from '#lib/ui/Reading.svelte';
@@ -16,7 +19,15 @@
 	import Work from '#lib/ui/Work.svelte';
 	import { announcement } from '#lib/words.ts';
 
-	const page = new Page(connectPage, address);
+	let host: RunningPageHost | undefined;
+
+	const address: Address = {
+		read: () => host?.address.read() ?? '',
+		write: (fragment) => { host?.address.write(fragment); },
+		href: () => host?.address.href() ?? ''
+	};
+
+	const page = new Page(() => (host === undefined ? closedConnection() : host.connect()), address);
 
 	let naming: Naming | undefined = $state();
 	let question: Question | undefined = $state();
@@ -62,24 +73,31 @@
 	const thinking = $derived(page.view.status.phase === 'reading' || slow);
 
 	onMount(() => {
-		let active = true;
-		void opening(address.read()).then((how) => {
-			if (active) page.start(how);
-			return null;
-		});
-		let dials: Record<string, unknown> | undefined;
+		const running = startBrowserHost();
+		host = running;
+		running.run(
+			opening(running.address.read()).pipe(
+				Effect.flatMap((how) => Effect.interruptible(Effect.sync(() => { page.start(how); })))
+			)
+		);
 		if (import.meta.env.DEV) {
 			window.listPage = page;
-			void import('#lib/ui/Dials.svelte').then(({ default: Dials }) => {
-				if (active) dials = mount(Dials, { target: document.body });
-				return null;
-			});
+			running.run(
+				Effect.scoped(Effect.gen(function*() {
+					const { default: Dials } = yield* Effect.tryPromise(() => import('#lib/ui/Dials.svelte'));
+					yield* Effect.acquireRelease(
+						Effect.sync(() => mount(Dials, { target: document.body })),
+						(dials) => Effect.ignore(Effect.tryPromise(() => unmount(dials)))
+					);
+					yield* Effect.never;
+				})).pipe(Effect.ignore)
+			);
 		}
 		return () => {
-			active = false;
 			page.stop();
+			running.close();
+			if (host === running) host = undefined;
 			if (import.meta.env.DEV && window.listPage === page) delete window.listPage;
-			if (dials) void unmount(dials);
 		};
 	});
 
@@ -89,15 +107,32 @@
 		lastSpoken = spoken;
 	}
 
-	const outside = { say, copy: copyText, save: saveCsv };
+	const outside: Outside = {
+		say,
+		run: (slot, effect) => { host?.runNotice(slot, effect); },
+		cancel: (slot) => { host?.cancelNotice(slot); },
+		save: (filename, csv) => { host?.saveCsv(filename, csv); }
+	};
+
+	$effect.pre(() => {
+		if (page.pending || page.view.status.phase === 'error') {
+			spoken = '';
+			lastSpoken = '';
+		}
+	});
 
 	$effect(() => {
-		if (page.beat === 0) return;
+		const beat = page.beat;
+		if (beat === 0) return;
 		untrack(() => {
 			missing = false;
 			notQuite = false;
+			if (page.view.status.phase === 'error') return;
 			const message = page.restarted && page.commands.length === 0 ? RESTARTED : announcement(page.view);
-			void tick().then(() => say(message));
+			void tick().then(() => {
+				if (page.beat === beat && !page.pending && page.view.status.phase !== 'error') say(message);
+				return null;
+			});
 		});
 	});
 
@@ -117,7 +152,6 @@
 		page.restart();
 		void tick().then(() => {
 			naming?.focus();
-			say(RESTARTED);
 			return null;
 		});
 	}
