@@ -2,8 +2,22 @@
 	"extends": "$app/tsconfig",
 	"compilerOptions": {
 		"strict": true,
-		"types": ["$app/types", "node"]
+		"types": ["$app/types", "node"],
+		"plugins": [
+			{
+				"name": "@effect/language-service",
+				"diagnostics": false,
+				"allowedUnstableApis": [
+					"@effect/vitest",
+					"@effect/platform-bun",
+					"@effect/platform-browser",
+					"effect/http",
+					"effect/FileSystem",
+					"effect/PlatformError",
+					"effect/testing"
+				]
+			}
+		]
 	},
-	"contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
 	"include": ["src", "scripts", "vite.config.ts"]
 }
