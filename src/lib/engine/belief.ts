@@ -4,7 +4,7 @@ import * as Num from 'effect/Number';
 import * as Option from 'effect/Option';
 import * as Order from 'effect/Order';
 import * as Predicate from 'effect/Predicate';
-import type { Answer } from '../contract.ts';
+import type { Answer, ItemId } from '../contract.ts';
 import { getBit, members } from './bits.ts';
 import type { ListDef, Space } from './space.ts';
 
@@ -12,13 +12,13 @@ import type { ListDef, Space } from './space.ts';
 export interface Said { readonly value: Answer; readonly how: 'answer' | 'missing' | 'drop' }
 
 export interface Evidence {
-	readonly answers: ReadonlyMap<string, Said>;
+	readonly answers: ReadonlyMap<ItemId, Said>;
 	readonly rules: ReadonlyMap<string, Answer>;
 	readonly picked: string | null;
 }
 
 /** For things outside the loaded ones: thing -> list key -> member. */
-export type Extra = ReadonlyMap<string, ReadonlyMap<string, boolean>>;
+export type Extra = ReadonlyMap<ItemId, ReadonlyMap<string, boolean>>;
 
 export interface Belief {
 	readonly p: Readonly<Float64Array>;
@@ -97,7 +97,7 @@ export const jaccard: {
 const byChance = (p: Readonly<Float64Array>): Order.Order<number> => Order.mapInput(Order.flip(Order.Number), (k: number) => valueAt(p, k));
 
 /** What one answer adds to the log-weight of a list that holds the thing, and of one that lacks it. */
-interface Weighed { readonly id: string; readonly at: number; readonly holds: number; readonly lacks: number }
+interface Weighed { readonly id: ItemId; readonly at: number; readonly holds: number; readonly lacks: number }
 
 /** Each list's log-weight from its prior and the evidence, -Infinity for lists past the point where none can matter. */
 function weighLists(space: Space, said: ReadonlyArray<Weighed>, ruleLists: ReadonlyArray<RuleList>, picked: Option.Option<ListDef>, extra: Extra, otherW: number): Float64Array {

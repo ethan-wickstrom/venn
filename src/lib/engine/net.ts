@@ -19,6 +19,7 @@ import * as HttpClient from 'effect/http/HttpClient';
 import * as HttpClientError from 'effect/http/HttpClientError';
 import * as HttpClientRequest from 'effect/http/HttpClientRequest';
 import * as HttpClientResponse from 'effect/http/HttpClientResponse';
+import { InvalidAnswer, Paused, TooSlow, Transport, type Failure } from './errors.ts';
 import { refusal, selectResults, throttled, type Row } from './responses.ts';
 import { Pacer, SITE_AGENT, SPARQL as endpoint } from './wdqs.ts';
 
@@ -39,16 +40,7 @@ export const API = 'https://www.wikidata.org/w/api.php';
 /** A solution that binds every variable in K. */
 export type Bound<K extends keyof Row> = Row & Required<Pick<Row, K>>;
 
-/** The service could not be reached, refused the request, or sent something that is not an answer. */
-export class Transport extends S.TaggedError<Transport, { readonly brand: unique symbol }>()('Transport', { message: S.String, cause: S.optional(S.Defect()) }) {}
-/** The read ran out of time. */
-export class TooSlow extends S.TaggedError<TooSlow, { readonly brand: unique symbol }>()('TooSlow', { message: S.String }) {}
-/** The service answered, but not with what was asked for. */
-export class InvalidAnswer extends S.TaggedError<InvalidAnswer, { readonly brand: unique symbol }>()('InvalidAnswer', { message: S.String, cause: S.optional(S.Defect()) }) {}
-/** The host asked to be left alone for a while, so the read was not sent. */
-export class Paused extends S.TaggedError<Paused, { readonly brand: unique symbol }>()('Paused', { message: S.String }) {}
-/** What a read can fail with. */
-export type Failure = Transport | TooSlow | InvalidAnswer | Paused;
+export { InvalidAnswer, Paused, TooSlow, Transport, type Failure } from './errors.ts';
 
 /** The host said it is busy and is paused for `delay`. Only a background read sees this: it waits and asks once more. */
 class Busy extends S.TaggedError<Busy, { readonly brand: unique symbol }>()('Busy', { delay: S.Duration }) {}

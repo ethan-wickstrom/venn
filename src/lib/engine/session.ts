@@ -19,10 +19,11 @@ import * as SubscriptionRef from 'effect/SubscriptionRef';
 import type { Command, ItemId, Suggestion, Thing, View } from '../contract.ts';
 import { cache, type Cache } from './cache.ts';
 import { decide, type FullDecision } from './decide.ts';
+import { Transport, type Failure } from './errors.ts';
 import type { Fact, Known } from './facts.ts';
 import { fold } from './fold.ts';
-import { Network, Transport, type Failure } from './net.ts';
-import { buildSpace, membershipOf, type Progress, type Space } from './space.ts';
+import { Network } from './net.ts';
+import { buildSpace, membershipOf, type Progress, type ProvisionalList, type Space } from './space.ts';
 import { Session } from './tag.ts';
 import { present, type Loaded, type Need, type Offered, type TitleOf, type Wording } from './view.ts';
 import { createReader, type Brought, type Filled, type FoundLook, type Gap, type Path, type TypedCell } from './wikidata.ts';
@@ -91,7 +92,7 @@ const KEPT_DECISIONS = 8;
 interface Decided { readonly commands: ReadonlyArray<Command>; readonly decision: FullDecision }
 
 /** What the session worked out about one space. It is found by the space, so it goes when another read takes the space's place. */
-interface Worked { decisions: Array<Decided>; outside: Map<string, ReturnType<typeof membershipOf>>; offered: Cache<string, ReadonlyArray<Offered>, Failure>; prefetched: boolean }
+interface Worked { decisions: Array<Decided>; outside: Map<ItemId, ReturnType<typeof membershipOf>>; offered: Cache<string, ReadonlyArray<Offered>, Failure>; prefetched: boolean }
 
 export interface SessionOptions {
 	readonly titleOf?: TitleOf;
@@ -126,8 +127,8 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 	const wording: Wording = { titleOf, theData };
 
 	/** Starts a read of a space. A read that brought something new takes the old one's place, else the old one rests. */
-	const readSpace = Effect.fnUntraced(function*(key: string, named: ReadonlyArray<string>, kept?: Kept): Effect.fn.Return<Reading> {
-		const reading = yield* SubscriptionRef.make<ReadState>({ _tag: 'reading', progress: { stage: 'start' } });
+	const readSpace = Effect.fnUntraced(function*(key: string, named: ReadonlyArray<ItemId>, kept?: Kept): Effect.fn.Return<Reading> {
+		const reading = yield* SubscriptionRef.make<ReadState>({ _tag: 'reading', progress: { _tag: 'start' } });
 		spaces.set(key, kept === undefined ? { _tag: 'loading', read: reading } : { _tag: 'refreshing', space: kept.space, rest: kept.rest, read: reading });
 		const build = buildSpace({ ...read, looks: cachedLooks }, named, (progress) => SubscriptionRef.set(reading, { _tag: 'reading', progress }));
 		const finish = Effect.fnUntraced(function*(exit: Exit.Exit<Space, Failure>) {
@@ -153,7 +154,7 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 		return reading;
 	});
 
-	const spaceFor = Effect.fnUntraced(function*(named: ReadonlyArray<string>, retry: boolean): Effect.fn.Return<Found> {
+	const spaceFor = Effect.fnUntraced(function*(named: ReadonlyArray<ItemId>, retry: boolean): Effect.fn.Return<Found> {
 		const key = Arr.join(Arr.sort(named, Order.String), ' ');
 		const kept = spaces.get(key);
 		if (kept === undefined) {
@@ -217,9 +218,9 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 
 	const cellMeaning = Effect.fnUntraced(function*(text: string): Effect.fn.Return<TypedCell | null, Failure> {
 		const trimmed = Str.trim(text);
-		if (/^-?\d{1,4}$/u.test(trimmed)) return { kind: 'year', year: Number(trimmed) };
+		if (/^-?\d{1,4}$/u.test(trimmed)) return { _tag: 'year', year: Number(trimmed) };
 		const hits = yield* read.searchNames(trimmed, 3);
-		return Option.match(Arr.head(hits), { onNone: () => null, onSome: (hit) => ({ kind: 'item', id: hit.id }) });
+		return Option.match(Arr.head(hits), { onNone: () => null, onSome: (hit) => ({ _tag: 'item', id: hit.id }) });
 	});
 
 	/**
@@ -309,30 +310,83 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 			);
 			let lastStage = '';
 			let state = yield* SubscriptionRef.get(reading);
+			interface ReadingSnapshot {
+				readonly note: string;
+				readonly shared: Option.Option<ReadonlyArray<Fact>>;
+				readonly single: ReadonlyMap<Fact, number>;
+				readonly early: ReadonlyArray<ProvisionalList>;
+				readonly things: number;
+				readonly prefetch: Option.Option<{ readonly index: ReadonlyArray<ItemId>; readonly fame: ReadonlyMap<string, number> }>;
+			}
+			const emptySingle: ReadonlyMap<Fact, number> = new Map();
 			while (state._tag === 'reading') {
 				const p = state.progress;
-				if (p.stage !== lastStage) {
-					lastStage = p.stage;
-					const facts = p.shared?.length ?? 0;
-					const note = p.shared === undefined ? `Reading what ${both} have in common.`
-						: p.stage === 'testing' ? `Reading what ${both} have in common. ${facts} facts, ${p.things} things to check.`
-							: `Reading what ${both} have in common. ${facts} facts so far.`;
+				if (p._tag !== lastStage) {
+					lastStage = p._tag;
 					// A missing name blocks the category lookup. Don't present a provisional
 					// guess or retry those names in a speculative batch before repair.
 					const previewable = !Function.pipe(named, Arr.some((id) => unanswered.has(id)));
-					const early = p.provisional !== undefined && previewable ? p.provisional() : [];
-					const inLists = Function.pipe(early, Arr.flatMap((list) => [
-						...Function.pipe(list.facts, Arr.flatMap((fact) => (fact.kind === 'item' ? [fact.p, fact.v] : [fact.p]))),
+					const snapshot: ReadingSnapshot = Match.value(p).pipe(
+						Match.tagsExhaustive({
+							start: (): ReadingSnapshot => ({
+								note: `Reading what ${both} have in common.`,
+								shared: Option.none(),
+								single: emptySingle,
+								early: [],
+								things: 0,
+								prefetch: Option.none()
+							}),
+							things: (): ReadingSnapshot => ({
+								note: `Reading what ${both} have in common.`,
+								shared: Option.none(),
+								single: emptySingle,
+								early: [],
+								things: 0,
+								prefetch: Option.none()
+							}),
+							shared: ({ shared: sharedList }): ReadingSnapshot => ({
+								note: `Reading what ${both} have in common. ${sharedList.length} facts so far.`,
+								shared: Option.some(sharedList),
+								single: emptySingle,
+								early: [],
+								things: 0,
+								prefetch: Option.none()
+							}),
+							loading: ({ shared: sharedList, single, provisional }): ReadingSnapshot => ({
+								note: `Reading what ${both} have in common. ${sharedList.length} facts so far.`,
+								shared: Option.some(sharedList),
+								single,
+								early: previewable ? provisional() : [],
+								things: 0,
+								prefetch: Option.none()
+							}),
+							testing: ({ shared: sharedList, single, provisional, things, index, fame }): ReadingSnapshot => ({
+								note: `Reading what ${both} have in common. ${sharedList.length} facts, ${things} things to check.`,
+								shared: Option.some(sharedList),
+								single,
+								early: previewable ? provisional() : [],
+								things,
+								prefetch: previewable ? Option.some({ index, fame }) : Option.none()
+							})
+						})
+					);
+					const facts = Option.match(snapshot.shared, { onNone: () => 0, onSome: (sharedList) => sharedList.length });
+					const inLists = Function.pipe(snapshot.early, Arr.flatMap((list) => [
+						...Function.pipe(list.facts, Arr.flatMap((fact) => Match.value(fact).pipe(
+							Match.tagsExhaustive({
+								item: (item) => [item.p, item.v],
+								year: (year) => [year.p]
+							})
+						))),
 						...(list.kind === null ? [] : [list.kind.v])
 					]));
-					const single = p.single ?? new Map<Fact, number>();
 					// Progress belongs to the read. Only the preview needs names for its facts.
-					if (p.shared !== undefined) {
-						const sharedIds = present.sharedIds(p.shared, single, looks, null, theData);
+					if (Option.isSome(snapshot.shared)) {
+						const sharedIds = present.sharedIds(snapshot.shared.value, snapshot.single, looks, null, theData);
 						const labels = yield* settle(() => present.unread([...inLists, ...sharedIds], looks), (need) => lookUp(need.ids).pipe(Effect.catch((failure) => fault(failure)))).pipe(Effect.forkChild({ startImmediately: true }));
 						const slowPart = yield* slowField;
-						yield* emit({ ...base, named: namedThings(), status: { phase: 'reading', note,
-							read: { stage: p.stage, facts, things: p.things ?? 0, lists: 0 }, ...slowPart } });
+						yield* emit({ ...base, named: namedThings(), status: { phase: 'reading', note: snapshot.note,
+							read: { stage: p._tag, facts, things: snapshot.things, lists: 0 }, ...slowPart } });
 						// The preview waits for its names, unless the read moves on first.
 						const first = yield* Effect.raceFirst(
 							after(state).pipe(Effect.map((next) => ({ _tag: 'moved' as const, next }))),
@@ -342,16 +396,20 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 						if (now !== state) { state = now; continue; }
 						if (first._tag === 'named' && Exit.isFailure(first.exit)) return yield* Effect.failCause(first.exit.cause);
 					}
-					const lists = present.provisionalLists(early, looks, titleOf);
+					const lists = present.provisionalLists(snapshot.early, looks, titleOf);
 					const lead = Arr.head(lists);
-					const shared = p.shared === undefined ? [] : present.sharedFacts(p.shared, single, looks, null, theData);
+					const shared = Option.match(snapshot.shared, {
+						onNone: () => [],
+						onSome: (sharedList) => present.sharedFacts(sharedList, snapshot.single, looks, null, theData)
+					});
 					const slowPart = yield* slowField;
 					yield* emit({ ...base, named: namedThings(), shared, lists, guess: lead.pipe(Option.map((list) => list.key), Option.getOrNull),
-						status: { phase: 'reading', note: Option.match(lead, { onNone: () => note, onSome: (list) => `${note} My first guess is ${lowerFirst(list.title)}.` }),
-							read: { stage: p.stage, facts, things: p.things ?? 0, lists: lists.length }, ...slowPart } });
-					if (p.index !== undefined && previewable) {
-						const byFame = Order.mapInput(Order.flip(Order.Number), (id: string) => p.fame.get(id) ?? 0);
-						yield* prefetch(Arr.take(Arr.sort(p.index, byFame), 300));
+						status: { phase: 'reading', note: Option.match(lead, { onNone: () => snapshot.note, onSome: (list) => `${snapshot.note} My first guess is ${lowerFirst(list.title)}.` }),
+							read: { stage: p._tag, facts, things: snapshot.things, lists: lists.length }, ...slowPart } });
+					if (Option.isSome(snapshot.prefetch)) {
+						const { index, fame } = snapshot.prefetch.value;
+						const byFame = Order.mapInput(Order.flip(Order.Number), (id: string) => fame.get(id) ?? 0);
+						yield* prefetch(Arr.take(Arr.sort(index, byFame), 300));
 					}
 				}
 				state = yield* after(state);
@@ -371,7 +429,7 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 		const space = outcome.success;
 		const outside = Arr.filter(folded.evidence.answers.keys(), (id) => !space.at.has(id));
 		const about = workOn(space);
-		const membershipFor = Effect.fnUntraced(function*(id: string) {
+		const membershipFor = Effect.fnUntraced(function*(id: ItemId) {
 			const kept = about.outside.get(id);
 			const pending = kept ?? (yield* membershipOf(read, space, id).pipe(Effect.forkIn(owner), Effect.map((fiber) => Fiber.join(fiber))));
 			about.outside.set(id, pending);
@@ -418,7 +476,15 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 		for (const entry of spaces.values()) {
 			const from = entry._tag === 'loading' ? yield* SubscriptionRef.get(entry.read) : { _tag: 'read' as const, space: entry.space };
 			const things = Match.value(from).pipe(
-				Match.tag('reading', (now) => now.progress.known ?? []),
+				Match.tag('reading', (now) => Match.value(now.progress).pipe(
+					Match.tagsExhaustive({
+						start: (): ReadonlyArray<readonly [string, Known]> => [],
+						things: ({ known: loaded }) => loaded,
+						shared: ({ known: loaded }) => loaded,
+						loading: ({ known: loaded }) => loaded,
+						testing: ({ known: loaded }) => loaded
+					})
+				)),
 				Match.tag('read', (now) => now.space.known),
 				Match.tag('failed', () => []),
 				Match.tag('stopped', () => []),

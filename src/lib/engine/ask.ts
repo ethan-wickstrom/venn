@@ -1,11 +1,14 @@
 import * as Arr from 'effect/Array';
 import * as Function from 'effect/Function';
 import * as Option from 'effect/Option';
+import type { ItemId } from '../contract.ts';
 import { getBit } from './bits.ts';
 import { jaccard, known, positionsOf, valueAt, type Belief, type ListClass } from './belief.ts';
 import type { ListDef, Space } from './space.ts';
 
-export type Choice = { readonly kind: 'thing'; readonly id: string; readonly score: number } | { readonly kind: 'rule'; readonly key: string; readonly score: number };
+export type Choice =
+	| { readonly _tag: 'thing'; readonly id: ItemId; readonly score: number }
+	| { readonly _tag: 'rule'; readonly key: string; readonly score: number };
 
 export const ASKING = {
 	// the chance a person recognizes their list from its rule
@@ -24,9 +27,9 @@ export const ASKING = {
  * @param ruled  lists the person already answered a rule question about
  */
 export const choose: {
-	(belief: Belief, classes: ReadonlyArray<ListClass>, closed: ReadonlySet<string>, ruled: ReadonlySet<string>): (space: Space) => Choice | null;
-	(space: Space, belief: Belief, classes: ReadonlyArray<ListClass>, closed: ReadonlySet<string>, ruled: ReadonlySet<string>): Choice | null;
-} = Function.dual(5, (space: Space, belief: Belief, classes: ReadonlyArray<ListClass>, closed: ReadonlySet<string>, ruled: ReadonlySet<string>): Choice | null => {
+	(belief: Belief, classes: ReadonlyArray<ListClass>, closed: ReadonlySet<ItemId>, ruled: ReadonlySet<string>): (space: Space) => Choice | null;
+	(space: Space, belief: Belief, classes: ReadonlyArray<ListClass>, closed: ReadonlySet<ItemId>, ruled: ReadonlySet<string>): Choice | null;
+} = Function.dual(5, (space: Space, belief: Belief, classes: ReadonlyArray<ListClass>, closed: ReadonlySet<ItemId>, ruled: ReadonlySet<string>): Choice | null => {
 	if (classes.length === 0) return null;
 	const active = Arr.take(classes, 40);
 	const masses = Arr.map(active, (c) => c.mass);
@@ -95,7 +98,7 @@ export const choose: {
 	return byRows(space, belief, active, closed, ruled, pool);
 });
 
-function byRows(space: Space, belief: Belief, classes: ReadonlyArray<ListClass>, closed: ReadonlySet<string>, ruled: ReadonlySet<string>, pool: ReadonlySet<number>): Choice | null {
+function byRows(space: Space, belief: Belief, classes: ReadonlyArray<ListClass>, closed: ReadonlySet<ItemId>, ruled: ReadonlySet<string>, pool: ReadonlySet<number>): Choice | null {
 	const n = space.index.length;
 	const other = belief.other;
 	const scale = other < 0.99 ? 1 / (1 - other) : 1;
@@ -150,7 +153,7 @@ function byRows(space: Space, belief: Belief, classes: ReadonlyArray<ListClass>,
 		});
 		const gain = now - after(favored, belief.eps(id), i);
 		const score = known(space.fame.get(id) ?? 0) * gain;
-		if (choice === null || score > choice.score) choice = { kind: 'thing', id, score };
+		if (choice === null || score > choice.score) choice = { _tag: 'thing', id, score };
 	}
 	for (const [j, c] of Arr.take(classes, 4).entries()) {
 		const lead = space.lists[c.lead];
@@ -158,7 +161,7 @@ function byRows(space: Space, belief: Belief, classes: ReadonlyArray<ListClass>,
 		const favored = Arr.filter(c.members, (k) => valueAt(belief.p, k) >= 1e-6);
 		const gain = now - after(favored, 0.05, -1);
 		const score = ASKING.ruleKnown * ASKING.ruleWeight * gain;
-		if (choice === null || score > choice.score) choice = { kind: 'rule', key: lead.key, score };
+		if (choice === null || score > choice.score) choice = { _tag: 'rule', key: lead.key, score };
 	}
 	return choice !== null && choice.score >= ASKING.minRows ? choice : null;
 }

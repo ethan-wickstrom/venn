@@ -319,15 +319,15 @@ describe('the engine’s requests', () => {
 		const network = yield* Network;
 		const read = createReader(network);
 		const ids = Arr.makeBy(401, (at) => `Q${at + 1}`);
-		const cells = yield* read.fill(Arr.filter(ids, (id) => id !== 'Q99'), { shape: 'out', key: ['P31'] });
+		const cells = yield* read.fill(Arr.filter(ids, (id) => id !== 'Q99'), { _tag: 'out', p: 'P31' });
 		expect([cells.get('Q1'), cells.get('Q2'), cells.size]).toMatchObject([[{ value: 'Q5' }], [], 400]);
 		expect(cells.get('Q1')).toHaveLength(1);
-		const failure = yield* Effect.flip(read.fill(ids, { shape: 'out', key: ['P31'] }));
+		const failure = yield* Effect.flip(read.fill(ids, { _tag: 'out', p: 'P31' }));
 		expect(failure._tag).toBe('Transport');
 	}).pipe(Effect.provide(serving((_, __, query) => (Str.includes(query, 'wd:Q99 ') ? answer(500) : answer(200, { json: select({ x: entity('Q1'), v: entity('Q5') }) }))))));
 	it.effect('says which sets of members it could not read, and nothing of a set it read at the second try', () => Effect.gen(function*() {
 		// The query for both sets at once is refused. Asked for alone, the first set is answered and the second is refused again.
-		const part = (whole: string): Fact => ({ kind: 'item', p: 'P361', t: 'P279', v: whole });
+		const part = (whole: string): Fact => ({ _tag: 'item', p: 'P361', t: 'P279', v: whole });
 		const network = yield* Network;
 		const { got, gaps } = yield* createReader(network).membersMany([[part('Q1')], [part('Q2')]], 10);
 		expect([got.members, gaps]).toEqual([[['Q7'], []], [{ what: 'members', of: ['P361/P279*=Q2'] }]]);
@@ -335,7 +335,7 @@ describe('the engine’s requests', () => {
 	it.effect('says what it could not read of fame, counts, ancestors and categories when every service refuses', () => Effect.gen(function*() {
 		const network = yield* Network;
 		const reader = createReader(network);
-		const director: Fact = { kind: 'item', p: 'P57', t: 'P279', v: 'Q56005' };
+		const director: Fact = { _tag: 'item', p: 'P57', t: 'P279', v: 'Q56005' };
 		const fame = yield* reader.fameOf(['Q1', 'Q2']);
 		expect(fame.gaps).toEqual([{ what: 'fame', of: ['Q1', 'Q2'] }]);
 		const counts = yield* reader.cappedCounts([director], 10, () => true);

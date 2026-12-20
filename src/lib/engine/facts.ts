@@ -1,12 +1,16 @@
 import * as Arr from 'effect/Array';
 import * as Function from 'effect/Function';
+import * as Match from 'effect/Match';
 import * as Option from 'effect/Option';
 import * as Order from 'effect/Order';
 import * as Str from 'effect/String';
 
-export interface ItemFact { readonly kind: 'item'; readonly p: string; readonly t: string; readonly v: string; readonly stated?: boolean }
-export interface YearFact { readonly kind: 'year'; readonly p: string; readonly lo: number; readonly hi: number }
+export interface ItemFact { readonly _tag: 'item'; readonly p: string; readonly t: string; readonly v: string; readonly stated?: boolean }
+export interface YearFact { readonly _tag: 'year'; readonly p: string; readonly lo: number; readonly hi: number }
 export type Fact = ItemFact | YearFact;
+export type FactGroup =
+	| { readonly _tag: 'items'; readonly p: string; readonly t: string; readonly facts: Arr.NonEmptyReadonlyArray<ItemFact> }
+	| { readonly _tag: 'year'; readonly fact: YearFact };
 export interface Known {
 	readonly id: string;
 	readonly items: ReadonlyMap<string, ReadonlySet<string>>;
@@ -35,12 +39,20 @@ export const yearOf = (time: string): number => {
 	return year === null ? Number.NaN : Number(year[0]);
 };
 
-export const keyOf = (f: Fact): string => (f.kind === 'item' ? `${f.p}/${f.t}*=${f.v}` : `${f.p}:${f.lo}..${f.hi}`);
+export const keyOf = (f: Fact): string => Match.value(f).pipe(
+	Match.tagsExhaustive({
+		item: (item) => `${item.p}/${item.t}*=${item.v}`,
+		year: (year) => `${year.p}:${year.lo}..${year.hi}`
+	})
+);
 
 // Both bounds are whole years, not instants at midnight on January 1.
-const condition = (subject: string, f: Fact): string => f.kind === 'item'
-	? `${subject} wdt:${f.p}/wdt:${f.t}* wd:${f.v} .`
-	: `${subject} wdt:${f.p} ?d${f.p} . FILTER(YEAR(?d${f.p}) >= ${f.lo} && YEAR(?d${f.p}) <= ${f.hi})`;
+const condition = (subject: string, f: Fact): string => Match.value(f).pipe(
+	Match.tagsExhaustive({
+		item: (item) => `${subject} wdt:${item.p}/wdt:${item.t}* wd:${item.v} .`,
+		year: (year) => `${subject} wdt:${year.p} ?d${year.p} . FILTER(YEAR(?d${year.p}) >= ${year.lo} && YEAR(?d${year.p}) <= ${year.hi})`
+	})
+);
 
 export const where: {
 	(subject?: string): (facts: ReadonlyArray<Fact>) => string;
@@ -53,13 +65,28 @@ export const where: {
 export const keyOfList = (facts: ReadonlyArray<Fact>): string =>
 	Function.pipe(facts, Arr.map((f: Fact) => keyOf(f)), Arr.sort(Order.String), Arr.join(' & '));
 
-export const groupsOf = (facts: ReadonlyArray<Fact>): ReadonlyArray<ReadonlyArray<Fact>> => {
-	const groups = new Map<string, Array<Fact>>();
+export const groupsOf = (facts: ReadonlyArray<Fact>): ReadonlyArray<FactGroup> => {
+	const groups = new Map<string, FactGroup>();
 	for (const f of facts) {
-		const k = f.kind === 'item' ? `${f.p}/${f.t}` : keyOf(f);
-		const group = groups.get(k);
-		if (group === undefined) groups.set(k, [f]);
-		else group.push(f);
+		const [key, entry] = Match.value(f).pipe(
+			Match.tagsExhaustive({
+				item: (item): readonly [string, FactGroup] => {
+					const k = `item:${item.p}/${item.t}`;
+					const existing = groups.get(k);
+					return [
+						k,
+						existing !== undefined && existing._tag === 'items'
+							? { ...existing, facts: Arr.append(existing.facts, item) }
+							: { _tag: 'items', p: item.p, t: item.t, facts: [item] }
+					];
+				},
+				year: (year): readonly [string, FactGroup] => [
+					`year:${keyOf(year)}`,
+					{ _tag: 'year', fact: year }
+				]
+			})
+		);
+		groups.set(key, entry);
 	}
 	return [...groups.values()];
 };
@@ -77,8 +104,8 @@ export const factsOf: {
 	const hierarchies = [...anc.keys()];
 	for (const [p, values] of thing.items) for (const v of values) {
 		const stated = Option.getOrElse(Arr.findFirst(hierarchies, (t) => anc.get(t)?.has(v) === true), () => SUBCLASS_OF);
-		add({ kind: 'item', p, t: stated, v, stated: true });
-		for (const [t, above] of anc) for (const a of above.get(v) ?? []) add({ kind: 'item', p, t, v: a });
+		add({ _tag: 'item', p, t: stated, v, stated: true });
+		for (const [t, above] of anc) for (const a of above.get(v) ?? []) add({ _tag: 'item', p, t, v: a });
 	}
 	return facts;
 });

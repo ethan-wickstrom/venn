@@ -9,7 +9,8 @@ import * as Str from 'effect/String';
 import { type GapKind, isItem, type ItemId } from '../contract.ts';
 import { type Bits, builder, type BitWriter } from './bits.ts';
 import { type Ancestry, chunk, type Fact, groupsOf, idOf, type ItemFact, type Known, keyOf, order, wd, where, yearOf } from './facts.ts';
-import { API, type Bound, type Client, type Failure } from './net.ts';
+import type { Failure } from './errors.ts';
+import { API, type Bound, type Client } from './net.ts';
 import * as decode from './responses.ts';
 import { HIERARCHY, RECORD_PROPS } from './static.ts';
 import { STATIC_WEIGHTS } from './weights.ts';
@@ -19,11 +20,25 @@ const WIKIPEDIA_API = 'https://en.wikipedia.org/w/api.php';
 const RECORD = new Set(RECORD_PROPS);
 
 /** How a column's value is reached from a row: one or two property steps, the first one first. */
-export interface Path { readonly shape: 'out' | 'in' | 'out2' | 'year'; readonly key: Arr.NonEmptyReadonlyArray<string> }
+export type Path =
+	| { readonly _tag: 'out'; readonly p: string }
+	| { readonly _tag: 'in'; readonly p: string }
+	| { readonly _tag: 'out2'; readonly p: string; readonly q: string }
+	| { readonly _tag: 'year'; readonly p: string };
+
+export const pathProperties = (path: Path): Arr.NonEmptyReadonlyArray<string> => Match.value(path).pipe(
+	Match.withReturnType<Arr.NonEmptyReadonlyArray<string>>(),
+	Match.tagsExhaustive({
+		out: ({ p }) => [p],
+		in: ({ p }) => [p],
+		out2: ({ p, q }) => [p, q],
+		year: ({ p }) => [p]
+	})
+);
+
 export type Candidate = Path & { readonly bits: number };
 interface Shape {
 	readonly find: (es: string, vs: string) => string;
-	readonly hop: (k: Arr.NonEmptyReadonlyArray<string>, x: string, v: string) => string;
 	readonly steps: number;
 	readonly back: number;
 }
@@ -36,21 +51,24 @@ export interface Hit extends Look { readonly id: ItemId }
 export type Ancestors = ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>;
 type Value = string | number;
 type Term = Bound<'v'>['v'];
-const ENTITY = /^http:\/\/www\.wikidata\.org\/entity\/(Q\d+)$/u;
-const itemId = (term: Term): string | undefined => term.type === 'uri' ? ENTITY.exec(term.value)?.[1] : undefined;
+const ENTITY = /^http:\/\/www\.wikidata\.org\/entity\/(Q[1-9]\d*)$/u;
+const itemId = (term: Term): ItemId | undefined => {
+	if (term.type !== 'uri') return undefined;
+	const matched = ENTITY.exec(term.value)?.[1];
+	return isItem(matched) ? matched : undefined;
+};
 function factValue(term: Term): Value | null {
 	if (term.type === 'uri') return itemId(term) ?? null;
 	if (term.datatype !== 'http://www.w3.org/2001/XMLSchema#dateTime') return null;
 	return /^-?\d{4,}-\d\d-\d\dT/u.test(term.value) ? yearOf(term.value) : null;
 }
-const isQ = (id: string): boolean => /^Q\d+$/u.test(id);
 /** The text after the last `mark`, or all of it when there is none. */
 const afterLast = (text: string, mark: string): string => Option.match(Str.lastIndexOf(text, mark), {
 	onNone: () => text,
 	onSome: (at) => Str.slice(text, at + 1)
 });
 
-export interface Members { readonly members: ReadonlyArray<ReadonlyArray<string>>; readonly fame: ReadonlyMap<string, number> }
+export interface Members { readonly members: ReadonlyArray<ReadonlyArray<ItemId>>; readonly fame: ReadonlyMap<string, number> }
 
 /**
  * A part of what a read was asked for that no service answered, though asking again might bring it: `what` it is, and
@@ -63,12 +81,12 @@ export interface Tested { readonly bits: ReadonlyMap<Fact, Bits>; readonly span:
 
 export interface Condition { readonly p: string; readonly v: string }
 export interface KeptList { readonly item: string; readonly label: string; readonly url: string | null; readonly kind: string; readonly conditions: ReadonlyArray<Condition> }
-export interface Category { readonly title: string; readonly url: string; readonly members: ReadonlyArray<string>; readonly unmatched?: number }
+export interface Category { readonly title: string; readonly url: string; readonly members: ReadonlyArray<ItemId>; readonly unmatched?: number }
 
-export interface ItemCell { readonly kind: 'item'; readonly id: string }
-export interface YearCell { readonly kind: 'year'; readonly year: number }
+export interface ItemCell { readonly _tag: 'item'; readonly id: ItemId }
+export interface YearCell { readonly _tag: 'year'; readonly year: number }
 export type TypedCell = ItemCell | YearCell;
-export interface TypedRow { readonly id: string; readonly cells: ReadonlyArray<TypedCell | null> }
+export interface TypedRow { readonly id: ItemId; readonly cells: ReadonlyArray<TypedCell | null> }
 export interface Column { readonly kind: 'item' | 'year' | null; readonly candidates: ReadonlyArray<Candidate>; readonly constant: string | null }
 export interface Filled { readonly value: string; readonly item: boolean; readonly holder: string; readonly property: string }
 /** The kinds of detail a column can hold, by the name Wikibase gives each kind of property. */
@@ -203,7 +221,7 @@ export function createReader(client: Readonly<Client>) {
 	const cappedCounts = Effect.fnUntraced(function*(facts: ReadonlyArray<Fact>, cap: number, direct: (f: ItemFact) => boolean): Effect.fn.Return<Brought<Map<Fact, number>>> {
 		const out = new Map(Function.pipe(facts, Arr.map((f): [Fact, number] => [f, Infinity])));
 		const gaps: Array<Gap> = [];
-		const quick = Function.pipe(facts, Arr.filter((f): f is ItemFact => f.kind === 'item' && direct(f)));
+		const quick = Function.pipe(facts, Arr.filter((f): f is ItemFact => f._tag === 'item' && direct(f)));
 		yield* Effect.forEach(chunk(quick, 60), Effect.fnUntraced(function*(group) {
 			const branches = Function.pipe(group, Arr.map((f, i) => `{ { SELECT (COUNT(*) AS ?n) WHERE { { SELECT ?x WHERE { ?x wdt:${f.p} wd:${f.v} . } LIMIT ${cap + 1} } } } BIND(${i} AS ?f) }`), Arr.join(' UNION '));
 			const r = yield* Effect.option(select(`SELECT ?f ?n WHERE { ${branches} }`, ['f', 'n'], 3500, true));
@@ -221,11 +239,13 @@ export function createReader(client: Readonly<Client>) {
 	});
 
 	const membersOf = (facts: ReadonlyArray<Fact>, cap: number, limitMs: number = 30000) =>
-		select(`SELECT DISTINCT ?x WHERE {\n${where(facts)}\n} LIMIT ${cap}`, ['x'], limitMs).pipe(Effect.map((rows) => Function.pipe(rows, Arr.map((row) => idOf(row.x.value)))));
+		select(`SELECT DISTINCT ?x WHERE {\n${where(facts)}\n} LIMIT ${cap}`, ['x'], limitMs).pipe(
+			Effect.map((rows) => Function.pipe(rows, Arr.map((row) => idOf(row.x.value)), Arr.filter((id): id is ItemId => isItem(id))))
+		);
 
 	/** The members of each set of facts, up to cap, asked for several sets at once and then set by set when that fails. */
 	const membersMany = Effect.fnUntraced(function*(sets: ReadonlyArray<ReadonlyArray<Fact>>, cap: number): Effect.fn.Return<Brought<Members>> {
-		const members = Function.pipe(sets, Arr.map((): Array<string> => []));
+		const members = Function.pipe(sets, Arr.map((): Array<ItemId> => []));
 		const fame = new Map<string, number>();
 		const gaps: Array<Gap> = [];
 		yield* Effect.forEach(chunk(Function.pipe(sets, Arr.map((facts, i) => ({ facts, i }))), 8), Effect.fnUntraced(function*(group) {
@@ -240,7 +260,7 @@ export function createReader(client: Readonly<Client>) {
 			}
 			for (const row of r.value) {
 				const id = idOf(row.x.value);
-				if (!isQ(id)) continue;
+				if (!isItem(id)) continue;
 				members[Number(row.f.value)]?.push(id);
 				if (row.n !== undefined) fame.set(id, Number(row.n.value));
 			}
@@ -248,14 +268,14 @@ export function createReader(client: Readonly<Client>) {
 		return { got: { members, fame }, gaps };
 	});
 
-	const testFromThings = Effect.fnUntraced(function*(facts: ReadonlyArray<Fact>, ids: ReadonlyArray<string>, at: ReadonlyMap<string, number>, known: Ancestry = new Map(), size: number = ids.length): Effect.fn.Return<Tested> {
+	const testFromThings = Effect.fnUntraced(function*(facts: ReadonlyArray<Fact>, ids: ReadonlyArray<ItemId>, at: ReadonlyMap<ItemId, number>, known: Ancestry = new Map(), size: number = ids.length): Effect.fn.Return<Tested> {
 		const writers = new Map(Function.pipe(facts, Arr.map((f): [Fact, BitWriter] => [f, builder(size)])));
 		const finishBits = () => new Map(Arr.getSomes(Function.pipe([...writers], Arr.map(([f, w]) => failed.has(f) ? Option.none() : Option.some([f, w.bits()] as const)))));
 		const span = new Map<Fact, readonly [number, number]>();
 		const failed = new Set<Fact>();
 		if (facts.length === 0) return { bits: finishBits(), span, failed };
 		const props = [...new Set(Function.pipe(facts, Arr.map((f) => f.p)))].sort();
-		const held = new Map<string, Map<string, Array<Value>>>();
+		const held = new Map<string, Map<ItemId, Array<Value>>>();
 		const asked = Function.pipe(props, Arr.map((p) => 'wdt:' + p), Arr.join(' '));
 		const parts = yield* Effect.forEach(chunk(ids, 800), (part) => select(`SELECT ?x ?p ?v WHERE { VALUES ?x { ${wd(part)} } VALUES ?p { ${asked} } ?x ?p ?v . } LIMIT 300000`, ['x', 'p', 'v'], 20000), { concurrency: 'unbounded' }).pipe(Effect.option);
 		if (Option.isNone(parts)) {
@@ -265,18 +285,19 @@ export function createReader(client: Readonly<Client>) {
 		for (const r of Arr.flatten(parts.value)) {
 			const p = idOf(r.p.value);
 			const x = idOf(r.x.value);
+			if (!isItem(x)) continue;
 			const m = held.get(p) ?? held.set(p, new Map()).get(p)!;
 			const v = factValue(r.v);
 			if (v !== null) (m.get(x) ?? m.set(x, []).get(x)!).push(v);
 		}
-		const valuesOf = (p: string): ReadonlyArray<Value> => Arr.flatten([...(held.get(p) ?? new Map<string, Array<Value>>()).values()]);
+		const valuesOf = (p: string): ReadonlyArray<Value> => Arr.flatten([...(held.get(p) ?? new Map<ItemId, Array<Value>>()).values()]);
 		const under = new Map<string, Map<string, Set<string>>>();
 		const byHierarchy = new Map<string, Set<string>>();
-		for (const f of facts) if (f.kind === 'item' && f.t !== '') (byHierarchy.get(f.t) ?? byHierarchy.set(f.t, new Set()).get(f.t)!).add(f.v);
+		for (const f of facts) if (f._tag === 'item' && f.t !== '') (byHierarchy.get(f.t) ?? byHierarchy.set(f.t, new Set()).get(f.t)!).add(f.v);
 		for (const [t, wanted] of byHierarchy) {
 			const m = new Map<string, Set<string>>();
 			under.set(t, m);
-			const values = new Set(Function.pipe(facts, Arr.flatMap((f) => f.kind === 'item' && f.t === t ? Function.pipe(valuesOf(f.p), Arr.filter((v): v is string => typeof v === 'string')) : [])));
+			const values = new Set(Function.pipe(facts, Arr.flatMap((f) => f._tag === 'item' && f.t === t ? Function.pipe(valuesOf(f.p), Arr.filter((v): v is string => typeof v === 'string')) : [])));
 			for (const v of values) {
 				const a = known.get(t)?.get(v);
 				if (a !== undefined) m.set(v, new Set(Function.pipe([...a], Arr.filter((x) => wanted.has(x)))));
@@ -284,91 +305,92 @@ export function createReader(client: Readonly<Client>) {
 		}
 		for (const f of facts) {
 			if (failed.has(f)) continue;
-			const m = held.get(f.p) ?? new Map<string, Array<Value>>();
+			const m = held.get(f.p) ?? new Map<ItemId, Array<Value>>();
 			const b = writers.get(f);
 			if (b === undefined) continue;
-			if (f.kind === 'item') {
-				const above: ReadonlyMap<Value, ReadonlySet<string>> = under.get(f.t) ?? new Map();
-				for (const [x, vs] of m) {
-					const position = at.get(x);
-					if (position !== undefined && Function.pipe(vs, Arr.some((v) => v === f.v || above.get(v)?.has(f.v) === true))) b.set(position);
+			Match.valueTags(f, {
+				item: (item) => {
+					const above: ReadonlyMap<Value, ReadonlySet<string>> = under.get(item.t) ?? new Map();
+					for (const [x, vs] of m) {
+						const position = at.get(x);
+						if (position !== undefined && Function.pipe(vs, Arr.some((v) => v === item.v || above.get(v)?.has(item.v) === true))) b.set(position);
+					}
+				},
+				year: (year) => {
+					let lo = year.lo;
+					let hi = year.hi;
+					for (const [x, y] of Function.pipe([...m], Arr.flatMap(([x, vs]) => Function.pipe(vs, Arr.map((v) => [x, v] as const))))) {
+						if (typeof y !== 'number') continue;
+						lo = Math.min(lo, y);
+						hi = Math.max(hi, y);
+						const position = at.get(x);
+						if (position !== undefined && Num.between(y, { minimum: year.lo, maximum: year.hi })) b.set(position);
+					}
+					span.set(year, [lo, hi]);
 				}
-				continue;
-			}
-			let lo = f.lo;
-			let hi = f.hi;
-			for (const [x, y] of Function.pipe([...m], Arr.flatMap(([x, vs]) => Function.pipe(vs, Arr.map((v) => [x, v] as const))))) {
-				if (typeof y !== 'number') continue;
-				lo = Math.min(lo, y);
-				hi = Math.max(hi, y);
-				const position = at.get(x);
-				if (position !== undefined && Num.between(y, { minimum: f.lo, maximum: f.hi })) b.set(position);
-			}
-			span.set(f, [lo, hi]);
+			});
 		}
 		return { bits: finishBits(), span, failed };
 	});
 
-	const test = Effect.fnUntraced(function*(facts: ReadonlyArray<Fact>, ids: ReadonlyArray<string>, at: ReadonlyMap<string, number>, size: number = ids.length): Effect.fn.Return<Tested> {
+	const test = Effect.fnUntraced(function*(facts: ReadonlyArray<Fact>, ids: ReadonlyArray<ItemId>, at: ReadonlyMap<ItemId, number>, size: number = ids.length): Effect.fn.Return<Tested> {
 		const writers = new Map(Function.pipe(facts, Arr.map((f): [Fact, BitWriter] => [f, builder(size)])));
 		const span = new Map<Fact, readonly [number, number]>();
 		const failed = new Set<Fact>();
 		const reads = Function.pipe(groupsOf(facts), Arr.flatMap((group) => Function.pipe(chunk(ids, 3000), Arr.map((part) => ({ group, part })))));
-		yield* Effect.forEach(reads, Effect.fnUntraced(function*({ group, part }) {
-			const [first] = group;
-			if (first === undefined) return yield* Effect.void;
-			if (first.kind === 'item') {
-				const { p, t } = first;
-				const items = Arr.filter(group, (f): f is ItemFact => f.kind === 'item');
-				if (items.length !== group.length) return yield* Effect.die('Mixed fact group');
-				const byValue = new Map(Arr.getSomes(Function.pipe(items, Arr.map((f) => Option.map(Option.fromUndefinedOr(writers.get(f)), (w) => [f.v, w] as const)))));
-				const wanted = wd(Function.pipe(items, Arr.map((f) => f.v)));
-				// The endpoint sometimes plans this from the wrong end and runs out of time. Asking for the things' values
-				// first, and then which of those values lie under the wanted ones, is always quick.
-				const stepwise = Effect.gen(function*() {
-					const held = yield* select(`SELECT ?x ?m WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${p} ?m }`, ['x', 'm'], 20000);
-					const values = [...new Set(Function.pipe(held, Arr.map((r) => idOf(r.m.value)), Arr.filter((m) => isQ(m))))].sort();
-					const under = new Map<string, Array<Bound<'a'>['a']>>();
-					const within = Function.pipe(items, Arr.map((f) => 'wd:' + f.v), Arr.join(', '));
-					const parts = yield* Effect.forEach(chunk(values, 500), (some) => select(`SELECT ?m ?a WHERE { VALUES ?m { ${wd(some)} } ?m wdt:${t}* ?a . FILTER(?a IN (${within})) }`, ['m', 'a'], 20000), { concurrency: 'unbounded' });
-					for (const row of Arr.flatten(parts)) (under.get(idOf(row.m.value)) ?? under.set(idOf(row.m.value), []).get(idOf(row.m.value))!).push(row.a);
-					return Function.pipe(held, Arr.flatMap((r) => Function.pipe(under.get(idOf(r.m.value)) ?? [], Arr.map((a) => ({ x: r.x, a })))));
-				});
-				const found = yield* select(`SELECT DISTINCT ?x ?a WHERE { VALUES ?x { ${wd(part)} } VALUES ?a { ${wanted} } ?x wdt:${p}/wdt:${t}* ?a }`, ['x', 'a'], 2500, true).pipe(
-					Effect.catchTag('TooSlow', () => stepwise),
-					Effect.option
-				);
-				// Any other failure, or a failed stepwise read, leaves these facts unread: `space.ts` reports them as a `facts` gap.
-				if (Option.isNone(found)) {
-					for (const f of group) failed.add(f);
-					return yield* Effect.void;
-				}
-				for (const r of found.value) {
-					const target = byValue.get(idOf(r.a.value));
-					const position = at.get(idOf(r.x.value));
-					if (target !== undefined && position !== undefined) target.set(position);
-				}
-				return yield* Effect.void;
-			}
-			const f = first;
-			const r = yield* Effect.option(select(`SELECT ?x ?d WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${f.p} ?d }`, ['x', 'd']));
-			if (Option.isNone(r)) {
-				failed.add(f);
-				return yield* Effect.void;
-			}
-			let [lo, hi] = span.get(f) ?? [f.lo, f.hi];
-			const target = writers.get(f);
-			for (const row of r.value) {
-				const y = factValue(row.d);
-				if (typeof y !== 'number') continue;
-				lo = Math.min(lo, y);
-				hi = Math.max(hi, y);
-				const position = at.get(idOf(row.x.value));
-				if (target !== undefined && position !== undefined && Num.between(y, { minimum: f.lo, maximum: f.hi })) target.set(position);
-			}
-			span.set(f, [lo, hi]);
-			return yield* Effect.void;
-		}), { concurrency: 'unbounded' });
+		yield* Effect.forEach(reads, ({ group, part }) => Match.value(group).pipe(
+			Match.tagsExhaustive({
+				items: ({ p, t, facts: items }) => Effect.gen(function*() {
+					const byValue = new Map(Arr.getSomes(Function.pipe(items, Arr.map((f) => Option.map(Option.fromUndefinedOr(writers.get(f)), (w) => [f.v, w] as const)))));
+					const wanted = wd(Function.pipe(items, Arr.map((f) => f.v)));
+					// The endpoint sometimes plans this from the wrong end and runs out of time. Asking for the things' values
+					// first, and then which of those values lie under the wanted ones, is always quick.
+					const stepwise = Effect.gen(function*() {
+						const held = yield* select(`SELECT ?x ?m WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${p} ?m }`, ['x', 'm'], 20000);
+						const values = [...new Set(Function.pipe(held, Arr.map((r) => idOf(r.m.value)), Arr.filter((m) => isItem(m))))].sort();
+						const under = new Map<string, Array<Bound<'a'>['a']>>();
+						const within = Function.pipe(items, Arr.map((f) => 'wd:' + f.v), Arr.join(', '));
+						const parts = yield* Effect.forEach(chunk(values, 500), (some) => select(`SELECT ?m ?a WHERE { VALUES ?m { ${wd(some)} } ?m wdt:${t}* ?a . FILTER(?a IN (${within})) }`, ['m', 'a'], 20000), { concurrency: 'unbounded' });
+						for (const row of Arr.flatten(parts)) (under.get(idOf(row.m.value)) ?? under.set(idOf(row.m.value), []).get(idOf(row.m.value))!).push(row.a);
+						return Function.pipe(held, Arr.flatMap((r) => Function.pipe(under.get(idOf(r.m.value)) ?? [], Arr.map((a) => ({ x: r.x, a })))));
+					});
+					const found = yield* select(`SELECT DISTINCT ?x ?a WHERE { VALUES ?x { ${wd(part)} } VALUES ?a { ${wanted} } ?x wdt:${p}/wdt:${t}* ?a }`, ['x', 'a'], 2500, true).pipe(
+						Effect.catchTag('TooSlow', () => stepwise),
+						Effect.option
+					);
+					// Any other failure, or a failed stepwise read, leaves these facts unread: `space.ts` reports them as a `facts` gap.
+					if (Option.isNone(found)) {
+						for (const f of items) failed.add(f);
+						return;
+					}
+					for (const r of found.value) {
+						const target = byValue.get(idOf(r.a.value));
+						const x = idOf(r.x.value);
+						const position = isItem(x) ? at.get(x) : undefined;
+						if (target !== undefined && position !== undefined) target.set(position);
+					}
+				}),
+				year: ({ fact }) => Effect.gen(function*() {
+					const r = yield* Effect.option(select(`SELECT ?x ?d WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${fact.p} ?d }`, ['x', 'd']));
+					if (Option.isNone(r)) {
+						failed.add(fact);
+						return;
+					}
+					let [lo, hi] = span.get(fact) ?? [fact.lo, fact.hi];
+					const target = writers.get(fact);
+					for (const row of r.value) {
+						const y = factValue(row.d);
+						if (typeof y !== 'number') continue;
+						lo = Math.min(lo, y);
+						hi = Math.max(hi, y);
+						const x = idOf(row.x.value);
+						const position = isItem(x) ? at.get(x) : undefined;
+						if (target !== undefined && position !== undefined && Num.between(y, { minimum: fact.lo, maximum: fact.hi })) target.set(position);
+					}
+					span.set(fact, [lo, hi]);
+				})
+			})
+		), { concurrency: 'unbounded' });
 		const bits = new Map(Arr.getSomes(Function.pipe([...writers], Arr.map(([f, w]) => failed.has(f) ? Option.none() : Option.some([f, w.bits()] as const)))));
 		return { bits, span, failed };
 	});
@@ -409,11 +431,11 @@ export function createReader(client: Readonly<Client>) {
 				if (v !== undefined && !Function.pipe(rule.conditions, Arr.some((c) => c.p === p && c.v === v))) rule.conditions.push({ p, v });
 			}
 		}), { concurrency: 'unbounded' });
-		return { got: Function.pipe([...out.values()], Arr.filter((r) => isQ(r.kind) && r.conditions.length > 0)), gaps };
+		return { got: Function.pipe([...out.values()], Arr.filter((r) => isItem(r.kind) && r.conditions.length > 0)), gaps };
 	});
 
 	/** @param most categories with more articles are skipped */
-	const sharedCategories = Effect.fnUntraced(function*(ids: ReadonlyArray<string>, most: number, titles: ReadonlyMap<string, string>): Effect.fn.Return<Brought<Array<Category>>> {
+	const sharedCategories = Effect.fnUntraced(function*(ids: ReadonlyArray<ItemId>, most: number, titles: ReadonlyMap<string, string>): Effect.fn.Return<Brought<Array<Category>>> {
 		if (!Num.between(ids.length, { minimum: 2, maximum: titles.size })) return { got: [], gaps: [] };
 		const per = new Map<string, Set<string>>();
 		const gaps: Array<Gap> = [];
@@ -437,7 +459,7 @@ export function createReader(client: Readonly<Client>) {
 		};
 		const member = (pageTitle: string, categoryTitle: string) => !forms(categoryTitle).includes(Str.toLowerCase(pageTitle)) && !/^lists? of /iu.test(pageTitle);
 		const out = yield* Effect.forEach(Arr.take(shared, 8), Effect.fnUntraced(function*(title) {
-			const members = new Set<string>();
+			const members = new Set<ItemId>();
 			const unmatched = new Set<string>();
 			const last = Math.ceil(most / 500);
 			let more: Continue = {};
@@ -450,7 +472,7 @@ export function createReader(client: Readonly<Client>) {
 				for (const pg of j.value.query?.pages ?? []) {
 					if (!member(pg.title, title)) continue;
 					const id = pg.pageprops?.wikibase_item;
-					if (id !== undefined && isQ(id)) members.add(id);
+					if (isItem(id)) members.add(id);
 					else unmatched.add(pg.title);
 				}
 				if (j.value.continue === undefined) break;
@@ -500,15 +522,32 @@ export function createReader(client: Readonly<Client>) {
 	});
 
 	const direct = (v: string) => `STRSTARTS(STR(${v}), "${DIRECT}")`;
-	const shapes: Readonly<Record<Path['shape'], Shape>> = {
-		out: { find: (es, vs) => `SELECT ?e ?p ?v WHERE { VALUES ?e { ${es} } VALUES ?v { ${vs} } ?e ?p ?v . FILTER(${direct('?p')}) }`, hop: (k, x, v) => `${x} wdt:${k[0]} ${v} .`, steps: 1, back: 0 },
-		in: { find: (es, vs) => `SELECT ?e ?p ?v WHERE { VALUES ?e { ${es} } VALUES ?v { ${vs} } ?v ?p ?e . FILTER(${direct('?p')}) }`, hop: (k, x, v) => `${v} wdt:${k[0]} ${x} .`, steps: 1, back: 1 },
-		out2: { find: (es, vs) => `SELECT ?e ?p ?q ?v WHERE { VALUES ?e { ${es} } VALUES ?v { ${vs} } ?e ?p ?m . ?m ?q ?v . FILTER(${direct('?p')} && ${direct('?q')}) }`, hop: (k, x, v) => `${x} wdt:${k[0]}/wdt:${String(k[1])} ${v} .`, steps: 2, back: 0 },
-		year: { find: (es, ys) => `SELECT ?e ?p ?v WHERE { VALUES ?e { ${es} } ?e ?p ?d . FILTER(${direct('?p')} && DATATYPE(?d) = <http://www.w3.org/2001/XMLSchema#dateTime>) BIND(YEAR(?d) AS ?v) FILTER(?v IN (${ys})) }`, hop: (k, x, v) => `${x} wdt:${k[0]} ${v}date . BIND(YEAR(${v}date) AS ${v})`, steps: 1, back: 0 },
+	const shapes: Readonly<Record<Path['_tag'], Shape>> = {
+		out: { find: (es, vs) => `SELECT ?e ?p ?v WHERE { VALUES ?e { ${es} } VALUES ?v { ${vs} } ?e ?p ?v . FILTER(${direct('?p')}) }`, steps: 1, back: 0 },
+		in: { find: (es, vs) => `SELECT ?e ?p ?v WHERE { VALUES ?e { ${es} } VALUES ?v { ${vs} } ?v ?p ?e . FILTER(${direct('?p')}) }`, steps: 1, back: 1 },
+		out2: { find: (es, vs) => `SELECT ?e ?p ?q ?v WHERE { VALUES ?e { ${es} } VALUES ?v { ${vs} } ?e ?p ?m . ?m ?q ?v . FILTER(${direct('?p')} && ${direct('?q')}) }`, steps: 2, back: 0 },
+		year: { find: (es, ys) => `SELECT ?e ?p ?v WHERE { VALUES ?e { ${es} } ?e ?p ?d . FILTER(${direct('?p')} && DATATYPE(?d) = <http://www.w3.org/2001/XMLSchema#dateTime>) BIND(YEAR(?d) AS ?v) FILTER(?v IN (${ys})) }`, steps: 1, back: 0 },
 	};
-	const hop = (path: Path, x = '?x', v = '?v'): string => shapes[path.shape].hop(path.key, x, v);
-	const use = (c: Candidate) => Option.getOrElse(Rec.get(STATIC_WEIGHTS, Arr.lastNonEmpty(c.key)), () => 0);
-	const age = (c: Candidate) => Function.pipe(c.key, Arr.reduce(0, (sum, p) => sum + Number(Str.slice(p, 1))));
+	const hop = (path: Path, x = '?x', v = '?v'): string => Match.value(path).pipe(
+		Match.tagsExhaustive({
+			out: ({ p }) => `${x} wdt:${p} ${v} .`,
+			in: ({ p }) => `${v} wdt:${p} ${x} .`,
+			out2: ({ p, q }) => `${x} wdt:${p}/wdt:${q} ${v} .`,
+			year: ({ p }) => `${x} wdt:${p} ${v}date . BIND(YEAR(${v}date) AS ${v})`
+		})
+	);
+	const use = (c: Candidate) => Option.getOrElse(Rec.get(STATIC_WEIGHTS, Arr.lastNonEmpty(pathProperties(c))), () => 0);
+	const age = (c: Candidate) => Function.pipe(pathProperties(c), Arr.reduce(0, (sum, p) => sum + Number(Str.slice(p, 1))));
+	const buildPath = (shape: Path['_tag'], r: Bound<'e' | 'p' | 'v'>): Option.Option<Path> => {
+		const p = idOf(r.p.value);
+		return Match.value(shape).pipe(
+			Match.when('out', (): Option.Option<Path> => Option.some({ _tag: 'out', p })),
+			Match.when('in', (): Option.Option<Path> => Option.some({ _tag: 'in', p })),
+			Match.when('year', (): Option.Option<Path> => Option.some({ _tag: 'year', p })),
+			Match.when('out2', (): Option.Option<Path> => r.q === undefined ? Option.none() : Option.some({ _tag: 'out2', p, q: idOf(r.q.value) })),
+			Match.exhaustive
+		);
+	};
 
 	/**
 	 * For each typed column, the paths that hold in every row that has a cell there, cheapest first. A path costs the
@@ -527,32 +566,44 @@ export function createReader(client: Readonly<Client>) {
 			}));
 			const [first] = filled;
 			if (first === undefined) return { kind: null, candidates: [], constant: null };
-			const kind = first.cell.kind;
-			const same = Function.pipe(filled, Arr.filter((r) => r.cell.kind === kind), Arr.map(({ id, cell }) => ({ id, value: cell.kind === 'item' ? cell.id : String(cell.year) })));
+			const kind = first.cell._tag;
+			const same = Function.pipe(
+				filled,
+				Arr.filter((r) => r.cell._tag === kind),
+				Arr.map(({ id, cell }) => ({
+					id,
+					value: Match.value(cell).pipe(Match.tagsExhaustive({
+						item: (item) => item.id,
+						year: (year) => String(year.year)
+					}))
+				}))
+			);
 			const values = Function.pipe(same, Arr.map((r) => r.value));
 			const matches: Array<Path> = [];
 			const wanted = new Set(Function.pipe(same, Arr.map((r) => r.id + ' ' + r.value)));
 			const distinct = [...new Set(values)];
 			const es = wd(Function.pipe(same, Arr.map((r) => r.id)));
 			const vs = kind === 'item' ? wd(distinct) : Arr.join(distinct, ', ');
-			const paths: Array<Path['shape']> = kind === 'item' ? ['out', 'in', 'out2'] : ['year'];
+			const paths: ReadonlyArray<Path['_tag']> = kind === 'item' ? ['out', 'in', 'out2'] : ['year'];
 			yield* Effect.forEach(paths, Effect.fnUntraced(function*(shape) {
-				const seen = new Map<string, { key: Arr.NonEmptyReadonlyArray<string>; rows: Set<string> }>();
+				const seen = new Map<string, { readonly path: Path; readonly rows: Set<string> }>();
 				const found = yield* select(shapes[shape].find(es, vs), ['e', 'p', 'v'], 20000);
 				for (const r of found) {
 					if ((kind === 'item') !== (r.v.type === 'uri') || !wanted.has(idOf(r.e.value) + ' ' + idOf(r.v.value))) continue;
-					const key: Arr.NonEmptyReadonlyArray<string> = r.q === undefined ? [idOf(r.p.value)] : [idOf(r.p.value), idOf(r.q.value)];
-					const k = Arr.join(key, '/');
-					(seen.get(k) ?? seen.set(k, { key, rows: new Set() }).get(k)!).rows.add(idOf(r.e.value));
+					const built = buildPath(shape, r);
+					if (Option.isNone(built)) continue;
+					const path = built.value;
+					const k = Arr.join(pathProperties(path), '/');
+					(seen.get(k) ?? seen.set(k, { path, rows: new Set() }).get(k)!).rows.add(idOf(r.e.value));
 				}
-				for (const { key, rows: held } of seen.values()) if (held.size === same.length) matches.push({ shape, key });
+				for (const { path, rows: held } of seen.values()) if (held.size === same.length) matches.push(path);
 			}), { concurrency: 'unbounded' });
-			const candidates = yield* Effect.forEach(matches, Effect.fnUntraced(function*(c) {
+			const candidates = yield* Effect.forEach(matches, Effect.fnUntraced(function*(c): Effect.fn.Return<Candidate, Failure> {
 				const fan = yield* select(`SELECT ?x (COUNT(DISTINCT ?v) AS ?n) WHERE { VALUES ?x { ${wd(Function.pipe(same, Arr.map((r) => r.id)))} } ${hop(c)} } GROUP BY ?x`, ['n'], 20000);
-				const bits = shapes[c.shape].steps * Math.log2(Math.max(2, vocabulary)) + shapes[c.shape].back + Function.pipe(fan, Arr.reduce(0, (sum, r) => sum + Math.log2(Math.max(1, Number(r.n.value)))));
+				const bits = shapes[c._tag].steps * Math.log2(Math.max(2, vocabulary)) + shapes[c._tag].back + Function.pipe(fan, Arr.reduce(0, (sum, r) => sum + Math.log2(Math.max(1, Number(r.n.value)))));
 				return { ...c, bits };
 			}), { concurrency: 'unbounded' });
-			candidates.sort((a, b) => a.bits - b.bits || use(b) - use(a) || age(a) - age(b) || order(Arr.join(a.key, '/'), Arr.join(b.key, '/')));
+			candidates.sort((a, b) => a.bits - b.bits || use(b) - use(a) || age(a) - age(b) || order(Arr.join(pathProperties(a), '/'), Arr.join(pathProperties(b), '/')));
 			const constant = kind === 'item' && same.length > 1 && distinct.length === 1 ? distinct[0] ?? null : null;
 			return { kind, candidates, constant };
 		}), { concurrency: 'unbounded' });
@@ -565,11 +616,23 @@ export function createReader(client: Readonly<Client>) {
 	 */
 	const fill = Effect.fnUntraced(function*(ids: ReadonlyArray<string>, path: Path): Effect.fn.Return<Map<string, Array<Filled>>, Failure> {
 		const out = new Map<string, Array<Filled>>();
-		const property = Arr.lastNonEmpty(path.key);
-		const holderOf = (x: string, v: string, m: string) => (path.shape === 'in' ? v : path.shape === 'out2' ? m : x);
-		const read = (part: ReadonlyArray<string>) => path.shape === 'out2'
-			? select(`SELECT ?x ?v ?m WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${path.key[0]} ?m . ?m wdt:${String(path.key[1])} ?v . }`, ['x', 'v', 'm'], 20000)
-			: select(`SELECT ?x ?v WHERE { VALUES ?x { ${wd(part)} } ${hop(path)} }`, ['x', 'v'], 20000);
+		const property = Arr.lastNonEmpty(pathProperties(path));
+		const holderOf = (x: string, v: string, m: string) => Match.value(path).pipe(
+			Match.tagsExhaustive({
+				in: () => v,
+				out2: () => m,
+				out: () => x,
+				year: () => x
+			})
+		);
+		const read = (part: ReadonlyArray<string>) => Match.value(path).pipe(
+			Match.tagsExhaustive({
+				out2: ({ p, q }) => select(`SELECT ?x ?v ?m WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${p} ?m . ?m wdt:${q} ?v . }`, ['x', 'v', 'm'], 20000),
+				out: () => select(`SELECT ?x ?v WHERE { VALUES ?x { ${wd(part)} } ${hop(path)} }`, ['x', 'v'], 20000),
+				in: () => select(`SELECT ?x ?v WHERE { VALUES ?x { ${wd(part)} } ${hop(path)} }`, ['x', 'v'], 20000),
+				year: () => select(`SELECT ?x ?v WHERE { VALUES ?x { ${wd(part)} } ${hop(path)} }`, ['x', 'v'], 20000)
+			})
+		);
 		yield* Effect.forEach(chunk([...new Set(ids)].sort(), 400), Effect.fnUntraced(function*(part) {
 			const found = yield* read(part);
 			for (const id of part) out.set(id, []);

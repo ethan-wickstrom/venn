@@ -4,7 +4,7 @@ import * as Function from 'effect/Function';
 import * as Option from 'effect/Option';
 import * as Str from 'effect/String';
 import { expect, it } from '@effect/vitest';
-import type { Command } from '../contract.ts';
+import type { Command, ItemId } from '../contract.ts';
 import type { Fact } from './facts.ts';
 import { assembleSpace, buildSpace, membershipOf, planReads } from './space.ts';
 import { createReader, type Gap, type Reader } from './wikidata.ts';
@@ -16,17 +16,17 @@ import { present } from './view.ts';
 import { coverage } from '../words.ts';
 
 /** `n` item IDs in a row, from `Q{first}`. */
-const ids = (first: number, n: number) => Arr.makeBy(n, (at) => `Q${first + at}`);
+const ids = (first: number, n: number): Array<ItemId> => Arr.makeBy(n, (at): ItemId => `Q${first + at}`);
 const entity = (id: string): NonNullable<Row['x']> => ({ type: 'uri', value: `http://www.wikidata.org/entity/${id}` });
 const THIRD = 'P31/P279*=Q10003';
 
 /** Three synthetic classes that cost 1,500 or 1,501 slots. Q3 also comes from the first class; Q999 is only in the third. */
-const classesOf = (named: ReadonlyArray<string>, size: number) => {
-	const third = [...named, ...ids(3, 200), ...ids(501, 200), ...ids(999, size - 402)];
-	const groups = new Map([['Q10001', [...named, ...ids(3, 498)]], ['Q10002', [...named, ...ids(501, 498)]], ['Q10003', third]]);
+const classesOf = (named: ReadonlyArray<ItemId>, size: number) => {
+	const third: Array<ItemId> = [...named, ...ids(3, 200), ...ids(501, 200), ...ids(999, size - 402)];
+	const groups = new Map<ItemId, Array<ItemId>>([['Q10001', [...named, ...ids(3, 498)]], ['Q10002', [...named, ...ids(501, 498)]], ['Q10003', third]]);
 	/** The members of a class fact's class. */
-	const members = (fact: Readonly<Fact> | undefined) => {
-		const group = fact?.kind === 'item' ? groups.get(fact.v) : undefined;
+	const members = (fact: Readonly<Fact> | undefined): Array<ItemId> => {
+		const group = fact?._tag === 'item' ? Arr.findFirst(groups, ([key]) => key === fact.v).pipe(Option.map(([, list]) => list), Option.getOrUndefined) : undefined;
 		if (group === undefined) throw new Error('Expected one of the three classes');
 		return group;
 	};
@@ -35,8 +35,8 @@ const classesOf = (named: ReadonlyArray<string>, size: number) => {
 
 /** The reads the budget test answers itself: everything but which things are in which class. */
 const classReads = (
-	named: ReadonlyArray<string>,
-	members: (fact: Readonly<Fact> | undefined) => Array<string>
+	named: ReadonlyArray<ItemId>,
+	members: (fact: Readonly<Fact> | undefined) => Array<ItemId>
 ): Pick<Reader, 'looks' | 'ancestorsAll' | 'sharedCategories' | 'keptLists' | 'cappedCounts' | 'membersMany' | 'fameOf'> => ({
 	looks: () => Effect.succeed({ got: new Map(Function.pipe(named, Arr.map((id) => [id, { title: id, label: id, named: true, description: '', fame: 500 }] as const))), gaps: [] }),
 	ancestorsAll: () => Effect.succeed({ got: new Map(), gaps: [] }),
@@ -126,10 +126,10 @@ it.effect.each([500, 501])('checks question membership across the enumeration bu
 const noRows: Reply = () => Effect.succeed(Response.json({ results: { bindings: [] } } satisfies typeof selectResults.Encoded));
 
 it.effect('still considers categories and reports their failures when statements have no overlap', () => Effect.gen(function*() {
-	const named = ['Q1', 'Q2'];
+	const named: ReadonlyArray<ItemId> = ['Q1', 'Q2'];
 	const network = yield* Network;
 	const reader = createReader(network);
-	const members = [...named, 'Q3', 'Q4'];
+	const members: ReadonlyArray<ItemId> = [...named, 'Q3', 'Q4'];
 	const looks = () => Effect.succeed({ got: new Map(Function.pipe(named, Arr.map((id) => [id, { title: id, named: true, label: id, description: '', fame: 1 }] as const))), gaps: [] });
 	const category = { title: 'Category:Test cases', url: '', members };
 	const space = yield* buildSpace({ ...reader, looks, sharedCategories: () => Effect.succeed({ got: [category], gaps: [] }) }, named);
@@ -147,7 +147,7 @@ it.effect('still considers categories and reports their failures when statements
 }).pipe(Effect.provide(Network.layerTest(noRows))));
 
 it.each([3, 9])('keeps all ten category members when only %i have the examplesâ€™ shared class', (count) => {
-	const kind: Fact = { kind: 'item', p: 'P31', t: 'P279', v: 'Q200250' };
+	const kind: Fact = { _tag: 'item', p: 'P31', t: 'P279', v: 'Q200250' };
 	const index = ids(1, 10);
 	const named = Arr.take(index, 2);
 	const facts = { shared: [kind], single: new Map([[kind, count]]), outright: () => true };
@@ -165,13 +165,13 @@ it.each([3, 9])('keeps all ten category members when only %i have the examplesâ€
 });
 
 it.effect('uses known exclusions and explicit members without turning unread conditions into exclusions', () => Effect.gen(function*() {
-	const yes: Fact = { kind: 'item', p: 'P31', t: 'P279', v: 'Q11424' };
+	const yes: Fact = { _tag: 'item', p: 'P31', t: 'P279', v: 'Q11424' };
 	const no: Fact = { ...yes, v: 'Q5' };
 	const unknown: Fact = { ...yes, p: 'P57', v: 'Q56005' };
 	const usable = [yes, no, unknown];
 	const lists = [
 		{ key: 'films', facts: [yes] }, { key: 'directed films', facts: [yes, unknown] },
-		{ key: 'excluded', facts: [unknown, no] }, { key: 'category', facts: [], memberIds: new Set(['Q1']) }
+		{ key: 'excluded', facts: [unknown, no] }, { key: 'category', facts: [], memberIds: new Set<ItemId>(['Q1']) }
 	];
 	const bits = new Map(Function.pipe(usable, Arr.map((fact) => [fact, Uint32Array.of(Number(fact === yes))] as const)));
 	const test = () => Effect.succeed({ bits, failed: new Set([unknown]), span: new Map() });

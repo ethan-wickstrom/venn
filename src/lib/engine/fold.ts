@@ -14,7 +14,7 @@ export interface Folded {
 
 export function fold(commands: ReadonlyArray<Command>): Folded {
 	const cellsOf = new Map<ItemId, ReadonlyArray<string>>();
-	const answers = new Map<string, Said>();
+	const answers = new Map<ItemId, Said>();
 	const rules = new Map<string, Answer>();
 	let columns: ReadonlyArray<PropertyId> = [];
 	const record = Match.type<Command>().pipe(

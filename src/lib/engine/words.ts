@@ -1,9 +1,10 @@
 import * as Arr from 'effect/Array';
 import * as Function from 'effect/Function';
+import * as Match from 'effect/Match';
 import * as Option from 'effect/Option';
 import * as Rec from 'effect/Record';
 import * as Str from 'effect/String';
-import { INSTANCE_OF, type Fact } from './facts.ts';
+import { INSTANCE_OF, type Fact, type ItemFact } from './facts.ts';
 
 export type Name = (id: string) => string;
 
@@ -49,14 +50,18 @@ const cap = (text: string) => Option.match(Str.charAt(text, 0), {
 export const conditionText: {
 	(name: Name): (f: Fact) => string;
 	(f: Fact, name: Name): string;
-} = Function.dual(2, (f: Fact, name: Name): string => {
-	if (f.kind === 'year') return `with ${name(f.p)} from ${f.lo} to ${f.hi}`;
-	const value = name(f.v);
-	return Option.match(Rec.get(PHRASES, f.p), {
-		onNone: () => `with ${name(f.p)} ${value}`,
-		onSome: (phrase) => Str.replace(phrase, '%s', value)
-	});
-});
+} = Function.dual(2, (f: Fact, name: Name): string => Match.value(f).pipe(
+	Match.tagsExhaustive({
+		year: (year) => `with ${name(year.p)} from ${year.lo} to ${year.hi}`,
+		item: (item) => {
+			const value = name(item.v);
+			return Option.match(Rec.get(PHRASES, item.p), {
+				onNone: () => `with ${name(item.p)} ${value}`,
+				onSome: (phrase) => Str.replace(phrase, '%s', value)
+			});
+		}
+	})
+));
 
 const PREDICATES: Readonly<Record<string, string>> = {
 	P57: 'were directed by %s', P50: 'were written by %s', P58: 'were written by %s', P86: 'were composed by %s', P175: 'were performed by %s',
@@ -113,54 +118,57 @@ export const predicateText: {
 	(f: Fact, name: Name, data?: TheData | null): string;
 } = Function.dual(
 	(args) => typeof args[1] === 'function',
-	(f: Fact, name: Name, data: TheData | null = null): string => {
-		if (f.kind === 'year') {
-			return Option.match(Rec.get(YEAR_PREDICATES, f.p), {
-				onNone: () => f.lo === f.hi ? `have ${name(f.p)} ${f.lo}` : `have ${name(f.p)} from ${f.lo} to ${f.hi}`,
-				onSome: (words) => Str.replace(words, '%s', span(f.lo, f.hi))
-			});
-		}
-		if (KIND_PROPERTIES.has(f.p) || f.p === 'P136') return `are ${plural(name(f.v))}`;
-		const value = name(f.v);
-		if (f.p === 'P361' && /[a-z]s$/u.test(value) && !Str.endsWith(value, 'ss') && !/^the\s/iu.test(value)) return `are among the ${value}`;
-		const phrase = Rec.get(PREDICATES, f.p);
-		const phraseText = Option.getOrElse(phrase, () => '');
-		const the = WITH_THE.has(f.p) && takesThe(f.v, value, data) && !/\bthe %s/u.test(phraseText) ? `the ${value}` : value;
-		if (Option.isSome(phrase)) return Str.replace(phrase.value, '%s', the);
-		const label = name(f.p);
-		return /^has /iu.test(label)
-			? `have ${value} as a ${Function.pipe(label, Str.replace(/^has /iu, ''), Str.replace(/\(s\)$/u, ''))}`
-			: `have ${value} as their ${label}`;
-	}
+	(f: Fact, name: Name, data: TheData | null = null): string => Match.value(f).pipe(
+		Match.tagsExhaustive({
+			year: (year) => Option.match(Rec.get(YEAR_PREDICATES, year.p), {
+				onNone: () => year.lo === year.hi ? `have ${name(year.p)} ${year.lo}` : `have ${name(year.p)} from ${year.lo} to ${year.hi}`,
+				onSome: (words) => Str.replace(words, '%s', span(year.lo, year.hi))
+			}),
+			item: (item) => {
+				if (KIND_PROPERTIES.has(item.p) || item.p === 'P136') return `are ${plural(name(item.v))}`;
+				const value = name(item.v);
+				if (item.p === 'P361' && /[a-z]s$/u.test(value) && !Str.endsWith(value, 'ss') && !/^the\s/iu.test(value)) return `are among the ${value}`;
+				const phrase = Rec.get(PREDICATES, item.p);
+				const phraseText = Option.getOrElse(phrase, () => '');
+				const the = WITH_THE.has(item.p) && takesThe(item.v, value, data) && !/\bthe %s/u.test(phraseText) ? `the ${value}` : value;
+				if (Option.isSome(phrase)) return Str.replace(phrase.value, '%s', the);
+				const label = name(item.p);
+				return /^has /iu.test(label)
+					? `have ${value} as a ${Function.pipe(label, Str.replace(/^has /iu, ''), Str.replace(/\(s\)$/u, ''))}`
+					: `have ${value} as their ${label}`;
+			}
+		})
+	)
 );
 
 export const factText: {
 	(name: Name): (f: Fact) => string;
 	(f: Fact, name: Name): string;
-} = Function.dual(2, (f: Fact, name: Name): string => {
-	if (f.kind === 'item' && KIND_PROPERTIES.has(f.p)) return `${/^[aeiou]/iu.test(name(f.v)) ? 'an' : 'a'} ${name(f.v)}`;
-	return conditionText(f, name);
-});
+} = Function.dual(2, (f: Fact, name: Name): string => Match.value(f).pipe(
+	Match.tagsExhaustive({
+		item: (item) => KIND_PROPERTIES.has(item.p)
+			? `${/^[aeiou]/iu.test(name(item.v)) ? 'an' : 'a'} ${name(item.v)}`
+			: conditionText(item, name),
+		year: (year) => conditionText(year, name)
+	})
+));
 
 export const titleOf: {
 	(name: Name): (list: { readonly kind: Fact | null; readonly facts: ReadonlyArray<Fact>; readonly size: number }) => { readonly title: string; readonly phrase: string };
 	(list: { readonly kind: Fact | null; readonly facts: ReadonlyArray<Fact>; readonly size: number }, name: Name): { readonly title: string; readonly phrase: string };
 } = Function.dual(2, (list: { readonly kind: Fact | null; readonly facts: ReadonlyArray<Fact>; readonly size: number }, name: Name) => {
-	const kindFacts = Arr.filter(list.facts, (f) => f.kind === 'item' && KIND_PROPERTIES.has(f.p));
+	const kindFacts = Arr.filter(list.facts, (f): f is ItemFact => f._tag === 'item' && KIND_PROPERTIES.has(f.p));
 	const kind = Option.getOrNull(Arr.head(kindFacts)) ?? list.kind;
 	const conditions = Arr.filter(list.facts, (f) => !Arr.contains(kindFacts, f) && f !== kind);
-	const baseNoun = kind !== null && kind.kind === 'item' ? name(kind.v) : 'things';
+	const baseNoun = kind !== null && kind._tag === 'item' ? name(kind.v) : 'things';
 	const nounLast = Arr.lastNonEmpty(Str.split(Str.toLowerCase(baseNoun), ' '));
-	const genre = Arr.findFirst(conditions, (f) => f.kind === 'item' && f.p === 'P136' && Str.endsWith(Str.toLowerCase(name(f.v)), nounLast));
+	const genre = Arr.findFirst(conditions, (f): f is ItemFact => f._tag === 'item' && f.p === 'P136' && Str.endsWith(Str.toLowerCase(name(f.v)), nounLast));
 	const rest = Arr.filter(conditions, (f) => !Option.exists(genre, (g) => f === g));
 	const noun = Option.match(genre, {
 		onNone: () => baseNoun,
-		onSome: (g) => g.kind === 'item' ? name(g.v) : baseNoun
+		onSome: (g) => name(g.v)
 	});
-	const extraKinds = Arr.getSomes(Function.pipe(
-		Arr.drop(kindFacts, 1),
-		Arr.map((f) => f.kind === 'item' ? Option.some(name(f.v)) : Option.none())
-	));
+	const extraKinds = Arr.map(Arr.drop(kindFacts, 1), (f) => name(f.v));
 	const nonEmptyExtra = Arr.filter(extraKinds, (k) => k !== '');
 	const nounPlural = (noun === 'things' ? noun : plural(noun))
 		+ (nonEmptyExtra.length > 0 ? ` that are ${Arr.join(Arr.map(nonEmptyExtra, (k) => `${/^[aeiou]/iu.test(k) ? 'an ' : 'a '}${k}`), ' and ')}` : '');
