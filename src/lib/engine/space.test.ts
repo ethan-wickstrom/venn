@@ -7,8 +7,8 @@ import { expect, it } from '@effect/vitest';
 import type { Command, ItemId } from '../contract.ts';
 import type { Fact } from './facts.ts';
 import { assembleSpace, buildSpace, membershipOf, planReads } from './space.ts';
-import { createReader, type Gap, type Reader } from './wikidata.ts';
-import { Network, Transport, type Reply } from './net.ts';
+import { Wikidata, type Gap, type WikidataReader } from './wikidata.ts';
+import { TooSlow, Transport, type Reply } from './net.ts';
 import type { selectResults, Row } from './responses.ts';
 import { decide } from './decide.ts';
 import { fold } from './fold.ts';
@@ -37,7 +37,7 @@ const classesOf = (named: ReadonlyArray<ItemId>, size: number) => {
 const classReads = (
 	named: ReadonlyArray<ItemId>,
 	members: (fact: Readonly<Fact> | undefined) => Array<ItemId>
-): Pick<Reader, 'looks' | 'ancestorsAll' | 'sharedCategories' | 'keptLists' | 'cappedCounts' | 'membersMany' | 'fameOf'> => ({
+): Pick<WikidataReader, 'looks' | 'ancestorsAll' | 'sharedCategories' | 'keptLists' | 'cappedCounts' | 'membersMany' | 'fameOf'> => ({
 	looks: () => Effect.succeed({ got: new Map(Function.pipe(named, Arr.map((id) => [id, { title: id, label: id, named: true, description: '', fame: 500 }] as const))), gaps: [] }),
 	ancestorsAll: () => Effect.succeed({ got: new Map(), gaps: [] }),
 	sharedCategories: () => Effect.succeed({ got: [], gaps: [] }),
@@ -86,9 +86,10 @@ it.effect.each([500, 501])('checks question membership across the enumeration bu
 	const { reply, checked, targeted } = classAnswers(groups);
 	const limited = size === 501;
 	return Effect.gen(function*() {
-		const network = yield* Network;
-		const reader = createReader(network);
-		const space = yield* buildSpace({ ...reader, ...classReads(folded.named, members) }, Arr.copy(folded.named));
+		const reader = yield* Wikidata;
+		const space = yield* buildSpace(Arr.copy(folded.named)).pipe(
+			Effect.provideService(Wikidata, { ...reader, ...classReads(folded.named, members) })
+		);
 		expect(space.gaps).toEqual([]);
 		expect(checked.has('Q3')).toBe(true);
 		expect(checked.has('Q999')).toBe(!limited);
@@ -115,36 +116,43 @@ it.effect.each([500, 501])('checks question membership across the enumeration bu
 		}
 		expect(targeted).toEqual([]);
 		if (limited) {
-			const outside = yield* membershipOf(reader, space, 'Q999');
+			const outside = yield* membershipOf(space, 'Q999');
 			expect(targeted).toEqual(['Q999']);
 			expect(outside.get(THIRD)).toBe(true);
 			expect(outside.get('P31/P279*=Q10001')).toBe(false);
 		}
-	}).pipe(Effect.provide(Network.layerTest(reply)));
+	}).pipe(Effect.provide(Wikidata.layerTest(reply)));
 });
 
 const noRows: Reply = () => Effect.succeed(Response.json({ results: { bindings: [] } } satisfies typeof selectResults.Encoded));
 
 it.effect('still considers categories and reports their failures when statements have no overlap', () => Effect.gen(function*() {
 	const named: ReadonlyArray<ItemId> = ['Q1', 'Q2'];
-	const network = yield* Network;
-	const reader = createReader(network);
+	const reader = yield* Wikidata;
 	const members: ReadonlyArray<ItemId> = [...named, 'Q3', 'Q4'];
 	const looks = () => Effect.succeed({ got: new Map(Function.pipe(named, Arr.map((id) => [id, { title: id, named: true, label: id, description: '', fame: 1 }] as const))), gaps: [] });
 	const category = { title: 'Category:Test cases', url: '', members };
-	const space = yield* buildSpace({ ...reader, looks, sharedCategories: () => Effect.succeed({ got: [category], gaps: [] }) }, named);
+	const space = yield* buildSpace(named).pipe(
+		Effect.provideService(Wikidata, { ...reader, looks, sharedCategories: () => Effect.succeed({ got: [category], gaps: [] }) })
+	);
 	expect(space.shared).toEqual([]);
 	expect(Function.pipe(space.lists, Arr.map((list) => list.memberIds))).toEqual([new Set(members)]);
-	const gaps: Array<Gap> = [{ what: 'categories', of: named }];
-	const refused = yield* buildSpace({ ...reader, looks, sharedCategories: () => Effect.succeed({ got: [], gaps }) }, named);
+	const gaps: Array<Gap> = [{ what: 'categories', of: named, reason: Transport.make({ message: 'No categories' }) }];
+	const refused = yield* buildSpace(named).pipe(
+		Effect.provideService(Wikidata, { ...reader, looks, sharedCategories: () => Effect.succeed({ got: [], gaps }) })
+	);
 	expect(refused).toMatchObject({ lists: [], gaps });
 	const unavailable = { ...reader, looks, things: () => Effect.fail(Transport.make({ message: 'No statements' })) };
-	const partial = yield* buildSpace({ ...unavailable, sharedCategories: () => Effect.succeed({ got: [category], gaps: [] }) }, named);
+	const partial = yield* buildSpace(named).pipe(
+		Effect.provideService(Wikidata, { ...unavailable, sharedCategories: () => Effect.succeed({ got: [category], gaps: [] }) })
+	);
 	expect(Function.pipe(partial.lists, Arr.map((list) => list.memberIds))).toEqual([new Set(members)]);
-	expect(partial.gaps).toEqual([{ what: 'facts', of: named }]);
-	const failure = yield* Effect.flip(buildSpace({ ...unavailable, sharedCategories: () => Effect.succeed({ got: [], gaps: [] }) }, named));
+	expect(partial.gaps).toMatchObject([{ what: 'facts', of: named, reason: { _tag: 'Transport', message: 'No statements' } }]);
+	const failure = yield* Effect.flip(buildSpace(named).pipe(
+		Effect.provideService(Wikidata, { ...unavailable, sharedCategories: () => Effect.succeed({ got: [], gaps: [] }) })
+	));
 	expect(failure).toBeInstanceOf(Transport);
-}).pipe(Effect.provide(Network.layerTest(noRows))));
+}).pipe(Effect.provide(Wikidata.layerTest(noRows))));
 
 it.each([3, 9])('keeps all ten category members when only %i have the examplesâ€™ shared class', (count) => {
 	const kind: Fact = { _tag: 'item', p: 'P31', t: 'P279', v: 'Q200250' };
@@ -154,7 +162,7 @@ it.each([3, 9])('keeps all ten category members when only %i have the examplesâ€
 	const space = assembleSpace({
 		...facts, named, index, at: new Map(Function.pipe(index, Arr.map((id, at) => [id, at] as const))), fame: new Map(), gaps: [], anc: new Map(), rules: [],
 		known: new Map(Function.pipe(named, Arr.map((id) => [id, { id, items: new Map([[kind.p, new Set([kind.v])]]), years: new Map() }] as const))),
-		tested: { bits: new Map([[kind, Uint32Array.of((1 << count) - 1)]]), span: new Map(), failed: new Set() },
+		tested: { bits: new Map([[kind, Uint32Array.of((1 << count) - 1)]]), span: new Map(), failed: new Map() },
 		shelves: [{ title: 'Category:Capitals', url: '', members: index }]
 	}, planReads(facts));
 	const category = Option.getOrUndefined(Arr.findFirst(space.lists, (list) => list.memberIds !== undefined));
@@ -165,6 +173,7 @@ it.each([3, 9])('keeps all ten category members when only %i have the examplesâ€
 });
 
 it.effect('uses known exclusions and explicit members without turning unread conditions into exclusions', () => Effect.gen(function*() {
+	const reader = yield* Wikidata;
 	const yes: Fact = { _tag: 'item', p: 'P31', t: 'P279', v: 'Q11424' };
 	const no: Fact = { ...yes, v: 'Q5' };
 	const unknown: Fact = { ...yes, p: 'P57', v: 'Q56005' };
@@ -174,9 +183,31 @@ it.effect('uses known exclusions and explicit members without turning unread con
 		{ key: 'excluded', facts: [unknown, no] }, { key: 'category', facts: [], memberIds: new Set<ItemId>(['Q1']) }
 	];
 	const bits = new Map(Function.pipe(usable, Arr.map((fact) => [fact, Uint32Array.of(Number(fact === yes))] as const)));
-	const test = () => Effect.succeed({ bits, failed: new Set([unknown]), span: new Map() });
-	const membership = yield* membershipOf({ test }, { usable, lists }, 'Q1');
+	const test = () => Effect.succeed({ bits, failed: new Map([[unknown, Transport.make({ message: 'Unread condition' })]]), span: new Map() });
+	const membership = yield* membershipOf({ usable, lists }, 'Q1').pipe(
+		Effect.provideService(Wikidata, { ...reader, test })
+	);
 	expect(membership).toEqual(new Map([
 		['films', true], ['excluded', false], ['category', true]
 	]));
-}));
+}).pipe(Effect.provide(Wikidata.layerTest(noRows))));
+
+it.effect('preserves exact TooSlow reason from tested.failed and reports InvalidAnswer for unlooked named items', () => Effect.gen(function*() {
+	const reader = yield* Wikidata;
+	const named: ReadonlyArray<ItemId> = ['Q1', 'Q2'];
+	const sharedFact: Fact = { _tag: 'item', p: 'P31', t: 'P279', v: 'Q5' };
+	const slow = TooSlow.make({ message: 'fact test timed out' });
+	const space = yield* buildSpace(named, {
+		looks: () => Effect.succeed({ got: new Map(), gaps: [] })
+	}).pipe(
+		Effect.provideService(Wikidata, {
+			...reader,
+			things: () => Effect.succeed(new Map(Arr.map(named, (id) => [id, { id, items: new Map([['P31', new Set(['Q5'])]]), years: new Map() }]))),
+			testFromThings: () => Effect.succeed({ bits: new Map(), span: new Map(), failed: new Map([[sharedFact, slow]]) })
+		})
+	);
+	expect(space.gaps).toMatchObject([
+		{ what: 'looks', of: named, reason: { _tag: 'InvalidAnswer', message: 'Missing entity look' } },
+		{ what: 'facts', of: ['P31/P279*=Q5'], reason: { _tag: 'TooSlow', message: 'fact test timed out' } }
+	]);
+}).pipe(Effect.provide(Wikidata.layerTest(noRows))));

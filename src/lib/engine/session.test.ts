@@ -37,6 +37,8 @@ import { accepted } from '../view.ts';
 import { Network, Unreachable, type Reply } from './net.ts';
 import { replay, request, type Answer } from './recording.ts';
 import { createSession, type EngineSession } from './session.ts';
+import { wordingLayer } from './view.ts';
+import { Wikidata } from './wikidata.ts';
 import { Pacer, SITE_AGENT, SPARQL } from './wdqs.ts';
 
 const FILE = new URL('./session.recorded.json', import.meta.url);
@@ -147,8 +149,13 @@ const pacing = () => (recording ? Pacer.layer : Pacer.layerTest);
 
 /** A session whose every request `serve` answers. Its network lives as long as the scope it is opened in. */
 const engine = Effect.fnUntraced(function*(serve: Reply, pacer: Layer.Layer<Pacer> = pacing()) {
-	const context = yield* Layer.build(Network.layerTest(serve, pacer));
-	return yield* Effect.provide(createSession({ titleOf, theData }), context);
+	const context = yield* Layer.build(
+		Layer.mergeAll(
+			Wikidata.layer.pipe(Layer.provideMerge(Network.layerTest(serve, pacer))),
+			wordingLayer({ titleOf, theData })
+		)
+	);
+	return yield* Effect.provide(createSession(), context);
 });
 
 const requireLast = (views: ReadonlyArray<View>): Effect.Effect<View> => Option.match(Arr.last(views), {
@@ -539,14 +546,17 @@ describe('the engine, on recorded answers', { timeout: 120_000 }, () => {
 			const firstReader = yield* follow(session, commands, { retry: stage === 'refresh' });
 			const secondReader = yield* follow(session, commands, { retry: stage === 'refresh' });
 			const readers = [firstReader, secondReader];
-			// The faulty pacer rejects without I/O, so both observers end once the turns drain, with no one stopping them.
+			// The faulty pacer dies without I/O, so both observers exit with that defect once the turns drain.
 			yield* idle;
 			expect.soft(Arr.map(readers, (reader) => reader.fiber.pollUnsafe() !== undefined)).toEqual([true, true]);
-			yield* Effect.forEach(readers, (reader) => Fiber.interrupt(reader.fiber), { concurrency: 1, discard: true });
 			for (const reader of readers) {
-				const view = yield* requireLast(reader.views);
-				expect(view.status.phase).toBe('error');
-				expect(view.status.partial).toBeUndefined();
+				const exit = yield* Fiber.await(reader.fiber);
+				expect(Exit.isFailure(exit)).toBe(true);
+				if (Exit.isFailure(exit)) {
+					expect(Cause.hasDies(exit.cause)).toBe(true);
+					expect(Cause.squash(exit.cause)).toMatchObject({ message: 'pacer failed' });
+				}
+				expect(Arr.some(reader.views, (view) => view.status.phase === 'error')).toBe(false);
 			}
 			if (stage === 'refresh') {
 				const keptView = yield* last(session, commands);
@@ -920,6 +930,85 @@ describe('the engine, on recorded answers', { timeout: 120_000 }, () => {
 		expect(during.status.phase).toBe('error');
 		expect(quiet(after)).toEqual(quiet(healthy));
 	}));
+
+	it.effect('surfaces a timeout notice when a wbgetentities label read times out during lookUp', () => played((serve) => Effect.gen(function*() {
+		let stallLabels = true;
+		const stalled = yield* Deferred.make<void>();
+		const session = yield* engine((url, init) => {
+			if (stallLabels && url.searchParams.get('action') === 'wbgetentities') {
+				return Deferred.done(stalled, Exit.void).pipe(Effect.andThen(Effect.never));
+			}
+			return serve(url, init);
+		});
+		const run = yield* Effect.forkChild(last(session, [io, europa]), { startImmediately: true });
+		yield* Deferred.await(stalled);
+		yield* TestClock.adjust(Duration.seconds(8));
+		const during = yield* Fiber.join(run);
+		expect(during.status.phase).toBe('asking');
+		expect(during.status.slow).toBe('One lookup took too long. I’m continuing with the answers I have.');
+		stallLabels = false;
+		const after = yield* last(session, [io, europa]);
+		expect(after.status.slow).toBeUndefined();
+	})));
+
+	it.effect('propagates a defect inside buildSpace as a defect instead of flattening to phase error', () => Effect.gen(function*() {
+		const defect = new Error('unexpected defect in buildSpace');
+		const baseNetwork = Network.layerTest(() => Effect.succeed(Response.json({ results: { bindings: [] } })));
+		const brokenWikidata = Layer.effect(Wikidata, Effect.gen(function*() {
+			const reader = yield* Wikidata;
+			return Wikidata.of({ ...reader, things: () => Effect.die(defect) });
+		})).pipe(Layer.provide(Wikidata.layer));
+		const services = yield* Layer.build(
+			Layer.mergeAll(
+				brokenWikidata.pipe(Layer.provideMerge(baseNetwork)),
+				wordingLayer({ titleOf, theData })
+			)
+		);
+		const session = yield* Effect.provide(createSession(), services);
+		const views: Array<View> = [];
+		const exit = yield* session.run([io, europa], false, (view) => Effect.sync(() => {
+			views.push(view);
+		})).pipe(Effect.scoped, Effect.exit);
+		expect(Exit.isFailure(exit)).toBe(true);
+		if (Exit.isFailure(exit)) {
+			expect(Cause.hasDies(exit.cause)).toBe(true);
+			expect(Cause.squash(exit.cause)).toBe(defect);
+		}
+		expect(Arr.some(views, (view) => view.status.phase === 'error')).toBe(false);
+	}));
+
+	it.effect('still enters exponential rest when the same gap repeats with a different failure reason', () => played((serve) => Effect.gen(function*() {
+		let rulesHits = 0;
+		const session = yield* engine((url, init) => {
+			if (Str.includes(queryOf(init), 'ps:P4224')) {
+				rulesHits += 1;
+				return Effect.succeed(new Response(null, { status: rulesHits === 1 ? 500 : 504 }));
+			}
+			return serve(url, init);
+		});
+		// 1st read: rules gap with Transport (500)
+		const first = yield* last(session, [io, europa]);
+		expect(first.status.gaps).toEqual(['rules']);
+		expect(rulesHits).toBe(1);
+		// 2nd read: refresh gets same rules gap with TooSlow (504) -> must enter 10s rest
+		yield* last(session, [io, europa]);
+		yield* turn;
+		yield* turn;
+		expect(rulesHits).toBe(2);
+		// 3rd read during rest: must NOT re-query rules
+		yield* last(session, [io, europa]);
+		yield* turn;
+		yield* turn;
+		expect(rulesHits).toBe(2);
+	})));
+
+	it.effect('uses default Wording when no wordingLayer is provided', () => played((serve) => Effect.gen(function*() {
+		const services = yield* Layer.build(Wikidata.layer.pipe(Layer.provideMerge(Network.layerTest(serve, pacing()))));
+		const session = yield* Effect.provide(createSession(), services);
+		const latest = yield* last(session, [io, europa]);
+		expect(latest.status.phase).toBe('asking');
+		expect(latest.guess).toBe('P361/P279*=Q3203');
+	})));
 
 	it.effect('ends a run at its next step once it is stopped, wherever that is', () => Effect.gen(function*() {
 		const [whole, stopped] = yield* played((serve) => Effect.gen(function*() {

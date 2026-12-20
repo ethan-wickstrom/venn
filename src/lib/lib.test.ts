@@ -31,7 +31,7 @@ import type { Fact } from './engine/facts.ts';
 import { fold } from './engine/fold.ts';
 import { Network, TooSlow, Transport } from './engine/net.ts';
 import type { categories, categoryMembers, entitySearch, selectResults, Row } from './engine/responses.ts';
-import { createReader } from './engine/wikidata.ts';
+import { Wikidata } from './engine/wikidata.ts';
 import { Pacer, SPARQL } from './engine/wdqs.ts';
 import { tableText, toCsv, toTsv } from './export.ts';
 import { scenes, sceneView } from './fixtures/scenes.ts';
@@ -193,7 +193,11 @@ describe('the engine’s requests', () => {
 				}));
 			}));
 		}));
-		return Network.layer.pipe(Layer.provideMerge(Layer.mergeAll(services, Pacer.layerTest)), Layer.provideMerge(wire));
+		return Wikidata.layer.pipe(
+			Layer.provideMerge(Network.layer),
+			Layer.provideMerge(Layer.mergeAll(services, Pacer.layerTest)),
+			Layer.provideMerge(wire)
+		);
 	};
 	const API = 'https://www.wikidata.org/w/api.php';
 	const WIKIPEDIA = 'https://en.wikipedia.org/w/api.php';
@@ -241,8 +245,7 @@ describe('the engine’s requests', () => {
 		expect(afterPause).toHaveLength(4);
 	}).pipe(Effect.provide(serving((_, nth) => (nth > 0 ? answer(200, { json: {} }) : answer(reply.status, reply))))));
 	it.effect('keeps the label without exposing uncredited thumbnails or decoding malformed file URLs', () => Effect.gen(function*() {
-		const network = yield* Network;
-		const reader = createReader(network);
+		const reader = yield* Wikidata;
 		const names = yield* reader.searchNames('Io');
 		expect(names).toEqual([{ id: 'Q3123', label: 'Io', description: '' }]);
 		const looks = yield* reader.looks(['Q3123']);
@@ -319,8 +322,7 @@ describe('the engine’s requests', () => {
 	}).pipe(Effect.provide(serving((_, nth) => (nth === 0 ? silent : answer(200, { json: rows }))))));
 	it.effect('gives a thing with no value no cells, and fails the column when it could not read the cells of some things', () => Effect.gen(function*() {
 		// 401 things are read in two requests: the first 400 by id are answered, and the last one, Q99, is refused.
-		const network = yield* Network;
-		const read = createReader(network);
+		const read = yield* Wikidata;
 		const ids = Arr.makeBy(401, (at) => `Q${at + 1}`);
 		const cells = yield* read.fill(Arr.filter(ids, (id) => id !== 'Q99'), { _tag: 'out', p: 'P31' });
 		expect([cells.get('Q1'), cells.get('Q2'), cells.size]).toMatchObject([[{ value: 'Q5' }], [], 400]);
@@ -331,26 +333,25 @@ describe('the engine’s requests', () => {
 	it.effect('says which sets of members it could not read, and nothing of a set it read at the second try', () => Effect.gen(function*() {
 		// The query for both sets at once is refused. Asked for alone, the first set is answered and the second is refused again.
 		const part = (whole: string): Fact => ({ _tag: 'item', p: 'P361', t: 'P279', v: whole });
-		const network = yield* Network;
-		const { got, gaps } = yield* createReader(network).membersMany([[part('Q1')], [part('Q2')]], 10);
-		expect([got.members, gaps]).toEqual([[['Q7'], []], [{ what: 'members', of: ['P361/P279*=Q2'] }]]);
+		const reader = yield* Wikidata;
+		const { got, gaps } = yield* reader.membersMany([[part('Q1')], [part('Q2')]], 10);
+		expect(got.members).toEqual([['Q7'], []]);
+		expect(gaps).toMatchObject([{ what: 'members', of: ['P361/P279*=Q2'], reason: { _tag: 'Transport' } }]);
 	}).pipe(Effect.provide(serving((_, __, query) => (Str.includes(query, 'BIND(') || Str.includes(query, 'wd:Q2 ') ? answer(500) : answer(200, { json: select({ x: entity('Q7') }) }))))));
 	it.effect('says what it could not read of fame, counts, ancestors and categories when every service refuses', () => Effect.gen(function*() {
-		const network = yield* Network;
-		const reader = createReader(network);
+		const reader = yield* Wikidata;
 		const director: Fact = { _tag: 'item', p: 'P57', t: 'P279', v: 'Q56005' };
 		const fame = yield* reader.fameOf(['Q1', 'Q2']);
-		expect(fame.gaps).toEqual([{ what: 'fame', of: ['Q1', 'Q2'] }]);
+		expect(fame.gaps).toMatchObject([{ what: 'fame', of: ['Q1', 'Q2'], reason: { _tag: 'Transport' } }]);
 		const counts = yield* reader.cappedCounts([director], 10, () => true);
-		expect(counts.gaps).toEqual([{ what: 'counts', of: ['P57/P279*=Q56005'] }]);
+		expect(counts.gaps).toMatchObject([{ what: 'counts', of: ['P57/P279*=Q56005'], reason: { _tag: 'Transport' } }]);
 		const ancestors = yield* reader.ancestorsAll(['Q1']);
-		expect(Arr.map(ancestors.gaps, (gap) => [gap.what, gap.of.at(-1)])).toContainEqual(['ancestors', 'Q1']);
+		expect(Arr.map(ancestors.gaps, (gap) => [gap.what, gap.of.at(-1), gap.reason._tag])).toContainEqual(['ancestors', 'Q1', 'Transport']);
 		const shared = yield* reader.sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']]));
-		expect(shared.gaps).toEqual([{ what: 'categories', of: ['Io', 'Europa'] }]);
+		expect(shared.gaps).toMatchObject([{ what: 'categories', of: ['Io', 'Europa'], reason: { _tag: 'Transport' } }]);
 	}).pipe(Effect.provide(serving(() => answer(500)))));
 	it.effect('keeps unlinked articles separate from matched identities and transport failures', () => Effect.gen(function*() {
-		const network = yield* Network;
-		const reader = createReader(network);
+		const reader = yield* Wikidata;
 		const shared = yield* reader.sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']]));
 		expect(shared).toMatchObject({ got: [{ members: ['Q1', 'Q2'], unmatched: 1 }], gaps: [] });
 	}).pipe(Effect.provide(serving((url) => {
@@ -360,30 +361,32 @@ describe('the engine’s requests', () => {
 			: { query: { pages } } satisfies typeof categories.Encoded });
 	}))));
 	it.effect('says which category it could not read the members of', () => Effect.gen(function*() {
-		const network = yield* Network;
-		const shared = yield* createReader(network).sharedCategories(['Q3123', 'Q3143'], 100, new Map([['Q3123', 'Io'], ['Q3143', 'Europa']]));
-		expect(shared).toEqual({ got: [], gaps: [{ what: 'categories', of: ['Category:Galilean moons'] }] });
+		const reader = yield* Wikidata;
+		const shared = yield* reader.sharedCategories(['Q3123', 'Q3143'], 100, new Map([['Q3123', 'Io'], ['Q3143', 'Europa']]));
+		expect(shared.got).toEqual([]);
+		expect(shared.gaps).toMatchObject([{ what: 'categories', of: ['Category:Galilean moons'], reason: { _tag: 'Transport' } }]);
 	}).pipe(Effect.provide(serving((url) => {
 		const inMoons = (title: string) => ({ title, categories: [{ title: 'Category:Galilean moons' }] });
 		return Str.includes(url, 'categorymembers') ? answer(500) : answer(200, { json: { query: { pages: [inMoons('Io'), inMoons('Europa')] } } satisfies typeof categories.Encoded });
 	}))));
 	it.effect('reports the missing rules whether the service timed out or refused the query', () => Effect.gen(function*() {
 		const rulesWhen = (reply: Reply) => Effect.gen(function*() {
-			const network = yield* Network;
-			const rules = yield* Effect.forkChild(createReader(network).keptLists([{ p: 'P57', v: 'Q56005' }]));
+			const reader = yield* Wikidata;
+			const rules = yield* Effect.forkChild(reader.keptLists([{ p: 'P57', v: 'Q56005' }]));
 			yield* handled;
 			// The rules query has eight seconds.
 			yield* TestClock.adjust(Duration.seconds(8));
 			return yield* Fiber.join(rules);
 		}).pipe(Effect.provide(serving(() => reply)));
-		for (const reply of [silent, answer(500)]) {
+		for (const [reply, tag] of [[silent, 'TooSlow'], [answer(500), 'Transport']] as const) {
 			const missing = yield* rulesWhen(reply);
-			expect(missing).toEqual({ got: [], gaps: [{ what: 'rules', of: ['P57=Q56005'] }] });
+			expect(missing.got).toEqual([]);
+			expect(missing.gaps).toMatchObject([{ what: 'rules', of: ['P57=Q56005'], reason: { _tag: tag } }]);
 		}
 	}));
 	it.effect('counts the properties things have, without the ones that describe Wikidata’s record of them', () => Effect.gen(function*() {
-		const network = yield* Network;
-		const counted = yield* createReader(network).commonProperties(['Q3123', 'Q3143', 'Q3169', 'Q3134']);
+		const reader = yield* Wikidata;
+		const counted = yield* reader.commonProperties(['Q3123', 'Q3143', 'Q3169', 'Q3134']);
 		expect(counted).toEqual([{ p: 'P2067', n: 3, kind: 'amount' }]);
 	}).pipe(Effect.provide(serving(() => {
 		// Topic has template (P1424) is about the record. Mass (P2067) is about the thing.

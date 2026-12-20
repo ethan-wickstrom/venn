@@ -8,11 +8,10 @@ import type { ItemId } from '../contract.ts';
 import * as errors from './errors.ts';
 import * as engineIndex from './index.ts';
 import * as net from './net.ts';
-import { createReader, pathProperties, type Path } from './wikidata.ts';
+import { pathProperties, Wikidata, type Path } from './wikidata.ts';
 import { getBit } from './bits.ts';
 import { groupsOf, where, type Fact, type ItemFact, type YearFact } from './facts.ts';
 
-const { Network } = net;
 type Reply = net.Reply;
 
 const entity = (id: string) => ({ type: 'uri', value: `http://www.wikidata.org/entity/${id}` });
@@ -33,8 +32,7 @@ it.effect('includes the last second of the final year in both membership paths a
 		return Response.json({ results: { bindings } });
 	});
 	return Effect.gen(function*() {
-		const network = yield* Network;
-		const reader = createReader(network);
+		const reader = yield* Wikidata;
 		const tested = yield* reader.test([fact], ids, at);
 		const fromThings = yield* reader.testFromThings([fact], ids, at);
 		for (const result of [tested, fromThings]) {
@@ -44,7 +42,7 @@ it.effect('includes the last second of the final year in both membership paths a
 		for (const subject of ['?x', '?item']) {
 			expect(where([fact], subject)).toBe(`${subject} wdt:P575 ?dP575 . FILTER(YEAR(?dP575) >= 1609 && YEAR(?dP575) <= 1610)`);
 		}
-	}).pipe(Effect.provide(Network.layerTest(reply)));
+	}).pipe(Effect.provide(Wikidata.layerTest(reply)));
 });
 
 it.effect('keeps the intermediate holder on a two-hop relation', () => {
@@ -54,13 +52,13 @@ it.effect('keeps the intermediate holder on a two-hop relation', () => {
 		return Response.json({ results: { bindings: [{ x: entity('Q103569'), m: entity('Q56005'), v: entity('Q279000') }] } });
 	});
 	return Effect.gen(function*() {
-		const network = yield* Network;
-		const values = yield* createReader(network).fill(Arr.of('Q103569'), { _tag: 'out2', p: 'P57', q: 'P19' });
+		const reader = yield* Wikidata;
+		const values = yield* reader.fill(Arr.of('Q103569'), { _tag: 'out2', p: 'P57', q: 'P19' });
 		expect(asked).toHaveLength(1);
 		expect(asked[0]).toContain('?x wdt:P57 ?m');
 		expect(asked[0]).toContain('?m wdt:P19 ?v');
 		expect(values.get('Q103569')).toEqual([{ value: 'Q279000', holder: 'Q56005', property: 'P19', item: true }]);
-	}).pipe(Effect.provide(Network.layerTest(reply)));
+	}).pipe(Effect.provide(Wikidata.layerTest(reply)));
 });
 
 it.effect('does not invent a two-hop holder or turn a literal into an item link', () => {
@@ -68,14 +66,13 @@ it.effect('does not invent a two-hop holder or turn a literal into an item link'
 	const v = { type: 'literal', value: 'Q5' };
 	const reply: Reply = () => Effect.succeed(Response.json({ results: { bindings: [{ x, v }] } }));
 	return Effect.gen(function*() {
-		const network = yield* Network;
-		const reader = createReader(network);
+		const reader = yield* Wikidata;
 		const unbound = yield* Effect.flip(reader.fill(Arr.of('Q1'), { _tag: 'out2', p: 'P57', q: 'P19' }));
 		expect(unbound._tag).toBe('InvalidAnswer');
 		expect(unbound.message).toMatch(/\?m\b/u);
 		const literal = yield* reader.fill(Arr.of('Q1'), { _tag: 'out', p: 'P1448' });
 		expect(literal.get('Q1')).toEqual([{ value: 'Q5', item: false, holder: 'Q1', property: 'P1448' }]);
-	}).pipe(Effect.provide(Network.layerTest(reply)));
+	}).pipe(Effect.provide(Wikidata.layerTest(reply)));
 });
 
 it.effect('names the things whose looks it could not read as gaps, not as nameless things', () => {
@@ -87,16 +84,16 @@ it.effect('names the things whose looks it could not read as gaps, not as namele
 			: Response.json({ results: { bindings: [{ x, english: { type: 'literal', value: 'One' } }] } });
 	});
 	return Effect.gen(function*() {
-		const network = yield* Network;
-		const reader = createReader(network);
+		const reader = yield* Wikidata;
 		const items = yield* reader.looks(['Q1']);
 		expect(Arr.fromIterable(items.got.keys())).toEqual(['Q1']);
 		expect(items.gaps).toEqual([]);
 		const refused = yield* reader.looks(['Q2']);
-		expect(refused.gaps).toEqual([{ what: 'looks', of: ['Q2'] }]);
+		expect(refused.gaps).toMatchObject([{ what: 'looks', of: ['Q2'], reason: { _tag: 'Transport' } }]);
 		const property = yield* reader.looks(['P31']);
-		expect(property).toEqual({ got: new Map(), gaps: [{ what: 'looks', of: ['P31'] }] });
-	}).pipe(Effect.provide(Network.layerTest(reply)));
+		expect(property.got).toEqual(new Map());
+		expect(property.gaps).toMatchObject([{ what: 'looks', of: ['P31'], reason: { _tag: 'Transport' } }]);
+	}).pipe(Effect.provide(Wikidata.layerTest(reply)));
 });
 
 it.effect('fails a column fill when a part cannot be read, instead of showing blank cells', () => {
@@ -106,13 +103,12 @@ it.effect('fails a column fill when a part cannot be read, instead of showing bl
 		? new Response(null, { status: 502 })
 		: Response.json({ results: { bindings: [{ x, v }] } }));
 	return Effect.gen(function*() {
-		const network = yield* Network;
-		const reader = createReader(network);
+		const reader = yield* Wikidata;
 		const filled = yield* reader.fill(Arr.of('Q1'), { _tag: 'out', p: 'P577' });
 		expect(filled.get('Q1')).toEqual([{ value: '1969', item: false, holder: 'Q1', property: 'P577' }]);
 		const failure = yield* Effect.flip(reader.fill(Arr.of('Q2'), { _tag: 'out', p: 'P577' }));
 		expect(failure._tag).toBe('Transport');
-	}).pipe(Effect.provide(Network.layerTest(reply)));
+	}).pipe(Effect.provide(Wikidata.layerTest(reply)));
 });
 
 it.effect.each(['prefixsearch', 'wbsearchentities', 'search'])('fails a name search when the %s read fails, instead of offering fewer names', (broken) => {
@@ -124,11 +120,11 @@ it.effect.each(['prefixsearch', 'wbsearchentities', 'search'])('fails a name sea
 		return Response.json({ query: { pages: asked === 'prefixsearch' ? [io] : [{ index: 1, title: 'Io (moon)', pageprops: { wikibase_item: 'Q3123' } }] } });
 	});
 	return Effect.gen(function*() {
-		const network = yield* Network;
-		const failure = yield* Effect.flip(createReader(network).searchNames('Io'));
+		const reader = yield* Wikidata;
+		const failure = yield* Effect.flip(reader.searchNames('Io'));
 		expect(failure._tag).toBe('Transport');
 		expect(failure.message).toMatch(/answered 500/u);
-	}).pipe(Effect.provide(Network.layerTest(reply)));
+	}).pipe(Effect.provide(Wikidata.layerTest(reply)));
 });
 
 it.effect.each([
@@ -145,13 +141,14 @@ it.effect.each([
 		return Response.json({ results: { bindings: [{ m: entity('Q5'), a: entity('Q5') }] } });
 	});
 	return Effect.gen(function*() {
-		const network = yield* Network;
-		const result = yield* createReader(network).test([fact], ['Q1', 'Q2'], new Map<ItemId, number>([['Q1', 0], ['Q2', 1]]));
+		const reader = yield* Wikidata;
+		const result = yield* reader.test([fact], ['Q1', 'Q2'], new Map<ItemId, number>([['Q1', 0], ['Q2', 1]]));
 		expect(selects).toEqual(asked);
 		const read = Option.fromUndefinedOr(result.bits.get(fact)).pipe(Option.map((members) => [getBit(members, 0), getBit(members, 1)]));
 		expect(read).toEqual(bits);
-		expect(Function.pipe(Arr.fromIterable(result.failed), Arr.map((unread) => `${unread.p}/${unread._tag === 'item' ? unread.t : ''}*=${unread._tag === 'item' ? unread.v : ''}`))).toEqual(failed);
-	}).pipe(Effect.provide(Network.layerTest(reply)));
+		expect(Function.pipe(Arr.fromIterable(result.failed.keys()), Arr.map((unread) => `${unread.p}/${unread._tag === 'item' ? unread.t : ''}*=${unread._tag === 'item' ? unread.v : ''}`))).toEqual(failed);
+		if (status === 500) expect(result.failed.get(fact)?._tag).toBe('Transport');
+	}).pipe(Effect.provide(Wikidata.layerTest(reply)));
 });
 
 it('groups item facts by property and hierarchy while keeping year facts separate', () => {
@@ -230,8 +227,7 @@ it.effect('rejects Q0 and non-item entity IDs at Wikidata parse boundaries', () 
 		});
 	});
 	return Effect.gen(function*() {
-		const network = yield* Network;
-		const reader = createReader(network);
+		const reader = yield* Wikidata;
 		const members = yield* reader.membersMany([[fact]], 10);
 		expect(members.got.members).toEqual([['Q42']]);
 		const rules = yield* reader.keptLists([{ p: 'P57', v: 'Q56005' }]);
@@ -242,5 +238,80 @@ it.effect('rejects Q0 and non-item entity IDs at Wikidata parse boundaries', () 
 		expect(filled.get('Q1')).toEqual([{ value: 'http://www.wikidata.org/entity/Q0', item: false, holder: 'Q1', property: 'P31' }]);
 		const cats = yield* reader.sharedCategories(['Q1', 'Q2'], 100, new Map([['Q1', 'Io'], ['Q2', 'Europa']]));
 		expect(cats.got).toMatchObject([{ members: ['Q1', 'Q2'], unmatched: 1 }]);
-	}).pipe(Effect.provide(Network.layerTest(reply)));
+	}).pipe(Effect.provide(Wikidata.layerTest(reply)));
+});
+
+it.effect('does not fall back when Paused in ancestorsAll, ancestorsOf, or membersMany and preserves Paused reason', () => {
+	const pausedReply = () => new Response(null, { status: 429, headers: { 'retry-after': '60' } });
+	const runCase = (
+		reply: Reply,
+		run: (reader: Readonly<Wikidata['Service']>) => Effect.Effect<{ readonly gaps: ReadonlyArray<{ readonly what: string; readonly of: ReadonlyArray<string>; readonly reason: errors.FailureReason }> }>
+	) => Effect.flatMap(Wikidata, run).pipe(Effect.provide(Wikidata.layerTest(reply)));
+	return Effect.gen(function*() {
+		const allAsked: Array<string> = [];
+		const allResult = yield* runCase(
+			(_url, init) => Effect.sync(() => {
+				allAsked.push(queryOf(init));
+				return pausedReply();
+			}),
+			(reader) => reader.ancestorsAll(['Q1'])
+		);
+		expect(allAsked).toHaveLength(1);
+		expect(allResult.gaps).toMatchObject([{ what: 'ancestors', of: ['Q1'], reason: { _tag: 'Paused' } }]);
+
+		const ofAsked: Array<string> = [];
+		const ofResult = yield* runCase(
+			(_url, init) => Effect.sync(() => {
+				const query = queryOf(init);
+				ofAsked.push(query);
+				return Str.includes(query, 'UNION') ? new Response(null, { status: 504 }) : pausedReply();
+			}),
+			(reader) => reader.ancestorsAll(['Q1'])
+		);
+		expect(ofAsked).toHaveLength(2);
+		expect(ofAsked[1]).toContain('SELECT DISTINCT ?t');
+		expect(ofResult.gaps).toMatchObject([{ what: 'ancestors', of: ['Q1'], reason: { _tag: 'Paused' } }]);
+
+		const membersAsked: Array<string> = [];
+		const fact1: ItemFact = { _tag: 'item', p: 'P361', t: 'P279', v: 'Q1' };
+		const fact2: ItemFact = { _tag: 'item', p: 'P361', t: 'P279', v: 'Q2' };
+		const membersResult = yield* runCase(
+			(_url, init) => Effect.sync(() => {
+				membersAsked.push(queryOf(init));
+				return pausedReply();
+			}),
+			(reader) => reader.membersMany([[fact1], [fact2]], 10)
+		);
+		expect(membersAsked).toHaveLength(1);
+		expect(membersResult.gaps).toMatchObject([
+			{ what: 'members', of: ['P361/P279*=Q1'], reason: { _tag: 'Paused' } },
+			{ what: 'members', of: ['P361/P279*=Q2'], reason: { _tag: 'Paused' } }
+		]);
+
+		const invalidReply = () => Response.json({ results: { bindings: [{}] } });
+		const invalidAllAsked: Array<string> = [];
+		const invalidAll = yield* runCase(
+			(_url, init) => Effect.sync(() => {
+				invalidAllAsked.push(queryOf(init));
+				return invalidReply();
+			}),
+			(reader) => reader.ancestorsAll(['Q1'])
+		);
+		expect(invalidAllAsked).toHaveLength(1);
+		expect(invalidAll.gaps).toMatchObject([{ what: 'ancestors', of: ['Q1'], reason: { _tag: 'InvalidAnswer' } }]);
+
+		const invalidMembersAsked: Array<string> = [];
+		const invalidMembers = yield* runCase(
+			(_url, init) => Effect.sync(() => {
+				invalidMembersAsked.push(queryOf(init));
+				return invalidReply();
+			}),
+			(reader) => reader.membersMany([[fact1], [fact2]], 10)
+		);
+		expect(invalidMembersAsked).toHaveLength(1);
+		expect(invalidMembers.gaps).toMatchObject([
+			{ what: 'members', of: ['P361/P279*=Q1'], reason: { _tag: 'InvalidAnswer' } },
+			{ what: 'members', of: ['P361/P279*=Q2'], reason: { _tag: 'InvalidAnswer' } }
+		]);
+	});
 });

@@ -29,17 +29,22 @@ export function cache<K, V, E = never>(owner: Scope.Scope): Cache<K, V, E> {
 			const missing = Arr.filter(wanted, (key) => !values.has(key) && !reads.has(key));
 			const pending = new Set(Arr.getSomes(Function.pipe(wanted, Arr.map((key) => Option.fromUndefinedOr(reads.get(key))))));
 			if (missing.length > 0) {
-				const arriving = yield* Effect.forkIn(Effect.map(read(missing), (valueOf) => {
-					for (const key of missing) {
-						const value = valueOf(key);
-						if (value !== undefined) values.set(key, value);
-					}
-				}), owner, { startImmediately: true });
+				const arriving = yield* Effect.forkIn(
+					Effect.map(read(missing), (valueOf) => {
+						for (const key of missing) {
+							const value = valueOf(key);
+							if (value !== undefined) values.set(key, value);
+						}
+					}).pipe(
+						Effect.ensuring(Effect.sync(() => {
+							for (const key of missing) reads.delete(key);
+						}))
+					),
+					owner,
+					{ startImmediately: true }
+				);
 				pending.add(arriving);
-				for (const key of missing) reads.set(key, arriving);
-				arriving.addObserver(() => {
-					for (const key of missing) reads.delete(key);
-				});
+				if (arriving.pollUnsafe() === undefined) for (const key of missing) reads.set(key, arriving);
 			}
 			for (const fiber of pending) yield* Fiber.join(fiber);
 		}),

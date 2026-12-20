@@ -12,8 +12,13 @@ const live = () => Session.loading(Effect.gen(function*() {
 		Effect.promise(() => import('./data/titles.ts'))
 	], { concurrency: 'unbounded' });
 	// The session and its network belong to the page's scope, so their reads and pauses end with the page.
-	const network = yield* Layer.build(net.Network.live);
-	return yield* Effect.provide(engine.createSession(data), network);
+	const services = yield* Layer.build(
+		Layer.mergeAll(
+			engine.Wikidata.layer.pipe(Layer.provideMerge(net.Network.live)),
+			engine.wordingLayer(data)
+		)
+	);
+	return yield* Effect.provide(engine.createSession(), services);
 }));
 
 /** The recorded engine that a build made with VITE_FIXTURES=1 replays. */

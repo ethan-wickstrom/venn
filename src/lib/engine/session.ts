@@ -1,5 +1,6 @@
 import * as Arr from 'effect/Array';
 import * as Cause from 'effect/Cause';
+import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Equal from 'effect/Equal';
 import * as Exit from 'effect/Exit';
@@ -11,42 +12,57 @@ import * as Option from 'effect/Option';
 import * as Order from 'effect/Order';
 import * as PubSub from 'effect/PubSub';
 import * as Pull from 'effect/Pull';
+import * as Ref from 'effect/Ref';
+import * as Result from 'effect/Result';
 import * as Schedule from 'effect/Schedule';
 import type * as Scope from 'effect/Scope';
-import * as Stream from 'effect/Stream';
 import * as Str from 'effect/String';
-import * as SubscriptionRef from 'effect/SubscriptionRef';
 import type { Command, ItemId, Suggestion, Thing, View } from '../contract.ts';
 import { cache, type Cache } from './cache.ts';
 import { decide, type FullDecision } from './decide.ts';
-import { Transport, type Failure } from './errors.ts';
+import { InvalidAnswer, toFailure, type Failure, type FailureReason } from './errors.ts';
 import type { Fact, Known } from './facts.ts';
 import { fold } from './fold.ts';
 import { Network } from './net.ts';
 import { buildSpace, membershipOf, type Progress, type ProvisionalList, type Space } from './space.ts';
 import { Session } from './tag.ts';
-import { present, type Loaded, type Need, type Offered, type TitleOf, type Wording } from './view.ts';
-import { createReader, type Brought, type Filled, type FoundLook, type Gap, type Path, type TypedCell } from './wikidata.ts';
-import { lowerFirst, type TheData } from './words.ts';
+import { present, Wording, type Loaded, type Need, type Offered } from './view.ts';
+import { Wikidata, type Brought, type Filled, type FoundLook, type Gap, type Path, type TypedCell } from './wikidata.ts';
+import { lowerFirst } from './words.ts';
 
 const lookupFailure = (cause: Cause.Cause<unknown>) => {
 	const error = Cause.squash(cause);
 	return error instanceof Error ? error : new Error('List lookup failed', { cause: error });
 };
 
-/** A run's fault reporter: only the failure tag determines the user-facing wording. */
-type Fault =
-	| { readonly _tag: 'Transport' }
-	| { readonly _tag: 'TooSlow' }
-	| { readonly _tag: 'InvalidAnswer' }
-	| { readonly _tag: 'Paused' };
 /** Where one read of a space stands: under way, or how it ended. */
 type ReadState =
 	| { readonly _tag: 'reading'; readonly progress: Progress }
 	| { readonly _tag: 'read'; readonly space: Space }
-	| { readonly _tag: 'failed'; readonly message: string }
+	| { readonly _tag: 'failed'; readonly failure: FailureReason }
+	| { readonly _tag: 'died'; readonly cause: Cause.Cause<never> }
 	| { readonly _tag: 'stopped' };
-type Reading = SubscriptionRef.SubscriptionRef<ReadState>;
+interface Reading {
+	readonly get: Effect.Effect<ReadState>;
+	readonly set: (value: ReadState) => Effect.Effect<void>;
+	readonly after: (seen: ReadState) => Effect.Effect<ReadState>;
+}
+const makeReading = Effect.fnUntraced(function*(initial: ReadState): Effect.fn.Return<Reading> {
+	const next = yield* Deferred.make<ReadState>();
+	const current = yield* Ref.make({ value: initial, next });
+	const set = Effect.fnUntraced(function*(value: ReadState): Effect.fn.Return<void> {
+		const fresh = yield* Deferred.make<ReadState>();
+		const previous = yield* Ref.getAndSet(current, { value, next: fresh });
+		yield* Deferred.succeed(previous.next, value);
+	}, Effect.uninterruptible);
+	return {
+		get: Ref.get(current).pipe(Effect.map((entry) => entry.value)),
+		set,
+		after: (seen: ReadState) => Ref.get(current).pipe(Effect.flatMap((entry) =>
+			entry.value === seen ? Deferred.await(entry.next) : Effect.succeed(entry.value)
+		))
+	};
+});
 /** Waits as long as a space is left alone after a read of it that brought nothing new. Each wait is twice the last. */
 type Kept = { readonly _tag: 'ready' | 'resting'; readonly space: Space; readonly rest: Effect.Effect<void> };
 type SpaceEntry =
@@ -72,7 +88,10 @@ const ended = (exit: Exit.Exit<Space, Failure>): Exclude<ReadState, { _tag: 'rea
 	onSuccess: (space) => ({ _tag: 'read', space }),
 	onFailure: (cause) => Cause.hasInterruptsOnly(cause)
 		? { _tag: 'stopped' }
-		: { _tag: 'failed', message: lookupFailure(cause).message }
+		: Cause.findError(cause).pipe(Result.match({
+			onSuccess: (failure) => ({ _tag: 'failed', failure }),
+			onFailure: (died) => ({ _tag: 'died', cause: died })
+		}))
 });
 
 /** Gaps in one order, so that two reads that lack the same things compare equal. */
@@ -80,8 +99,9 @@ const gapOrder: Order.Order<Gap> = Order.combine(
 	Order.mapInput(Order.String, (gap: Gap) => gap.what),
 	Order.mapInput(Arr.makeOrder(Order.String), (gap: Gap) => gap.of)
 );
-/** Whether two reads of a space lack the same things. */
-const sameGaps = (a: ReadonlyArray<Gap>, b: ReadonlyArray<Gap>) => Equal.equals(Arr.sort(a, gapOrder), Arr.sort(b, gapOrder));
+const gapListOrder: Order.Order<ReadonlyArray<Gap>> = Arr.makeOrder(gapOrder);
+/** Whether two reads of a space lack the same things, regardless of the failure reason. */
+const sameGaps = (a: ReadonlyArray<Gap>, b: ReadonlyArray<Gap>) => gapListOrder(Arr.sort(a, gapOrder), Arr.sort(b, gapOrder)) === 0;
 
 /** The last command's kinds that answer the question on screen, so the View can say what changed since it. */
 const ANSWERING: ReadonlySet<Command['_tag']> = new Set(['answer', 'rule', 'missing', 'drop', 'pick']);
@@ -92,19 +112,14 @@ const KEPT_DECISIONS = 8;
 interface Decided { readonly commands: ReadonlyArray<Command>; readonly decision: FullDecision }
 
 /** What the session worked out about one space. It is found by the space, so it goes when another read takes the space's place. */
-interface Worked { decisions: Array<Decided>; outside: Map<ItemId, ReturnType<typeof membershipOf>>; offered: Cache<string, ReadonlyArray<Offered>, Failure>; prefetched: boolean }
+interface Worked { decisions: Array<Decided>; outside: Map<ItemId, Effect.Effect<Map<string, boolean>>>; offered: Cache<string, ReadonlyArray<Offered>, Failure>; prefetched: boolean }
 
-export interface SessionOptions {
-	readonly titleOf?: TitleOf;
-	/** Which names take "the", from the page's titles data. */
-	readonly theData?: TheData;
-}
-
-const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions = {}) {
+const makeSession = Effect.fn('Session.make')(function*() {
 	const owner = yield* Effect.scope;
-	const { titleOf = null, theData = null } = options;
 	const network = yield* Network;
-	const read = createReader(network);
+	const read = yield* Wikidata;
+	const wording = yield* Wording;
+	const { titleOf, theData } = wording;
 	const spaces = new Map<string, SpaceEntry>();
 	const worked = new WeakMap<Space, Worked>();
 	const workOn = (space: Space): Worked => {
@@ -124,13 +139,15 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 		return fresh;
 	};
 	const typed = cache<string, ReadonlyArray<Path | null>, Failure>(owner);
-	const wording: Wording = { titleOf, theData };
 
 	/** Starts a read of a space. A read that brought something new takes the old one's place, else the old one rests. */
 	const readSpace = Effect.fnUntraced(function*(key: string, named: ReadonlyArray<ItemId>, kept?: Kept): Effect.fn.Return<Reading> {
-		const reading = yield* SubscriptionRef.make<ReadState>({ _tag: 'reading', progress: { _tag: 'start' } });
+		const reading = yield* makeReading({ _tag: 'reading', progress: { _tag: 'start' } });
 		spaces.set(key, kept === undefined ? { _tag: 'loading', read: reading } : { _tag: 'refreshing', space: kept.space, rest: kept.rest, read: reading });
-		const build = buildSpace({ ...read, looks: cachedLooks }, named, (progress) => SubscriptionRef.set(reading, { _tag: 'reading', progress }));
+		const build = buildSpace(named, {
+			looks: cachedLooks,
+			onProgress: (progress) => reading.set({ _tag: 'reading', progress })
+		}).pipe(Effect.provideService(Wikidata, read));
 		const finish = Effect.fnUntraced(function*(exit: Exit.Exit<Space, Failure>) {
 			const end = ended(exit);
 			if (end._tag === 'read' && (kept === undefined || !sameGaps(end.space.gaps, kept.space.gaps))) {
@@ -148,7 +165,7 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 					Effect.forkIn(owner, { startImmediately: true })
 				);
 			} else spaces.delete(key);
-			yield* SubscriptionRef.set(reading, end);
+			yield* reading.set(end);
 		});
 		yield* build.pipe(Effect.onExit((exit) => finish(exit)), Effect.forkIn(owner, { startImmediately: true }));
 		return reading;
@@ -176,8 +193,8 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 	// The ids whose look was absent or failed on the last ask, and those whose last read ended in a gap.
 	// A run's first View does not wait for `unanswered` again; `failedLooks` surfaces outages through `fault`.
 	const unanswered = new Set<string>();
-	const failedLooks = new Set<string>();
-	const loadLooks = Effect.fnUntraced(function*(ids: ReadonlyArray<string>): Effect.fn.Return<ReadonlyArray<string>> {
+	const failedLooks = new Map<string, Failure>();
+	const loadLooks = Effect.fnUntraced(function*(ids: ReadonlyArray<string>): Effect.fn.Return<ReadonlyArray<readonly [string, Failure]>> {
 		const filtered = Function.pipe(ids, Arr.filter((id) => id !== ''));
 		if (filtered.length === 0) return [];
 		yield* looks.load(filtered, Effect.fnUntraced(function*(missing) {
@@ -188,14 +205,15 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 				if (found.has(id)) unanswered.delete(id);
 				else unanswered.add(id);
 			}
-			for (const gap of result.gaps) for (const id of gap.of) failedLooks.add(id);
+			for (const gap of result.gaps) for (const id of gap.of) if (!found.has(id)) failedLooks.set(id, toFailure(gap.reason));
 			return (id) => found.get(id);
 		}));
-		return Arr.filter(filtered, (id) => failedLooks.has(id));
+		return Arr.getSomes(Function.pipe(filtered, Arr.map((id) => Option.map(Option.fromUndefinedOr(failedLooks.get(id)), (failure) => [id, failure] as const))));
 	});
 	const lookUp = Effect.fnUntraced(function*(ids: ReadonlyArray<string>): Effect.fn.Return<void, Failure> {
 		const failed = yield* loadLooks(ids);
-		if (failed.length > 0) return yield* Transport.make({ message: `Could not read labels for ${Arr.join(failed, ', ')}` });
+		const first = Arr.head(failed);
+		if (Option.isSome(first)) return yield* first.value[1];
 		return yield* Effect.void;
 	});
 
@@ -206,14 +224,19 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 
 	/** The looks a space read asks for, through the session's cache. What no read brought is the read's gap. */
 	const cachedLooks = Effect.fnUntraced(function*(ids: ReadonlyArray<string>): Effect.fn.Return<Brought<ReadonlyMap<string, FoundLook>>> {
-		yield* loadLooks(ids);
+		const failed = yield* loadLooks(ids);
 		const found = new Map<string, FoundLook>();
 		for (const id of ids) {
 			const look = looks.get(id);
 			if (look !== undefined) found.set(id, look);
 		}
 		const lacked = Function.pipe(ids, Arr.filter((id) => !found.has(id)));
-		return { got: found, gaps: lacked.length > 0 ? [{ what: 'looks', of: lacked }] : [] };
+		if (lacked.length === 0) return { got: found, gaps: [] };
+		const reason = Option.match(Arr.head(failed), {
+			onNone: () => InvalidAnswer.make({ message: 'Missing entity look' }),
+			onSome: ([, failure]) => failure
+		});
+		return { got: found, gaps: [{ what: 'looks', of: lacked, reason }] };
 	});
 
 	const cellMeaning = Effect.fnUntraced(function*(text: string): Effect.fn.Return<TypedCell | null, Failure> {
@@ -276,7 +299,7 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 	});
 
 	type Emit = (view: View) => Effect.Effect<void>;
-	const views = Effect.fnUntraced(function*(commands: ReadonlyArray<Command>, slowNote: Effect.Effect<string>, fault: (failure: Fault) => Effect.Effect<void>, retry: boolean, emit: Emit): Effect.fn.Return<void> {
+	const views = Effect.fnUntraced(function*(commands: ReadonlyArray<Command>, slowNote: Effect.Effect<string>, fault: (failure: FailureReason) => Effect.Effect<void>, retry: boolean, emit: Emit): Effect.fn.Return<void> {
 		const slowField = slowNote.pipe(Effect.map((text) => text === '' ? {} : { slow: text }));
 		const folded = fold(commands);
 		const { named } = folded;
@@ -300,16 +323,9 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 		const names = Function.pipe(named, Arr.map((id) => thingOf(id).label));
 		const both = `${Arr.join(Arr.initNonEmpty(names), ', ')} and ${Arr.lastNonEmpty(names)}`;
 		/** Shows a read's progress until it ends, and gives what it read. */
-		const follow = Effect.fnUntraced(function*(reading: SubscriptionRef.SubscriptionRef<ReadState>): Effect.fn.Return<Space, { readonly _tag: 'failed'; readonly message: string } | { readonly _tag: 'stopped' }> {
-			/** The read's state once it is no longer `seen`. The read always ends, so this always settles. */
-			const after = (seen: ReadState): Effect.Effect<ReadState> => reading.pipe(
-				SubscriptionRef.changes,
-				Stream.filter((now) => now !== seen),
-				Stream.runHead,
-				Effect.flatMap((head) => Option.match(head, { onNone: () => Effect.never, onSome: (now) => Effect.succeed(now) }))
-			);
+		const follow = Effect.fnUntraced(function*(reading: Reading): Effect.fn.Return<Space, { readonly _tag: 'failed'; readonly failure: FailureReason } | { readonly _tag: 'stopped' }> {
 			let lastStage = '';
-			let state = yield* SubscriptionRef.get(reading);
+			let state = yield* reading.get;
 			interface ReadingSnapshot {
 				readonly note: string;
 				readonly shared: Option.Option<ReadonlyArray<Fact>>;
@@ -389,10 +405,10 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 							read: { stage: p._tag, facts, things: snapshot.things, lists: 0 }, ...slowPart } });
 						// The preview waits for its names, unless the read moves on first.
 						const first = yield* Effect.raceFirst(
-							after(state).pipe(Effect.map((next) => ({ _tag: 'moved' as const, next }))),
+							reading.after(state).pipe(Effect.map((next) => ({ _tag: 'moved' as const, next }))),
 							Fiber.await(labels).pipe(Effect.map((exit) => ({ _tag: 'named' as const, exit })))
 						);
-						const now = first._tag === 'moved' ? first.next : yield* SubscriptionRef.get(reading);
+						const now = first._tag === 'moved' ? first.next : yield* reading.get;
 						if (now !== state) { state = now; continue; }
 						if (first._tag === 'named' && Exit.isFailure(first.exit)) return yield* Effect.failCause(first.exit.cause);
 					}
@@ -412,26 +428,27 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 						yield* prefetch(Arr.take(Arr.sort(index, byFame), 300));
 					}
 				}
-				state = yield* after(state);
+				state = yield* reading.after(state);
 			}
 			return yield* Match.value(state).pipe(
 				Match.tag('read', (end) => Effect.succeed(end.space)),
-				Match.tag('failed', (end) => Effect.fail({ _tag: 'failed' as const, message: end.message })),
+				Match.tag('failed', (end) => Effect.fail({ _tag: 'failed' as const, failure: end.failure })),
+				Match.tag('died', (end) => Effect.failCause(end.cause)),
 				Match.tag('stopped', () => Effect.fail({ _tag: 'stopped' as const })),
 				Match.exhaustive
 			);
 		});
 		const outcome = yield* Effect.result(found._tag === 'space' ? Effect.succeed(found.space) : follow(found.read));
-		if (outcome._tag === 'Failure') {
+		if (Result.isFailure(outcome)) {
 			if (outcome.failure._tag === 'stopped') return yield* Effect.interrupt;
-			return yield* emit({ ...base, named: namedThings(), status: { phase: 'error', note: 'I couldn’t finish this lookup. Your examples are saved in this page’s address, so you can try again in a minute.', slow: outcome.failure.message } });
+			return yield* emit({ ...base, named: namedThings(), status: { phase: 'error', note: 'I couldn’t finish this lookup. Your examples are saved in this page’s address, so you can try again in a minute.', slow: outcome.failure.failure.message } });
 		}
 		const space = outcome.success;
 		const outside = Arr.filter(folded.evidence.answers.keys(), (id) => !space.at.has(id));
 		const about = workOn(space);
 		const membershipFor = Effect.fnUntraced(function*(id: ItemId) {
 			const kept = about.outside.get(id);
-			const pending = kept ?? (yield* membershipOf(read, space, id).pipe(Effect.forkIn(owner), Effect.map((fiber) => Fiber.join(fiber))));
+			const pending = kept ?? (yield* membershipOf(space, id).pipe(Effect.provideService(Wikidata, read), Effect.forkIn(owner), Effect.map((fiber) => Fiber.join(fiber))));
 			about.outside.set(id, pending);
 			const known = yield* pending;
 			if (known.size < space.lists.length && about.outside.get(id) === pending) about.outside.delete(id);
@@ -474,7 +491,7 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 		const fresh = Function.pipe(hits, Arr.filter((hit) => !Arr.contains(named, hit.id)));
 		const known = new Map<string, Known>();
 		for (const entry of spaces.values()) {
-			const from = entry._tag === 'loading' ? yield* SubscriptionRef.get(entry.read) : { _tag: 'read' as const, space: entry.space };
+			const from = entry._tag === 'loading' ? yield* entry.read.get : { _tag: 'read' as const, space: entry.space };
 			const things = Match.value(from).pipe(
 				Match.tag('reading', (now) => Match.value(now.progress).pipe(
 					Match.tagsExhaustive({
@@ -487,6 +504,7 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 				)),
 				Match.tag('read', (now) => now.space.known),
 				Match.tag('failed', () => []),
+				Match.tag('died', () => []),
 				Match.tag('stopped', () => []),
 				Match.exhaustive
 			);
@@ -503,34 +521,30 @@ const makeSession = Effect.fn('Session.make')(function*(options: SessionOptions 
 	const run = Effect.fn('Session.run')(function*(commands: ReadonlyArray<Command>, retry: boolean, emit: Emit): Effect.fn.Return<void, never, Scope.Scope> {
 		// The subscription belongs to the run's scope, so a run hears only what happened while it ran.
 		const notices = yield* PubSub.subscribe(network.notices);
-		let noticeState: NoticeState = { _tag: 'quiet' };
+		const noticeState = yield* Ref.make<NoticeState>({ _tag: 'quiet' });
 		const slowNote = Effect.gen(function*() {
-			for (const notice of yield* PubSub.takeUpTo(notices, Number.MAX_SAFE_INTEGER)) {
-				noticeState = Match.value(notice).pipe(
+			const incoming = yield* PubSub.takeUpTo(notices, Number.MAX_SAFE_INTEGER);
+			return yield* Ref.modify(noticeState, (current): readonly [string, NoticeState] => {
+				const updated = Arr.reduce(incoming, current, (_state, notice): NoticeState => Match.value(notice).pipe(
 					Match.tag('Slow', ({ text }) => ({ _tag: 'slow' as const, text })),
 					Match.tag('Recovered', ({ text }) => ({ _tag: 'recovered' as const, text })),
 					Match.exhaustive
-				);
-			}
-			return Match.value(noticeState).pipe(
-				Match.tag('quiet', () => ''),
-				Match.tag('slow', ({ text }) => text),
-				Match.tag('recovered', ({ text }) => {
-					noticeState = { _tag: 'quiet' };
-					return text;
-				}),
-				Match.exhaustive
-			);
-		});
-		const fault = (failure: Fault) => Effect.sync(() => {
-			noticeState = {
-				_tag: 'slow',
-				text: Match.value(failure).pipe(
-					Match.tag('TooSlow', () => 'One lookup took too long. I’m continuing with the answers I have.'),
-					Match.tag('Transport', 'InvalidAnswer', 'Paused', () => 'One lookup failed. I’m continuing with the answers I have.'),
+				));
+				return Match.value(updated).pipe(
+					Match.tag('quiet', (): readonly [string, NoticeState] => ['', updated]),
+					Match.tag('slow', ({ text }): readonly [string, NoticeState] => [text, updated]),
+					Match.tag('recovered', ({ text }): readonly [string, NoticeState] => [text, { _tag: 'quiet' }]),
 					Match.exhaustive
-				)
-			};
+				);
+			});
+		});
+		const fault = (failure: FailureReason) => Ref.set(noticeState, {
+			_tag: 'slow',
+			text: Match.value(failure).pipe(
+				Match.tag('TooSlow', () => 'One lookup took too long. I’m continuing with the answers I have.'),
+				Match.tag('Transport', 'InvalidAnswer', 'Paused', () => 'One lookup failed. I’m continuing with the answers I have.'),
+				Match.exhaustive
+			)
 		});
 		yield* views(commands, slowNote, fault, retry, emit);
 	});
@@ -542,8 +556,8 @@ export type EngineSession = Effect.Success<ReturnType<typeof makeSession>>;
 
 export { Session };
 
-/** A session on the Network its caller provides, under the one Session tag that tag.ts holds. */
-export const layer = (options: SessionOptions = {}) => Layer.effect(Session, makeSession(options));
+/** A session on the Network and Wikidata services its caller provides, under the one Session tag that tag.ts holds. */
+export const layer: Layer.Layer<Session, never, Network | Wikidata> = Layer.effect(Session, makeSession());
 
-/** A session that lives as long as the scope it is made in, on the Network its caller provides. */
+/** A session that lives as long as the scope it is made in, on the Network and Wikidata services its caller provides. */
 export const createSession = makeSession;

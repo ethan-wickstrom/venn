@@ -1,4 +1,6 @@
 import * as Arr from 'effect/Array';
+import * as Context from 'effect/Context';
+import * as Layer from 'effect/Layer';
 import * as Match from 'effect/Match';
 import * as Option from 'effect/Option';
 import * as Result from 'effect/Result';
@@ -44,7 +46,18 @@ export interface Loaded {
 }
 
 /** The page's own wording, when it gave any. */
-export interface Wording { readonly titleOf: TitleOf | null; readonly theData: TheData | null }
+export interface WordingData { readonly titleOf: TitleOf | null; readonly theData: TheData | null }
+
+export const Wording = Context.Reference<WordingData>('site/lib/engine/view/Wording', {
+	defaultValue: () => ({ titleOf: null, theData: null })
+});
+
+export const wordingLayer = (
+	data: { readonly titleOf?: TitleOf | null | undefined; readonly theData?: TheData | null | undefined }
+): Layer.Layer<never> => Layer.succeed(Wording, {
+	titleOf: data.titleOf ?? null,
+	theData: data.theData ?? null
+});
 
 /** What a list's title is worded from. */
 interface Titled {
@@ -347,7 +360,7 @@ function queryOf(space: Space, folded: Folded, state: Decision, columns: Readonl
 /** A list the View shows, with the chance of its class. */
 interface Shown { readonly list: ListDef; readonly chance: number }
 
-function view(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, last: Command | undefined, loaded: Loaded, wording: Wording, slow: string): View {
+function view(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, last: Command | undefined, loaded: Loaded, wording: WordingData, slow: string): View {
 	const { looks } = loaded;
 	const name = namer(looks);
 	const nameOf = (list: Titled): Title => titled(list, looks, wording.titleOf);
@@ -465,7 +478,7 @@ function view(space: Space, folded: Folded, state: FullDecision, previous: Decis
 /** Whether every member of `a` is in `b`, for two different lists. */
 const subsetOf = (a: ListDef, b: ListDef) => a !== b && a.size <= b.size && subset(a.set, b.set);
 
-function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded, wording: Wording): Array<string> {
+function idsWanted(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded, wording: WordingData): Array<string> {
 	const ids = new Set<string>(folded.named);
 	const { shown } = rowsOf(space, folded, state);
 	for (const r of shown) ids.add(r.id);
@@ -507,7 +520,7 @@ const unread = (ids: ReadonlyArray<string>, looks: Looks): Array<Extract<Need, {
  * The reads a whole View still waits for, in the order to start them: the paths of typed columns, the cells of every
  * shown row, the columns a person could add, and the looks of everything the View names. None when nothing is missing.
  */
-function needs(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded, wording: Wording): Array<Need> {
+function needs(space: Space, folded: Folded, state: FullDecision, previous: Decision | null, loaded: Loaded, wording: WordingData): Array<Need> {
 	const out: Array<Need> = [];
 	const key = typedKey(folded);
 	const typedRows = Arr.flatMap(folded.named, (id) => {

@@ -1,18 +1,22 @@
 import * as Arr from 'effect/Array';
+import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Function from 'effect/Function';
+import * as Layer from 'effect/Layer';
 import * as Match from 'effect/Match';
 import * as Num from 'effect/Number';
 import * as Option from 'effect/Option';
 import * as Rec from 'effect/Record';
+import * as Result from 'effect/Result';
 import * as Str from 'effect/String';
 import { type GapKind, isItem, type ItemId } from '../contract.ts';
 import { type Bits, builder, type BitWriter } from './bits.ts';
 import { type Ancestry, chunk, type Fact, groupsOf, idOf, type ItemFact, type Known, keyOf, order, wd, where, yearOf } from './facts.ts';
-import type { Failure } from './errors.ts';
-import { API, type Bound, type Client } from './net.ts';
+import type { Failure, FailureReason } from './errors.ts';
+import { API, Network, type Bound, type Reply } from './net.ts';
 import * as decode from './responses.ts';
 import { HIERARCHY, RECORD_PROPS } from './static.ts';
+import { Pacer } from './wdqs.ts';
 import { STATIC_WEIGHTS } from './weights.ts';
 
 const DIRECT = 'http://www.wikidata.org/prop/direct/';
@@ -71,13 +75,13 @@ const afterLast = (text: string, mark: string): string => Option.match(Str.lastI
 export interface Members { readonly members: ReadonlyArray<ReadonlyArray<ItemId>>; readonly fame: ReadonlyMap<string, number> }
 
 /**
- * A part of what a read was asked for that no service answered, though asking again might bring it: `what` it is, and
- * the things, values, facts or titles it is `of`.
+ * A part of what a read was asked for that no service answered, though asking again might bring it: `what` it is, the
+ * things, values, facts or titles it is `of`, and the `reason` the read failed.
  */
-export interface Gap { readonly what: GapKind; readonly of: ReadonlyArray<string> }
+export interface Gap { readonly what: GapKind; readonly of: ReadonlyArray<string>; readonly reason: FailureReason }
 /** What a read brought, and what it could not bring. */
 export interface Brought<T> { readonly got: T; readonly gaps: ReadonlyArray<Gap> }
-export interface Tested { readonly bits: ReadonlyMap<Fact, Bits>; readonly span: ReadonlyMap<Fact, readonly [number, number]>; readonly failed: ReadonlySet<Fact> }
+export interface Tested { readonly bits: ReadonlyMap<Fact, Bits>; readonly span: ReadonlyMap<Fact, readonly [number, number]>; readonly failed: ReadonlyMap<Fact, FailureReason> }
 
 export interface Condition { readonly p: string; readonly v: string }
 export interface KeptList { readonly item: string; readonly label: string; readonly url: string | null; readonly kind: string; readonly conditions: ReadonlyArray<Condition> }
@@ -120,19 +124,38 @@ export function isSetCategory(title: string): boolean {
 
 const wikipedia = (params: Readonly<Record<string, string>>): string => WIKIPEDIA_API + '?' + new URLSearchParams(params).toString();
 
-export function createReader(client: Readonly<Client>) {
+const canFallback = (failure: FailureReason): boolean => Match.value(failure).pipe(
+	Match.tagsExhaustive({
+		TooSlow: () => true,
+		Transport: () => true,
+		Paused: () => false,
+		InvalidAnswer: () => false
+	})
+);
+
+function getOrInsert<K, V>(map: Readonly<Map<K, V>>, key: K, create: () => V): V {
+	const existing = map.get(key);
+	if (existing !== undefined) return existing;
+	const value = create();
+	map.set(key, value);
+	return value;
+}
+
+const makeWikidata = Effect.gen(function*() {
+	const client = yield* Network;
 	const { api, get, sparql: select } = client;
 
 	const things = Effect.fnUntraced(function*(ids: ReadonlyArray<string>): Effect.fn.Return<Map<string, Known>, Failure> {
 		const out = new Map(Function.pipe(ids, Arr.map((id) => [id, { id, items: new Map<string, Set<string>>(), years: new Map<string, Array<number>>() }] as const)));
 		const parts = yield* Effect.forEach(chunk([...new Set(ids)], 20), (group) => select(`SELECT ?x ?p ?v WHERE { VALUES ?x { ${wd(group)} } ?x ?p ?v . FILTER(STRSTARTS(STR(?p), "http://www.wikidata.org/prop/direct/")) }`, ['x', 'p', 'v']), { concurrency: 'unbounded' });
 		for (const r of Arr.flatten(parts)) {
-			const thing = out.get(idOf(r.x.value))!;
+			const thing = out.get(idOf(r.x.value));
+			if (thing === undefined) continue;
 			const p = idOf(r.p.value);
 			const v = factValue(r.v);
 			if (RECORD.has(p)) continue;
-			if (typeof v === 'string') (thing.items.get(p) ?? thing.items.set(p, new Set()).get(p)!).add(v);
-			else if (v !== null) (thing.years.get(p) ?? thing.years.set(p, []).get(p)!).push(v);
+			if (typeof v === 'string') getOrInsert(thing.items, p, () => new Set()).add(v);
+			else if (v !== null) getOrInsert(thing.years, p, () => []).push(v);
 		}
 		return out;
 	});
@@ -145,12 +168,12 @@ export function createReader(client: Readonly<Client>) {
 		if (Function.pipe(ids, Arr.every((id) => Str.startsWith(id, 'P')))) {
 			for (const group of chunk([...new Set(ids)].sort(), 50)) {
 				const params = new URLSearchParams({ action: 'wbgetentities', ids: Arr.join(group, '|'), props: 'labels', languages: 'en|mul', format: 'json', formatversion: '2', origin: '*', maxlag: '5' });
-				const result = yield* Effect.option(get(`${API}?${params.toString()}`, decode.propertyNames));
-				if (Option.isNone(result)) {
-					gaps.push({ what: 'looks', of: group });
+				const result = yield* Effect.result(get(`${API}?${params.toString()}`, decode.propertyNames));
+				if (Result.isFailure(result)) {
+					gaps.push({ what: 'looks', of: group, reason: result.failure });
 					continue;
 				}
-				for (const [id, { labels }] of Rec.toEntries(result.value.entities)) {
+				for (const [id, { labels }] of Rec.toEntries(result.success.entities)) {
 					const label = labels.en?.value ?? labels.mul?.value ?? '';
 					out.set(id, { label, named: label !== '', description: '', title: null, fame: 0 });
 				}
@@ -158,12 +181,12 @@ export function createReader(client: Readonly<Client>) {
 			return { got: out, gaps };
 		}
 		yield* Effect.forEach(chunk([...new Set(ids)].sort(), 300), Effect.fnUntraced(function*(group) {
-			const found = yield* select(`SELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { ${wd(group)} } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = "en") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = "mul") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = "en") } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000`, ['x'], 20000).pipe(Effect.option);
-			if (Option.isNone(found)) {
-				gaps.push({ what: 'looks', of: group });
+			const found = yield* select(`SELECT ?x (SAMPLE(?en) AS ?english) (SAMPLE(?mul) AS ?every) (SAMPLE(?title) AS ?article) (SAMPLE(?d) AS ?about) (SAMPLE(?n) AS ?editions) WHERE { VALUES ?x { ${wd(group)} } OPTIONAL { ?x rdfs:label ?en . FILTER(LANG(?en) = "en") } OPTIONAL { ?x rdfs:label ?mul . FILTER(LANG(?mul) = "mul") } OPTIONAL { ?page schema:about ?x ; schema:isPartOf <https://en.wikipedia.org/> ; schema:name ?title . } OPTIONAL { ?x schema:description ?d . FILTER(LANG(?d) = "en") } OPTIONAL { ?x wikibase:sitelinks ?n } } GROUP BY ?x LIMIT 2000`, ['x'], 20000).pipe(Effect.result);
+			if (Result.isFailure(found)) {
+				gaps.push({ what: 'looks', of: group, reason: found.failure });
 				return;
 			}
-			for (const r of found.value) {
+			for (const r of found.success) {
 				const id = idOf(r.x.value);
 				const label = r.english?.value ?? r.every?.value ?? r.article?.value ?? null;
 				out.set(id, { label: label ?? '', description: r.about?.value ?? '', named: label !== null && label !== '', title: r.article?.value ?? null, fame: Number(r.editions?.value ?? 0) });
@@ -172,25 +195,33 @@ export function createReader(client: Readonly<Client>) {
 		return { got: out, gaps };
 	});
 
-	const ancestorsOf = Effect.fnUntraced(function*(values: Iterable<string>): Effect.fn.Return<Brought<Ancestors>> {
+	const ancestorsOf = Effect.fnUntraced(function*(values: ReadonlyArray<string>): Effect.fn.Return<Brought<Ancestors>> {
 		const props = HIERARCHY;
 		const out = new Map(Function.pipe(props, Arr.map((t) => [t, new Map<string, Set<string>>()] as const)));
 		const gaps: Array<Gap> = [];
 		yield* Effect.forEach(chunk([...values], 300), Effect.fnUntraced(function*(group) {
-			// Which hierarchies the values have only narrows the reads below. Without the answer, every hierarchy is read.
-			const present = yield* select(`SELECT DISTINCT ?t WHERE { VALUES ?v { ${wd(group)} } VALUES ?t { ${Function.pipe(props, Arr.map((t) => 'wdt:' + t), Arr.join(' '))} } ?v ?t ?o }`, ['t'], 10000, true).pipe(
-				Effect.match({ onFailure: () => props, onSuccess: (which) => Function.pipe(which, Arr.map((r) => idOf(r.t.value))) }));
-			yield* Effect.forEach(present, Effect.fnUntraced(function*(t) {
-				const found = yield* Effect.option(select(`SELECT ?v ?a WHERE { VALUES ?v { ${wd(group)} } ?v wdt:${t}+ ?a }`, ['v', 'a'], 15000, true));
-				if (Option.isNone(found)) {
-					gaps.push({ what: 'ancestors', of: [t, ...group] });
+			// Which hierarchies the values have only narrows the reads below. When discovery times out or fails in transport, every hierarchy is read.
+			const discovered = yield* Effect.result(select(`SELECT DISTINCT ?t WHERE { VALUES ?v { ${wd(group)} } VALUES ?t { ${Function.pipe(props, Arr.map((t) => 'wdt:' + t), Arr.join(' '))} } ?v ?t ?o }`, ['t'], 10000, true));
+			let present: ReadonlyArray<string>;
+			if (Result.isFailure(discovered)) {
+				if (!canFallback(discovered.failure)) {
+					gaps.push({ what: 'ancestors', of: group, reason: discovered.failure });
 					return;
 				}
-				for (const r of found.value) {
+				present = props;
+			} else {
+				present = Function.pipe(discovered.success, Arr.map((r) => idOf(r.t.value)));
+			}
+			yield* Effect.forEach(present, Effect.fnUntraced(function*(t) {
+				const found = yield* Effect.result(select(`SELECT ?v ?a WHERE { VALUES ?v { ${wd(group)} } ?v wdt:${t}+ ?a }`, ['v', 'a'], 15000, true));
+				if (Result.isFailure(found)) {
+					gaps.push({ what: 'ancestors', of: [t, ...group], reason: found.failure });
+					return;
+				}
+				for (const r of found.success) {
 					const m = out.get(t);
 					if (m === undefined) continue;
-					const v = idOf(r.v.value);
-					(m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(r.a.value));
+					getOrInsert(m, idOf(r.v.value), () => new Set()).add(idOf(r.a.value));
 				}
 			}), { concurrency: 'unbounded' });
 		}), { concurrency: 'unbounded' });
@@ -202,13 +233,15 @@ export function createReader(client: Readonly<Client>) {
 		if (values.length === 0) return { got: new Map(), gaps: [] };
 		const out = new Map(Function.pipe(props, Arr.map((t) => [t, new Map<string, Set<string>>()] as const)));
 		const unions = Function.pipe(props, Arr.map((t) => `{ ?v wdt:${t}+ ?a . BIND("${t}" AS ?t) }`), Arr.join(' UNION '));
-		const parts = yield* Effect.forEach(chunk([...values].sort(), 300), (group) => select(`SELECT ?v ?t ?a WHERE { VALUES ?v { ${wd(group)} } ${unions} } LIMIT 100000`, ['v', 't', 'a'], limitMs, true), { concurrency: 'unbounded' }).pipe(Effect.option);
+		const parts = yield* Effect.forEach(chunk([...values].sort(), 300), (group) => select(`SELECT ?v ?t ?a WHERE { VALUES ?v { ${wd(group)} } ${unions} } LIMIT 100000`, ['v', 't', 'a'], limitMs, true), { concurrency: 'unbounded' }).pipe(Effect.result);
 		// One query for every hierarchy can run out of time. Asking hierarchy by hierarchy is the alternative, and it names its own gaps.
-		if (Option.isNone(parts)) return yield* ancestorsOf(values);
-		for (const r of Arr.flatten(parts.value)) {
+		if (Result.isFailure(parts)) {
+			if (canFallback(parts.failure)) return yield* ancestorsOf(values);
+			return { got: out, gaps: [{ what: 'ancestors', of: [...values], reason: parts.failure }] };
+		}
+		for (const r of Arr.flatten(parts.success)) {
 			const m = out.get(r.t.value);
-			const v = idOf(r.v.value);
-			if (m !== undefined) (m.get(v) ?? m.set(v, new Set()).get(v)!).add(idOf(r.a.value));
+			if (m !== undefined) getOrInsert(m, idOf(r.v.value), () => new Set()).add(idOf(r.a.value));
 		}
 		return { got: out, gaps: [] };
 	});
@@ -224,12 +257,12 @@ export function createReader(client: Readonly<Client>) {
 		const quick = Function.pipe(facts, Arr.filter((f): f is ItemFact => f._tag === 'item' && direct(f)));
 		yield* Effect.forEach(chunk(quick, 60), Effect.fnUntraced(function*(group) {
 			const branches = Function.pipe(group, Arr.map((f, i) => `{ { SELECT (COUNT(*) AS ?n) WHERE { { SELECT ?x WHERE { ?x wdt:${f.p} wd:${f.v} . } LIMIT ${cap + 1} } } } BIND(${i} AS ?f) }`), Arr.join(' UNION '));
-			const r = yield* Effect.option(select(`SELECT ?f ?n WHERE { ${branches} }`, ['f', 'n'], 3500, true));
-			if (Option.isNone(r)) {
-				gaps.push({ what: 'counts', of: Function.pipe(group, Arr.map((x) => keyOf(x))) });
+			const r = yield* Effect.result(select(`SELECT ?f ?n WHERE { ${branches} }`, ['f', 'n'], 3500, true));
+			if (Result.isFailure(r)) {
+				gaps.push({ what: 'counts', of: Function.pipe(group, Arr.map((x) => keyOf(x))), reason: r.failure });
 				return;
 			}
-			for (const row of r.value) {
+			for (const row of r.success) {
 				const n = Number(row.n.value);
 				const fact = group[Number(row.f.value)];
 				if (fact !== undefined) out.set(fact, n > cap ? Infinity : n);
@@ -250,15 +283,19 @@ export function createReader(client: Readonly<Client>) {
 		const gaps: Array<Gap> = [];
 		yield* Effect.forEach(chunk(Function.pipe(sets, Arr.map((facts, i) => ({ facts, i }))), 8), Effect.fnUntraced(function*(group) {
 			const branches = Function.pipe(group, Arr.map(({ facts, i }) => `{ { SELECT ?x WHERE { ${where(facts)} } LIMIT ${cap} } BIND(${i} AS ?f) }`), Arr.join(' UNION '));
-			const r = yield* Effect.option(select(`SELECT ?f ?x ?n WHERE { ${branches} OPTIONAL { ?x wikibase:sitelinks ?n } }`, ['f', 'x'], 20000));
-			if (Option.isNone(r)) {
+			const r = yield* Effect.result(select(`SELECT ?f ?x ?n WHERE { ${branches} OPTIONAL { ?x wikibase:sitelinks ?n } }`, ['f', 'x'], 20000));
+			if (Result.isFailure(r)) {
+				if (!canFallback(r.failure)) {
+					for (const { facts } of group) gaps.push({ what: 'members', of: Function.pipe(facts, Arr.map((x) => keyOf(x))), reason: r.failure });
+					return;
+				}
 				yield* Effect.forEach(group, ({ facts, i }) => membersOf(facts, cap).pipe(Effect.match({
-					onFailure: () => { gaps.push({ what: 'members', of: Function.pipe(facts, Arr.map((x) => keyOf(x))) }); },
+					onFailure: (reason) => { gaps.push({ what: 'members', of: Function.pipe(facts, Arr.map((x) => keyOf(x))), reason }); },
 					onSuccess: (m) => { members[i] = m; }
 				})), { concurrency: 'unbounded' });
 				return;
 			}
-			for (const row of r.value) {
+			for (const row of r.success) {
 				const id = idOf(row.x.value);
 				if (!isItem(id)) continue;
 				members[Number(row.f.value)]?.push(id);
@@ -272,28 +309,28 @@ export function createReader(client: Readonly<Client>) {
 		const writers = new Map(Function.pipe(facts, Arr.map((f): [Fact, BitWriter] => [f, builder(size)])));
 		const finishBits = () => new Map(Arr.getSomes(Function.pipe([...writers], Arr.map(([f, w]) => failed.has(f) ? Option.none() : Option.some([f, w.bits()] as const)))));
 		const span = new Map<Fact, readonly [number, number]>();
-		const failed = new Set<Fact>();
+		const failed = new Map<Fact, Failure>();
 		if (facts.length === 0) return { bits: finishBits(), span, failed };
 		const props = [...new Set(Function.pipe(facts, Arr.map((f) => f.p)))].sort();
 		const held = new Map<string, Map<ItemId, Array<Value>>>();
 		const asked = Function.pipe(props, Arr.map((p) => 'wdt:' + p), Arr.join(' '));
-		const parts = yield* Effect.forEach(chunk(ids, 800), (part) => select(`SELECT ?x ?p ?v WHERE { VALUES ?x { ${wd(part)} } VALUES ?p { ${asked} } ?x ?p ?v . } LIMIT 300000`, ['x', 'p', 'v'], 20000), { concurrency: 'unbounded' }).pipe(Effect.option);
-		if (Option.isNone(parts)) {
-			for (const f of facts) failed.add(f);
+		const parts = yield* Effect.forEach(chunk(ids, 800), (part) => select(`SELECT ?x ?p ?v WHERE { VALUES ?x { ${wd(part)} } VALUES ?p { ${asked} } ?x ?p ?v . } LIMIT 300000`, ['x', 'p', 'v'], 20000), { concurrency: 'unbounded' }).pipe(Effect.result);
+		if (Result.isFailure(parts)) {
+			for (const f of facts) failed.set(f, parts.failure);
 			return { bits: finishBits(), span, failed };
 		}
-		for (const r of Arr.flatten(parts.value)) {
+		for (const r of Arr.flatten(parts.success)) {
 			const p = idOf(r.p.value);
 			const x = idOf(r.x.value);
 			if (!isItem(x)) continue;
-			const m = held.get(p) ?? held.set(p, new Map()).get(p)!;
+			const m = getOrInsert(held, p, () => new Map<ItemId, Array<Value>>());
 			const v = factValue(r.v);
-			if (v !== null) (m.get(x) ?? m.set(x, []).get(x)!).push(v);
+			if (v !== null) getOrInsert(m, x, () => []).push(v);
 		}
 		const valuesOf = (p: string): ReadonlyArray<Value> => Arr.flatten([...(held.get(p) ?? new Map<ItemId, Array<Value>>()).values()]);
 		const under = new Map<string, Map<string, Set<string>>>();
 		const byHierarchy = new Map<string, Set<string>>();
-		for (const f of facts) if (f._tag === 'item' && f.t !== '') (byHierarchy.get(f.t) ?? byHierarchy.set(f.t, new Set()).get(f.t)!).add(f.v);
+		for (const f of facts) if (f._tag === 'item' && f.t !== '') getOrInsert(byHierarchy, f.t, () => new Set()).add(f.v);
 		for (const [t, wanted] of byHierarchy) {
 			const m = new Map<string, Set<string>>();
 			under.set(t, m);
@@ -336,7 +373,7 @@ export function createReader(client: Readonly<Client>) {
 	const test = Effect.fnUntraced(function*(facts: ReadonlyArray<Fact>, ids: ReadonlyArray<ItemId>, at: ReadonlyMap<ItemId, number>, size: number = ids.length): Effect.fn.Return<Tested> {
 		const writers = new Map(Function.pipe(facts, Arr.map((f): [Fact, BitWriter] => [f, builder(size)])));
 		const span = new Map<Fact, readonly [number, number]>();
-		const failed = new Set<Fact>();
+		const failed = new Map<Fact, Failure>();
 		const reads = Function.pipe(groupsOf(facts), Arr.flatMap((group) => Function.pipe(chunk(ids, 3000), Arr.map((part) => ({ group, part })))));
 		yield* Effect.forEach(reads, ({ group, part }) => Match.value(group).pipe(
 			Match.tagsExhaustive({
@@ -351,19 +388,19 @@ export function createReader(client: Readonly<Client>) {
 						const under = new Map<string, Array<Bound<'a'>['a']>>();
 						const within = Function.pipe(items, Arr.map((f) => 'wd:' + f.v), Arr.join(', '));
 						const parts = yield* Effect.forEach(chunk(values, 500), (some) => select(`SELECT ?m ?a WHERE { VALUES ?m { ${wd(some)} } ?m wdt:${t}* ?a . FILTER(?a IN (${within})) }`, ['m', 'a'], 20000), { concurrency: 'unbounded' });
-						for (const row of Arr.flatten(parts)) (under.get(idOf(row.m.value)) ?? under.set(idOf(row.m.value), []).get(idOf(row.m.value))!).push(row.a);
+						for (const row of Arr.flatten(parts)) getOrInsert(under, idOf(row.m.value), () => []).push(row.a);
 						return Function.pipe(held, Arr.flatMap((r) => Function.pipe(under.get(idOf(r.m.value)) ?? [], Arr.map((a) => ({ x: r.x, a })))));
 					});
 					const found = yield* select(`SELECT DISTINCT ?x ?a WHERE { VALUES ?x { ${wd(part)} } VALUES ?a { ${wanted} } ?x wdt:${p}/wdt:${t}* ?a }`, ['x', 'a'], 2500, true).pipe(
 						Effect.catchTag('TooSlow', () => stepwise),
-						Effect.option
+						Effect.result
 					);
 					// Any other failure, or a failed stepwise read, leaves these facts unread: `space.ts` reports them as a `facts` gap.
-					if (Option.isNone(found)) {
-						for (const f of items) failed.add(f);
+					if (Result.isFailure(found)) {
+						for (const f of items) if (!failed.has(f)) failed.set(f, found.failure);
 						return;
 					}
-					for (const r of found.value) {
+					for (const r of found.success) {
 						const target = byValue.get(idOf(r.a.value));
 						const x = idOf(r.x.value);
 						const position = isItem(x) ? at.get(x) : undefined;
@@ -371,14 +408,14 @@ export function createReader(client: Readonly<Client>) {
 					}
 				}),
 				year: ({ fact }) => Effect.gen(function*() {
-					const r = yield* Effect.option(select(`SELECT ?x ?d WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${fact.p} ?d }`, ['x', 'd']));
-					if (Option.isNone(r)) {
-						failed.add(fact);
+					const r = yield* Effect.result(select(`SELECT ?x ?d WHERE { VALUES ?x { ${wd(part)} } ?x wdt:${fact.p} ?d }`, ['x', 'd']));
+					if (Result.isFailure(r)) {
+						if (!failed.has(fact)) failed.set(fact, r.failure);
 						return;
 					}
 					let [lo, hi] = span.get(fact) ?? [fact.lo, fact.hi];
 					const target = writers.get(fact);
-					for (const row of r.value) {
+					for (const row of r.success) {
 						const y = factValue(row.d);
 						if (typeof y !== 'number') continue;
 						lo = Math.min(lo, y);
@@ -403,7 +440,7 @@ export function createReader(client: Readonly<Client>) {
 			client.sparql(`SELECT ?x ?n WHERE { VALUES ?x { ${wd(part)} } ?x wikibase:sitelinks ?n }`, ['x', 'n']))), { mode: 'result', concurrency: 'unbounded' });
 		for (const [group, result] of Arr.zip(groups, results)) {
 			Match.valueTags(result, {
-				Failure: () => { gaps.push({ what: 'fame', of: group }); },
+				Failure: ({ failure }) => { gaps.push({ what: 'fame', of: group, reason: failure }); },
 				Success: ({ success }) => {
 					for (const r of success) out.set(idOf(r.x.value), Number(r.n.value));
 				}
@@ -419,13 +456,13 @@ export function createReader(client: Readonly<Client>) {
 		const out = new Map<string, { readonly item: string; readonly label: string; readonly url: string | null; readonly kind: string; readonly conditions: Array<Condition> }>();
 		const gaps: Array<Gap> = [];
 		yield* Effect.forEach(chunk(pairs, 30), Effect.fnUntraced(function*(group) {
-			const found = yield* select(`SELECT ?item ?st ?kind ?q ?w ?l ?page WHERE { VALUES (?pq ?v) { ${Function.pipe(group, Arr.map(({ p, v }) => `(pq:${p} wd:${v})`), Arr.join(' '))} } ?st ?pq ?v . { ?item p:P4224 ?st . ?st ps:P4224 ?kind } UNION { ?item p:P360 ?st . ?st ps:P360 ?kind } ?st ?qq ?w . ?q wikibase:qualifier ?qq . OPTIONAL { ?item rdfs:label ?l . FILTER(LANG(?l) = "en") } OPTIONAL { ?page schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> } } LIMIT 50000`, ['item', 'st', 'kind', 'q', 'w'], 8000, true).pipe(Effect.option);
-			if (Option.isNone(found)) {
-				gaps.push({ what: 'rules', of: Function.pipe(group, Arr.map(({ p, v }) => p + '=' + v)) });
+			const found = yield* select(`SELECT ?item ?st ?kind ?q ?w ?l ?page WHERE { VALUES (?pq ?v) { ${Function.pipe(group, Arr.map(({ p, v }) => `(pq:${p} wd:${v})`), Arr.join(' '))} } ?st ?pq ?v . { ?item p:P4224 ?st . ?st ps:P4224 ?kind } UNION { ?item p:P360 ?st . ?st ps:P360 ?kind } ?st ?qq ?w . ?q wikibase:qualifier ?qq . OPTIONAL { ?item rdfs:label ?l . FILTER(LANG(?l) = "en") } OPTIONAL { ?page schema:about ?item ; schema:isPartOf <https://en.wikipedia.org/> } } LIMIT 50000`, ['item', 'st', 'kind', 'q', 'w'], 8000, true).pipe(Effect.result);
+			if (Result.isFailure(found)) {
+				gaps.push({ what: 'rules', of: Function.pipe(group, Arr.map(({ p, v }) => p + '=' + v)), reason: found.failure });
 				return;
 			}
-			for (const r of found.value) {
-				const rule = out.get(r.st.value) ?? out.set(r.st.value, { item: idOf(r.item.value), label: r.l?.value ?? '', url: r.page?.value ?? null, kind: idOf(r.kind.value), conditions: [] }).get(r.st.value)!;
+			for (const r of found.success) {
+				const rule = getOrInsert(out, r.st.value, () => ({ item: idOf(r.item.value), label: r.l?.value ?? '', url: r.page?.value ?? null, kind: idOf(r.kind.value), conditions: [] }));
 				const p = idOf(r.q.value);
 				const v = itemId(r.w);
 				if (v !== undefined && !Function.pipe(rule.conditions, Arr.some((c) => c.p === p && c.v === v))) rule.conditions.push({ p, v });
@@ -441,11 +478,11 @@ export function createReader(client: Readonly<Client>) {
 		const gaps: Array<Gap> = [];
 		let next: Continue = {};
 		for (let page = 0; page < 5; page++) {
-			const j = yield* get(wikipedia({ action: 'query', format: 'json', formatversion: '2', origin: '*', prop: 'categories', clshow: '!hidden', cllimit: 'max', titles: Arr.join([...titles.values()], '|'), ...next }), decode.categories).pipe(Effect.option);
-			if (Option.isNone(j)) return { got: [], gaps: [{ what: 'categories', of: [...titles.values()] }] };
-			for (const pg of j.value.query?.pages ?? []) for (const c of pg.categories ?? []) (per.get(pg.title) ?? per.set(pg.title, new Set()).get(pg.title)!).add(c.title);
-			if (j.value.continue === undefined) break;
-			next = j.value.continue;
+			const j = yield* get(wikipedia({ action: 'query', format: 'json', formatversion: '2', origin: '*', prop: 'categories', clshow: '!hidden', cllimit: 'max', titles: Arr.join([...titles.values()], '|'), ...next }), decode.categories).pipe(Effect.result);
+			if (Result.isFailure(j)) return { got: [], gaps: [{ what: 'categories', of: [...titles.values()], reason: j.failure }] };
+			for (const pg of j.success.query?.pages ?? []) for (const c of pg.categories ?? []) getOrInsert(per, pg.title, () => new Set()).add(c.title);
+			if (j.success.continue === undefined) break;
+			next = j.success.continue;
 		}
 		const sets = Function.pipe([...titles.values()], Arr.map((t) => per.get(t) ?? new Set<string>()));
 		const shared = Function.pipe([...(sets[0] ?? [])], Arr.filter((c) => Function.pipe(sets, Arr.every((set) => set.has(c))) && isSetCategory(c))).sort();
@@ -464,20 +501,20 @@ export function createReader(client: Readonly<Client>) {
 			const last = Math.ceil(most / 500);
 			let more: Continue = {};
 			for (let page = 0; page < last + 1; page++) {
-				const j = yield* get(wikipedia({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'categorymembers', gcmtitle: title, gcmnamespace: '0', gcmlimit: 'max', prop: 'pageprops', ppprop: 'wikibase_item', ...more }), decode.categoryMembers).pipe(Effect.option);
-				if (Option.isNone(j)) {
-					gaps.push({ what: 'categories', of: [title] });
+				const j = yield* get(wikipedia({ action: 'query', format: 'json', formatversion: '2', origin: '*', generator: 'categorymembers', gcmtitle: title, gcmnamespace: '0', gcmlimit: 'max', prop: 'pageprops', ppprop: 'wikibase_item', ...more }), decode.categoryMembers).pipe(Effect.result);
+				if (Result.isFailure(j)) {
+					gaps.push({ what: 'categories', of: [title], reason: j.failure });
 					return null;
 				}
-				for (const pg of j.value.query?.pages ?? []) {
+				for (const pg of j.success.query?.pages ?? []) {
 					if (!member(pg.title, title)) continue;
 					const id = pg.pageprops?.wikibase_item;
 					if (isItem(id)) members.add(id);
 					else unmatched.add(pg.title);
 				}
-				if (j.value.continue === undefined) break;
+				if (j.success.continue === undefined) break;
 				if (members.size > most || page === last) return null;
-				more = j.value.continue;
+				more = j.success.continue;
 			}
 			if (members.size > most || !Function.pipe(ids, Arr.every((id) => members.has(id)))) return null;
 			return { title, url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(Str.replaceAll(title, ' ', '_')), members: [...members].sort(), unmatched: unmatched.size };
@@ -594,7 +631,7 @@ export function createReader(client: Readonly<Client>) {
 					if (Option.isNone(built)) continue;
 					const path = built.value;
 					const k = Arr.join(pathProperties(path), '/');
-					(seen.get(k) ?? seen.set(k, { path, rows: new Set() }).get(k)!).rows.add(idOf(r.e.value));
+					getOrInsert(seen, k, () => ({ path, rows: new Set() })).rows.add(idOf(r.e.value));
 				}
 				for (const { path, rows: held } of seen.values()) if (held.size === same.length) matches.push(path);
 			}), { concurrency: 'unbounded' });
@@ -641,7 +678,7 @@ export function createReader(client: Readonly<Client>) {
 				const item = itemId(r.v);
 				const v = item ?? r.v.value;
 				const isItemValue = item !== undefined;
-				const list = out.get(id) ?? out.set(id, []).get(id)!;
+				const list = getOrInsert(out, id, () => []);
 				if (!Function.pipe(list, Arr.some((c) => c.value === v && c.item === isItemValue))) list.push({ value: v, item: isItemValue, holder: holderOf(id, v, r.m === undefined ? id : idOf(r.m.value)), property });
 			}
 		}), { concurrency: 'unbounded' });
@@ -663,6 +700,13 @@ export function createReader(client: Readonly<Client>) {
 	});
 
 	return { things, looks, test, fameOf, keptLists, sharedCategories, ancestorsAll, cappedCounts, membersMany, testFromThings, searchNames, columns, fill, commonProperties };
-}
+});
 
-export type Reader = ReturnType<typeof createReader>;
+export type WikidataReader = Effect.Success<typeof makeWikidata>;
+
+export class Wikidata extends Context.Service<Wikidata, WikidataReader>()('site/lib/engine/wikidata') {
+	static readonly layer = Layer.effect(this, makeWikidata);
+	static readonly live = this.layer.pipe(Layer.provide(Network.live));
+	static readonly layerTest = (answer: Reply, pacer: Layer.Layer<Pacer> = Pacer.layerTest) =>
+		this.layer.pipe(Layer.provide(Network.layerTest(answer, pacer)));
+}

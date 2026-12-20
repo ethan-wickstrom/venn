@@ -4,6 +4,7 @@ import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Fiber from 'effect/Fiber';
+import * as Scope from 'effect/Scope';
 import { cache } from './cache.ts';
 
 /** A read that doubles every key, and the keys of each call to it. */
@@ -76,4 +77,21 @@ it.effect('the cache reads again a key its read brought no value for, and not th
 	expect([numbers.get(1), numbers.get(2)]).toEqual([undefined, 4]);
 	yield* numbers.load([1, 2], read);
 	expect([numbers.get(1), asked]).toEqual([2, [[1, 2], [1]]]);
+}));
+
+it.effect('the cache releases keys on synchronous failure and does not retain closed-scope fibers', () => Effect.gen(function*() {
+	const { asked, read } = doubling();
+	const scope = yield* Effect.scope;
+	const numbers = cache<number, number, string>(scope);
+	const failed = yield* Effect.flip(numbers.load([1], () => Effect.fail('boom')));
+	expect(failed).toBe('boom');
+	yield* numbers.load([1], read);
+	expect([numbers.get(1), asked]).toEqual([2, [[1]]]);
+
+	const closed = yield* Scope.make();
+	yield* Scope.close(closed, Exit.void);
+	const stale = cache<number, number>(closed);
+	const exit = yield* Effect.exit(stale.load([9], read));
+	expect(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause)).toBe(true);
+	expect(stale.get(9)).toBeUndefined();
 }));

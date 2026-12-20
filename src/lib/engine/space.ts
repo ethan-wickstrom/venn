@@ -9,11 +9,11 @@ import * as Order from 'effect/Order';
 import * as Rec from 'effect/Record';
 import type { ItemId } from '../contract.ts';
 import { and, builder, empty as emptyBits, getBit, hash, same, sizeOf, subset, type Bits } from './bits.ts';
-import type { Failure } from './errors.ts';
+import { InvalidAnswer, type Failure } from './errors.ts';
 import { factsOf, INSTANCE_OF, keyOf, keyOfList, order, type Fact, type ItemFact, type Known } from './facts.ts';
 import { RATING_PROPS } from './static.ts';
 import { STATIC_WEIGHTS } from './weights.ts';
-import type { Ancestors, Brought, Category, Gap, KeptList, Reader, Tested } from './wikidata.ts';
+import { Wikidata, type Ancestors, type Brought, type Category, type Gap, type KeptList, type Tested, type WikidataReader } from './wikidata.ts';
 
 const RATINGS = new Set(RATING_PROPS);
 
@@ -156,16 +156,22 @@ export const DEFAULTS = {
 	ratingBits: 20,
 };
 
-type SpaceReader = Readonly<Pick<Reader, 'looks' | 'sharedCategories' | 'things' | 'ancestorsAll' | 'cappedCounts' | 'keptLists' | 'membersMany' | 'testFromThings' | 'fameOf'>>;
+export interface BuildSpaceOptions {
+	readonly looks?: WikidataReader['looks'];
+	readonly onProgress?: OnProgress;
+}
 
-export const buildSpace = Effect.fnUntraced(function*(read: SpaceReader, named: ReadonlyArray<ItemId>, onProgress: OnProgress = () => Effect.void): Effect.fn.Return<Space, Failure> {
+export const buildSpace = Effect.fnUntraced(function*(named: ReadonlyArray<ItemId>, options: BuildSpaceOptions = {}): Effect.fn.Return<Space, Failure, Wikidata> {
+	const read = yield* Wikidata;
+	const readLooks = options.looks ?? read.looks;
+	const onProgress = options.onProgress ?? (() => Effect.void);
 	// What no service answered for, though reading again might bring it. Each read below says what it lacks.
 	const gaps: Array<Gap> = [];
 	const take = <T>(brought: Brought<T>): T => {
 		gaps.push(...brought.gaps);
 		return brought.got;
 	};
-	const lookedFiber = yield* Effect.forkChild(read.looks(named), { startImmediately: true });
+	const lookedFiber = yield* Effect.forkChild(readLooks(named), { startImmediately: true });
 	const looked = Fiber.join(lookedFiber);
 	// Lists also come from the Wikipedia categories all named things share.
 	const categoriesFiber = yield* Effect.forkChild(Effect.flatMap(looked, (l) =>
@@ -179,7 +185,7 @@ export const buildSpace = Effect.fnUntraced(function*(read: SpaceReader, named: 
 	const loaded = yield* read.things(named).pipe(Effect.catch((failure) => Effect.gen(function*() {
 		const categoryRead = yield* categories;
 		if (!Arr.some(categoryRead.got, (category) => category.members.length > named.length)) return yield* failure;
-		gaps.push({ what: 'facts', of: named });
+		gaps.push({ what: 'facts', of: named, reason: failure });
 		return new Map<string, Known>();
 	})));
 	const yes = [...loaded.values()];
@@ -211,13 +217,14 @@ export const buildSpace = Effect.fnUntraced(function*(read: SpaceReader, named: 
 	const namedLooks = take(looksBrought);
 	// A thing the service answered for without a look is a gap too, unless the read already said it lacks that thing.
 	const unlooked = Arr.filter(named, (id) => !namedLooks.has(id) && !Arr.some(gaps, (gap) => gap.what === 'looks' && Arr.contains(gap.of, id)));
-	if (unlooked.length > 0) gaps.push({ what: 'looks', of: unlooked });
+	if (unlooked.length > 0) gaps.push({ what: 'looks', of: unlooked, reason: InvalidAnswer.make({ message: 'Missing entity look' }) });
 	const [tested, rest] = yield* Effect.all([
 		read.testFromThings(shared, index, at, anc, index.length),
 		read.fameOf(Arr.filter(index, (id) => !quickFame.has(id) && !namedLooks.has(id))),
 	], { concurrency: 'unbounded' });
 	const fame = new Map([...take(rest), ...quickFame, ...Arr.map([...namedLooks], ([id, l]) => [id, l.fame] as const)]);
-	if (tested.failed.size > 0) gaps.push({ what: 'facts', of: Arr.map([...tested.failed], (x) => keyOf(x)) });
+	const firstFailed = Arr.head(Arr.fromIterable(tested.failed.values()));
+	if (Option.isSome(firstFailed)) gaps.push({ what: 'facts', of: Arr.map([...tested.failed.keys()], (x) => keyOf(x)), reason: firstFailed.value });
 	const rulesBrought = yield* Fiber.join(rulesLater);
 	const rules = take(rulesBrought);
 	return assembleSpace({ ...facts, named, known: loaded, index, at, fame, gaps, anc, tested, rules, shelves }, plan);
@@ -687,10 +694,10 @@ function sharedFacts(yes: ReadonlyArray<Known>, anc: Ancestors): ReadonlyArray<F
 
 /** Omit unresolved lists. A single known counterexample settles a conjunction even if another fact failed. */
 export const membershipOf = Effect.fnUntraced(function*(
-	read: Readonly<Pick<Reader, 'test'>>,
 	space: { readonly usable: ReadonlyArray<Fact>; readonly lists: ReadonlyArray<Pick<ListDef, 'key' | 'facts' | 'memberIds'>> },
 	id: ItemId
-): Effect.fn.Return<Map<string, boolean>> {
+): Effect.fn.Return<Map<string, boolean>, never, Wikidata> {
+	const read = yield* Wikidata;
 	const at = new Map<ItemId, number>([[id, 0]]);
 	const { bits, failed } = yield* read.test(space.usable, [id], at);
 	const known = new Map<string, boolean>();

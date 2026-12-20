@@ -14,7 +14,7 @@ import type * as HttpClient from 'effect/http/HttpClient';
 import { Connection } from '../application.ts';
 import type { Command, View } from '../contract.ts';
 import { theData, titleOf } from '../data/titles.ts';
-import { createSession, Network } from '../engine/index.ts';
+import { createSession, Network, Wikidata, wordingLayer } from '../engine/index.ts';
 import { Unreachable, type Reply } from '../engine/net.ts';
 import { replay, request, type Answer } from '../engine/recording.ts';
 import recording from '../engine/session.recorded.json' with { type: 'json' };
@@ -96,8 +96,13 @@ export const beginRecovery: {
 		});
 	}));
 	window.listEngine = watched.pipe(Layer.provide(Connection.layer), Layer.provide(Session.loading(Effect.gen(function*() {
-		const network = yield* Layer.build(Network.layerTest(serve));
-		return yield* Effect.provide(createSession({ titleOf, theData }), network);
+		const services = yield* Layer.build(
+			Layer.mergeAll(
+				Wikidata.layer.pipe(Layer.provideMerge(Network.layerTest(serve))),
+				wordingLayer({ titleOf, theData })
+			)
+		);
+		return yield* Effect.provide(createSession(), services);
 	}))));
 	try {
 		page.start({ _tag: 'session', commands: [{ _tag: 'name', id: 'Q3123' }, { _tag: 'name', id: 'Q3143' }], labels: {} });
