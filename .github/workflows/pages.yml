@@ -40,7 +40,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run verify
       - name: Record the checked file hashes
-        run: find build -type f -print0 | sort -z | xargs -0 sha256sum
+        run: find build -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         id: upload
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -87,6 +87,8 @@ jobs:
               if delay:
                   time.sleep(delay)
               pages = json.loads(subprocess.check_output(['gh', 'api', path, '--paginate', '--slurp'], timeout=60))
+              if type(pages) is not list:
+                  raise SystemExit('Invalid artifact listing')
               for page in pages:
                   if not isinstance(page, dict) or type(page.get('total_count')) is not int or not isinstance(page.get('artifacts'), list):
                       raise SystemExit('Invalid artifact page')
@@ -221,17 +223,33 @@ jobs:
           base = f"repos/{env['GITHUB_REPOSITORY']}/actions"
           path = f'{base}/runs/{run}/attempts/1/jobs?per_page=100'
           pages = json.loads(subprocess.check_output(['gh', 'api', path, '--paginate', '--slurp'], timeout=60))
-          jobs = [job for page in pages for job in page['jobs'] if job['name'] == 'Publish Pages']
-          if len(jobs) != 1 or str(jobs[0]['run_id']) != run or jobs[0]['conclusion'] != 'success':
+          if type(pages) is not list:
+              raise SystemExit(f'Run {run}: invalid jobs listing')
+          jobs = []
+          for page in pages:
+              if not isinstance(page, dict) or type(page.get('jobs')) is not list:
+                  raise SystemExit(f'Run {run}: invalid jobs page')
+              for job in page['jobs']:
+                  if not isinstance(job, dict) or type(job.get('name')) is not str or type(job.get('id')) is not int or job['id'] <= 0:
+                      raise SystemExit(f'Run {run}: invalid job entry')
+                  if job['name'] == 'Publish Pages':
+                      jobs.append(job)
+          if len(jobs) != 1 or type(jobs[0].get('run_id')) is not int or str(jobs[0]['run_id']) != run or jobs[0].get('conclusion') != 'success':
               raise SystemExit(f'Run {run}: cannot identify the successful publish job')
           path = f"{base}/jobs/{jobs[0]['id']}/logs"
           log = subprocess.check_output(['gh', 'api', path], timeout=60).decode('utf-8-sig')
           lines = [re.sub(r'^\d{4}-\d\d-\d\dT[\d:.]+Z ', '', line).strip() for line in log.splitlines()]
           markers = [i for i, line in enumerate(lines) if line == 'Creating Pages deployment with payload:']
-          fields = [i for i, line in enumerate(lines) if line.startswith('"artifact_id"')]
-          if len(markers) != 1 or fields != [markers[0] + 2] or lines[markers[0] + 1] != '{':
+          if len(markers) != 1 or markers[0] + 1 >= len(lines) or lines[markers[0] + 1] != '{':
               raise SystemExit(f'Run {run}: no unique readable Pages request; site may already be live')
-          posted = re.fullmatch(r'"artifact_id":\s*([1-9][0-9]*),', lines[markers[0] + 2])
+          start = markers[0] + 1
+          end = next((i for i in range(start + 1, len(lines)) if lines[i] == '}'), None)
+          if end is None:
+              raise SystemExit(f'Run {run}: no unique readable Pages request; site may already be live')
+          fields = [line for line in lines[start + 1:end] if re.match(r'"artifact_id"\s*:', line)]
+          if len(fields) != 1:
+              raise SystemExit(f'Run {run}: no unique readable Pages request; site may already be live')
+          posted = re.fullmatch(r'"artifact_id":\s*([1-9][0-9]*),?', fields[0])
           actual = posted[1] if posted else 'unreadable'
           print(f'Run {run}: staged ID {expected}, Pages request ID {actual}')
           if actual != expected:

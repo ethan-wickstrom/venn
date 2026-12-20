@@ -21,7 +21,7 @@ class PagesGate(unittest.TestCase):
         log = 'Creating Pages deployment with payload:\n' + payload + '\n'
         timestamped = ''.join('2026-10-07T13:43:59.7518839Z ' + line for line in log.splitlines(True))
 
-        def check(text=log, jobs=(job,), attempt='1', expected='123', valid=False):
+        def check(text=log, jobs=(job,), pages=None, attempt='1', expected='123', valid=False):
             env = dict(GITHUB_RUN_ID='4', GITHUB_RUN_ATTEMPT=attempt, GITHUB_REPOSITORY='a/b', EXPECTED_ID=expected)
             def api(command, timeout):
                 if command[2] == 'repos/a/b/actions/jobs/6/logs':
@@ -30,7 +30,7 @@ class PagesGate(unittest.TestCase):
                     return text.encode()
                 self.assertEqual(command, ['gh', 'api', 'repos/a/b/actions/runs/4/attempts/1/jobs?per_page=100',
                                            '--paginate', '--slurp'])
-                return json.dumps([dict(jobs=jobs)])
+                return json.dumps([dict(jobs=jobs)] if pages is None else pages)
             output = io.StringIO()
             with patch.dict(os.environ, env), patch('subprocess.check_output', side_effect=api), patch('sys.stdout', output):
                 if valid:
@@ -43,13 +43,28 @@ class PagesGate(unittest.TestCase):
 
         check(valid=True)
         check(timestamped, valid=True)
+        check('\ufeff' + log, valid=True)
+        check('\ufeff' + timestamped, valid=True)
+        check('"artifact_id": 999,\n' + log, valid=True)
+        last_field = 'Creating Pages deployment with payload:\n' + json.dumps(
+            dict(pages_build_version='c' * 64, oidc_token='masked', artifact_id=123), indent='\t'
+        ) + '\n'
+        check(last_field, valid=True)
+        other_job = dict(name='stage', id=5, run_id=4, conclusion='success')
+        check(pages=[dict(jobs=[other_job]), dict(jobs=[job])], valid=True)
         for text in (None, '', payload, log + log, log.replace('123', '124'), log.replace('123', '***'),
-                     log.replace('123,', '123,\n"artifact_id": 124,')):
+                     log.replace('123,', '123,\n"artifact_id": 124,'), log.removesuffix('}\n'),
+                     'Creating Pages deployment with payload:\n'):
             check(text)
-        for jobs in ([], [job, job], [dict(job, run_id=5)], [dict(job, conclusion='failure')]):
+        for jobs in ([], [job, job], [dict(job, run_id=5)], [dict(job, run_id='4')], [dict(job, conclusion='failure')],
+                     [None], [dict(job, name=7)], [dict(job, id=0)], [dict(job, id=-1)], [dict(job, id=True)],
+                     [dict(job, id='6')]):
             check(jobs=jobs)
+        for bad_pages in ({}, [], [None], [dict(jobs={})]):
+            check(pages=bad_pages)
         check(attempt='2')
-        check(expected='')
+        for expected in ('', '0', 'abc', '0123'):
+            check(expected=expected)
 
     def test_run_listing(self):
         workflow = Path('.github/workflows/pages.yml').read_text()
@@ -154,6 +169,8 @@ class PagesGate(unittest.TestCase):
         check([dict(total_count=2, artifacts=[item]) for item in (site, dict(site, id=5))],
               jobs=('publish',), initial=(empty,), waits=(2,), diagnostic='Run 4: expected github-pages ID 1, matching IDs [1, 5]')
         check([dict(total_count=1, artifacts=[])])
+        check([])
+        check([dict(total_count=1, artifacts=[site]), dict(total_count=1, artifacts=[])])
         check([dict(total_count=2, artifacts=[item]) for item in (other, site)], valid=True)
         check(one, error=subprocess.CalledProcessError(1, 'gh'))
         for total in (True, 1.0, '1', 2):
@@ -198,6 +215,10 @@ class PagesGate(unittest.TestCase):
             changed = dict(site, digest='sha256:' + hashlib.sha256(bad).hexdigest())
             check([dict(total_count=1, artifacts=[changed])], jobs=('publish',), data=bad,
                   copy_zip=changed['digest'][7:])
+        oversized = zipfile.ZipInfo('artifact.tar')
+        oversized.file_size = 1_073_741_825
+        with patch.object(zipfile.ZipFile, 'getinfo', return_value=oversized):
+            check(one)
 
 
 if __name__ == '__main__':

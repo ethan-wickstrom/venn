@@ -5,7 +5,7 @@
 import { fragmentParam, openingOf, type Opening } from './address.ts';
 
 export function opening(fragment: string): Promise<Opening> {
-	if (import.meta.env['VITE_FIXTURES'] === '1') {
+	if (import.meta.env.VITE_FIXTURES === '1') {
 		const name = fragmentParam(fragment, 'fixture');
 		if (name !== null) {
 			return import('./fixtures/scenes.ts').then(({ scenes }) => {

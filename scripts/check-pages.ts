@@ -34,6 +34,12 @@ const MIME: Readonly<Record<string, string>> = {
 const ALLOWED_FILE = /^(?:index\.html|NOTICE\.txt|notices\.json|_app\/(?:version\.json|immutable\/[\w/-]+[.\w-]*\.(?:js|css|woff2)))$/u;
 const REQUIRED_NOTICES = ['effect', '@effect/platform-browser', 'svelte', '@paper-design/shaders', 'vite', 'rolldown'] as const;
 const REQUIRED_PARTS = ['.css', '.woff2', '/entry/'] as const;
+const FIXTURE_MARKERS = [
+	'director: Ridley Scott|film',
+	'part of: National Film Registry',
+	'Wikidata’s query service isn’t answering, so I’m trying another copy of Wikidata.',
+	'Q103569$11FB902F-8EF0-47FF-BEAA-43EFCEB47D38'
+] as const;
 const MAX_BYTES = 1_000_000_000n;
 const TEST_HTML_URL = new URL('./pages-test.html', import.meta.url);
 const DEFAULT_CHROME = process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome';
@@ -81,6 +87,14 @@ const inspectBuild = Effect.gen(function* () {
 		bytes += info.size;
 	}
 	yield* ensure(bytes < MAX_BYTES, `Build size ${bytes} bytes reaches the 1 GB limit`);
+
+	for (const name of files) {
+		if (!Str.endsWith(name, '.js')) continue;
+		const content = yield* fs.readFileString(path.join('build', name));
+		for (const marker of FIXTURE_MARKERS) {
+			yield* ensure(!Str.includes(content, marker), `Fixture marker in ${name}: ${marker}`);
+		}
+	}
 
 	const noticesText = yield* fs.readFileString('build/notices.json');
 	const notices = yield* decodeNotices(noticesText);
