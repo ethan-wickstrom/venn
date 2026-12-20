@@ -131,7 +131,11 @@
 		return lists.length > 1 ? 'Choose a circle to look at its list.' : '';
 	});
 
-	const label = $derived(`The lists I’m weighing: ${lists.map((list) => list.title).join('; ')}.`);
+	const label = $derived(
+		lists.length > 0
+			? `The lists I’m weighing: ${lists.map((list) => list.title).join('; ')}.`
+			: `Your named examples: ${yours.map((thing) => thing.label).join(', ')}.`
+	);
 </script>
 
 {#if lists.length > 0 || yours.length > 0}
