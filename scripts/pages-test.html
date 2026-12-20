@@ -26,6 +26,12 @@
 		win.fetch = async (url, init) => {
 			if (!String(url).startsWith('https://')) return fetch(url, init);
 			const { hostname, searchParams } = new URL(url);
+			const sent = [...new win.Headers(init?.headers).keys()];
+			const allowed = hostname === 'query-next.wikidata.org'
+				? new Set(['accept', 'api-user-agent', 'content-type'])
+				: new Set(['api-user-agent']);
+			const disallowed = sent.filter(name => !allowed.has(name));
+			if (disallowed.length) throw Error(`Disallowed CORS headers for ${hostname}: ${disallowed.join(', ')}`);
 			if (hostname === 'en.wikipedia.org' && searchParams.get('gpssearch') === 'Atlas') {
 				return win.Response.json({ query: { pages: [
 					{ index: 1, title: 'Atlas (moon)', pageprops: { wikibase_item: 'Q1' }, description: 'Wikipedia moon' },

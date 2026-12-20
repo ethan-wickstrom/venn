@@ -144,7 +144,11 @@ export interface ClientOptions {
 
 export const createClient = Effect.fnUntraced(function*({ headers = {}, parallel = 3 }: ClientOptions = {}) {
 	const owner = yield* Effect.scope;
-	const http = (yield* HttpClient.HttpClient).pipe(HttpClient.mapRequest(HttpClientRequest.setHeaders(headers)));
+	const http = (yield* HttpClient.HttpClient).pipe(
+		HttpClient.mapRequest(HttpClientRequest.setHeaders(headers)),
+		// Wikimedia and WDQS CORS preflights allow Api-User-Agent (and Content-Type on SPARQL), not b3/traceparent.
+		HttpClient.transformResponse(Effect.provideService(HttpClient.TracerPropagationEnabled, false))
+	);
 	const pacer = yield* Pacer;
 	const slots = yield* Semaphore.make(parallel);
 	const notices = yield* Effect.acquireRelease(PubSub.unbounded<Notice>(), (hub) => PubSub.shutdown(hub));

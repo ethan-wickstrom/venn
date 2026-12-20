@@ -1,4 +1,5 @@
 import { expect, it } from '@effect/vitest';
+import { vi } from 'vitest';
 import * as Clock from 'effect/Clock';
 import * as Deferred from 'effect/Deferred';
 import * as Duration from 'effect/Duration';
@@ -8,9 +9,11 @@ import * as Fiber from 'effect/Fiber';
 import * as PubSub from 'effect/PubSub';
 import * as S from 'effect/Schema';
 import * as SchemaGetter from 'effect/SchemaGetter';
+import * as FetchHttpClient from 'effect/http/FetchHttpClient';
+import * as HttpClient from 'effect/http/HttpClient';
 import * as TestClock from 'effect/testing/TestClock';
 import { Network, Unreachable, type Notice, type Reply } from './net.ts';
-import { Pacer } from './wdqs.ts';
+import { Pacer, SITE_AGENT } from './wdqs.ts';
 
 /** Lets the bodies of answered requests, which fetch's Response reads with real Promises, arrive before the test clock moves. */
 const idle = TestClock.withLive(Effect.yieldNow);
@@ -407,4 +410,72 @@ it.effect('isolates mismatched limitMs budgets and preserves required Slow notic
 		const notices = yield* PubSub.takeUpTo(sub, 10);
 		expect(notices).toEqual([{ _tag: 'Slow', text: 'One lookup took too long. I’m continuing with the answers I have.' }]);
 	})).pipe(Effect.provide(Network.layerTest(() => Effect.never)));
+}));
+
+it.effect('omits trace propagation headers and sends only CORS-permitted headers across Network.layerTest and Network.live', () => Effect.gen(function*() {
+	const checkHeaders = (label: string, url: string, names: ReadonlyArray<string>, apiUserAgent: string | null) => {
+		const sorted = [...names].sort();
+		expect(sorted, `${label} ${url}`).not.toContain('b3');
+		expect(sorted, `${label} ${url}`).not.toContain('traceparent');
+		const allowed = new URL(url).hostname === 'query-next.wikidata.org'
+			? ['accept', 'api-user-agent', 'content-type']
+			: ['api-user-agent'];
+		expect(sorted, `${label} ${url}`).toEqual(allowed);
+		expect(apiUserAgent, `${label} ${url}`).toBe(SITE_AGENT);
+	};
+	const responseFor = (url: string) => new URL(url).hostname === 'query-next.wikidata.org'
+		? Response.json({ results: { bindings: [] } })
+		: Response.json({ ok: true });
+	const anything = S.Record(S.String, S.Unknown);
+
+	const testCalls: Array<{ readonly url: string; readonly names: ReadonlyArray<string>; readonly agent: string | null }> = [];
+	const reply: Reply = (url, init) => {
+		testCalls.push({
+			url: url.href,
+			names: [...new Headers(init.headers).keys()],
+			agent: init.headers['api-user-agent'] ?? null
+		});
+		return Effect.succeed(responseFor(url.href));
+	};
+	yield* Effect.gen(function*() {
+		const client = yield* Network;
+		yield* client.sparql('SELECT ?x WHERE {}', []);
+		yield* client.api({ action: 'wbsearchentities', search: 'Io' }, anything);
+		yield* client.search('https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*', anything);
+		yield* client.get('https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=categories', anything);
+	}).pipe(
+		Effect.withSpan('outer-test'),
+		Effect.provideService(HttpClient.TracerPropagationEnabled, true),
+		Effect.provide(Network.layerTest(reply))
+	);
+	expect(testCalls).toHaveLength(4);
+	for (const call of testCalls) checkHeaders('layerTest', call.url, call.names, call.agent);
+
+	const liveCalls: Array<{ readonly url: string; readonly names: ReadonlyArray<string>; readonly agent: string | null }> = [];
+	const spy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+		const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+		const headers = new Headers(init?.headers);
+		liveCalls.push({
+			url,
+			names: [...headers.keys()],
+			agent: headers.get('api-user-agent')
+		});
+		return Promise.resolve(responseFor(url));
+	});
+	yield* Effect.gen(function*() {
+		const client = yield* Network;
+		yield* client.sparql('SELECT ?x WHERE {}', []);
+		yield* client.api({ action: 'wbsearchentities', search: 'Io' }, anything);
+		yield* client.search('https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*', anything);
+		yield* client.get('https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=categories', anything);
+	}).pipe(
+		Effect.withSpan('outer-live'),
+		Effect.provideService(HttpClient.TracerPropagationEnabled, true),
+		Effect.provide(Network.live),
+		Effect.provideService(HttpClient.TracerPropagationEnabled, true),
+		Effect.provideService(FetchHttpClient.Fetch, globalThis.fetch),
+		Effect.ensuring(Effect.sync(() => { spy.mockRestore(); }))
+	);
+	expect(liveCalls).toHaveLength(4);
+	for (const call of liveCalls) checkHeaders('live', call.url, call.names, call.agent);
 }));
