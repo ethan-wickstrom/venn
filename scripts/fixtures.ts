@@ -129,7 +129,7 @@ const KIND = {
 } satisfies Record<string, Kind>;
 
 const text = S.optionalKey(S.String);
-const decodeRecording = S.decodeUnknownSync(S.Struct({
+const decodeRecording = S.decodeUnknownSync(S.fromJsonString(S.Struct({
 	made: S.String,
 	examples: S.Array(S.Struct({
 		name: S.Literals(keys(KIND)),
@@ -144,7 +144,7 @@ const decodeRecording = S.decodeUnknownSync(S.Struct({
 			notes: S.Array(S.String), counts: S.Struct({ unsure: S.Number })
 		}))
 	}))
-}));
+})));
 
 const CATEGORIES: Record<string, string> = {
 	'director: Ridley Scott|film': 'Films directed by Ridley Scott',
@@ -276,7 +276,7 @@ async function category(name: string) {
 	}
 }
 
-const data = decodeRecording(JSON.parse(await readFile(SOURCE, 'utf8')));
+const data = decodeRecording(await readFile(SOURCE, 'utf8'));
 const examples: Example[] = [];
 const categories: Record<string, Map<string, Member> | null> = {};
 

@@ -1,8 +1,12 @@
 // bun scripts/check-replay-target.ts http://localhost:5173
 import { execFileSync } from 'node:child_process';
+import * as S from 'effect/Schema';
 
 const run = (...args: string[]) => execFileSync('agent-browser', ['--session', `target-${process.pid}`, ...args], { encoding: 'utf8' });
-const evaluate = (code: string) => JSON.parse(run('eval', code));
+const evaluate = <A>(schema: S.Codec<A>, code: string) => S.decodeUnknownSync(S.fromJsonString(schema))(run('eval', code));
+// With no samples, Math.min and Math.max give infinities, which JSON writes as null.
+const Stats = S.Struct({ frames: S.Number, min: S.NullOr(S.Number), max: S.NullOr(S.Number), misses: S.Number, focused: S.Boolean, empty: S.Boolean });
+const Input = S.Struct({ type: S.String, button: S.Boolean, x: S.Number, y: S.Number, diagram: S.Boolean });
 const failures: string[] = [];
 try {
 	run('open', process.argv[2] ?? 'http://localhost:5173');
@@ -11,7 +15,7 @@ try {
 		run('set', 'viewport', String(width), String(height));
 		run('wait', '.diagram');
 		// The navigation test covers Tab order. Here start with a fully visible button.
-		evaluate(`document.fonts.ready.then(() => {
+		evaluate(S.Literal(true), `document.fonts.ready.then(() => {
 			const button = document.querySelector('.again');
 			button.scrollIntoView({block:'center', behavior:'instant'});
 			button.focus();
@@ -39,7 +43,7 @@ try {
 		})`);
 		run('press', 'Enter');
 		run('wait', '--fn', `document.querySelector('.line').textContent.includes('fill in')`);
-		const stats = evaluate(`(() => {
+		const stats = evaluate(Stats, `(() => {
 			const ys = samples.map(s => s.y);
 			return { frames:samples.length, min:Math.min(...ys), max:Math.max(...ys), misses:samples.filter(s=>!s.hit).length,
 				focused:samples.every(s=>s.focus), empty:samples.some(s=>!s.diagram) };
@@ -47,18 +51,18 @@ try {
 		// Start a second replay. Press at the *current* center while the circles are absent,
 		// then release without retargeting after they appear.
 		run('press', 'Enter');
-		const [x,y] = evaluate('center()');
+		const [x,y] = evaluate(S.Tuple([S.Number, S.Number]), 'center()');
 		run('mouse', 'move', String(x), String(y));
 		run('mouse', 'down');
 		run('wait', '.diagram');
 		run('mouse', 'up');
-		const events = evaluate('inputs');
+		const events = evaluate(S.Array(Input), 'inputs');
 		console.log(`${width}x${height}`, JSON.stringify({ stats, events }));
 		const [, , down, up, click] = events;
 		if (!down?.button || down.diagram || !up?.diagram || down.x !== up.x || down.y !== up.y)
 			failures.push(`${width}: press did not span opening`);
 		if (!up?.button || !click?.button || events.length !== 5) failures.push(`${width}: lost activation`);
-		if (!stats.empty || !stats.focused || stats.misses || stats.max - stats.min > 1) failures.push(`${width}: unstable`);
+		if (!stats.empty || !stats.focused || stats.misses || stats.max === null || stats.min === null || stats.max - stats.min > 1) failures.push(`${width}: unstable`);
 	}
 } finally {
 	run('close');

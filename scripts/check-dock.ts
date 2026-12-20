@@ -1,9 +1,16 @@
 // With bun run dev running: bun scripts/check-dock.ts http://localhost:5173
 import { execFileSync } from 'node:child_process';
+import * as S from 'effect/Schema';
 
 const origin = new URL(process.argv[2] ?? 'http://localhost:5173');
 const run = (...args: string[]) => execFileSync('agent-browser', ['--session', `dock-${process.pid}`, ...args], { encoding: 'utf8' });
-const evaluate = (code: string) => JSON.parse(run('eval', code));
+const evaluate = <A>(schema: S.Codec<A>, code: string) => S.decodeUnknownSync(S.fromJsonString(schema))(run('eval', code));
+const Rect = S.Struct({ x: S.Number, y: S.Number, width: S.Number, height: S.Number, top: S.Number, right: S.Number, bottom: S.Number, left: S.Number });
+const Measure = S.Struct({
+	x: S.Number, y: S.Number, bottom: S.Number, top: S.Number, height: S.Number, hit: S.optionalKey(S.String),
+	fixed: S.Boolean, focused: S.Boolean, clear: S.Boolean
+});
+const Part = S.Struct({ selector: S.String, bottom: S.Number, top: S.Number, clear: S.Boolean });
 let failures = 0;
 function check(ok: boolean, description: string) {
 	if (ok) return;
@@ -12,7 +19,7 @@ function check(ok: boolean, description: string) {
 }
 
 function measure() {
-	const result = evaluate(`(() => {
+	const result = evaluate(Measure, `(() => {
 		const button = document.querySelector('.showmore'), card = document.querySelector('.ask');
 		const r = button.getBoundingClientRect(), dock = card.getBoundingClientRect();
 		const x = r.x + r.width / 2, y = r.y + r.height / 2;
@@ -40,15 +47,15 @@ function confirmation() {
 	run('set', 'viewport', '320', '909', '2');
 	run('open', origin.href);
 	run('wait', '--fn', '!!window.listPage');
-	evaluate(`import('/src/lib/fixtures/check-recovery.ts').then(({beginRecovery}) => {
+	evaluate(S.Literal(true), `import('/src/lib/fixtures/check-recovery.ts').then(({beginRecovery}) => {
 		window.recovery = beginRecovery(listPage, 'partial');
 		return true;
 	})`);
 	run('wait', '--fn', `!listPage.pending && document.querySelector('.ask h2')?.textContent.includes('Himalia')`);
-	evaluate(`document.querySelector('.answers button:nth-child(2)').click() || true`);
+	evaluate(S.Literal(true), `document.querySelector('.answers button:nth-child(2)').click() || true`);
 	run('wait', '--fn', `document.querySelector('.closing:not([inert])') && document.querySelectorAll('tr[data-id]').length === 4 && !document.activeViewTransition`);
 	wheelToEnd();
-	const row = evaluate(`['th a', '.about', 'button[title="Remove"]'].map(selector => {
+	const row = evaluate(S.Array(Part), `['th a', '.about', 'button[title="Remove"]'].map(selector => {
 		const target = document.querySelector('tr[data-id="Q3134"] ' + selector), r = target.getBoundingClientRect();
 		const top = document.querySelector('.ask').getBoundingClientRect().top;
 		return {selector, bottom:r.bottom, top, clear:r.top >= 0 && r.bottom <= top && target.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))};
@@ -58,11 +65,11 @@ function confirmation() {
 	run('focus', 'tr[data-id="Q3169"] button[title="Remove"]');
 	for (const selector of ['th a', 'button[title="Remove"]']) {
 		run('press', 'Tab');
-		check(evaluate(`document.activeElement.matches('tr[data-id="Q3134"] ${selector}') && document.activeElement.getBoundingClientRect().bottom <= document.querySelector('.ask').getBoundingClientRect().top`), `Missed Callisto ${selector}`);
+		check(evaluate(S.Boolean, `document.activeElement.matches('tr[data-id="Q3134"] ${selector}') && document.activeElement.getBoundingClientRect().bottom <= document.querySelector('.ask').getBoundingClientRect().top`), `Missed Callisto ${selector}`);
 	}
-	const yes = evaluate(`document.querySelector('.closing button').getBoundingClientRect().toJSON()`);
+	const yes = evaluate(Rect, `document.querySelector('.closing button').getBoundingClientRect().toJSON()`);
 	run('mouse', 'move', String(yes.x + yes.width / 2), String(yes.y + yes.height / 2));
-	const frames = evaluate(`(async () => {
+	const frames = evaluate(S.Array(S.Number), `(async () => {
 		const button = document.querySelector('.closing button'), frames = [];
 		for (let i = 0; i < 30; i++) {
 			await new Promise(requestAnimationFrame);
@@ -71,11 +78,11 @@ function confirmation() {
 		return frames;
 	})()`);
 	console.log('Confirmation', yes.top, JSON.stringify(frames));
-	check(frames.every((top: number) => Math.abs(top - yes.top) < 1) && evaluate(`!!document.querySelector('.will .on')`), 'Hover displaced confirmation');
+	check(frames.every((top) => Math.abs(top - yes.top) < 1) && evaluate(S.Boolean, `!!document.querySelector('.will .on')`), 'Hover displaced confirmation');
 	run('mouse', 'down');
 	run('mouse', 'up');
 	run('wait', '500');
-	check(evaluate(`!recovery.errors.length && recovery.requests.length === 4 && listPage.commands.at(-1)._tag === 'pick'
+	check(evaluate(S.Boolean, `!recovery.errors.length && recovery.requests.length === 4 && listPage.commands.at(-1)._tag === 'pick'
 		&& listPage.commands.at(-1).list === 'P361/P279*=Q3203' && !!document.querySelector('.ask.done')
 		&& !document.querySelector('.closing') && !document.documentElement.style.getPropertyValue('--stuck-bottom')`), 'Original center did not confirm and undock the selected list');
 }
@@ -88,7 +95,7 @@ try {
 			run('set', 'viewport', String(width), String(height), '2');
 			run('open', origin.href);
 			run('wait', '--fn', '!!window.listPage');
-			evaluate(`import('/src/lib/fixtures/scenes.ts').then(({ scenes, sceneView }) => {
+			evaluate(S.Literal(true), `import('/src/lib/fixtures/scenes.ts').then(({ scenes, sceneView }) => {
 				const scene = scenes.asking, view = sceneView(scene);
 				if (${height === 640 || width === 820}) view.question.thing.label = 'The Assassination of Jesse James by the Coward Robert Ford';
 				listPage.start({_tag:'scene', commands:scene.commands, labels:{}, view});
@@ -111,7 +118,7 @@ try {
 				run('mouse', 'down');
 				run('mouse', 'up');
 			} else {
-				evaluate(`(() => {
+				evaluate(S.Literal(true), `(() => {
 					const button = document.querySelector('.showmore');
 					button.closest('tr').previousElementSibling.querySelector('button:last-child').focus();
 					if (${initial.fixed}) scrollBy(0, button.getBoundingClientRect().bottom - ${initial.top} + 8);
@@ -121,21 +128,21 @@ try {
 				const tab = measure();
 				check(tab.focused && (!tab.fixed || tab.clear), 'Tab did not reveal Show more');
 				if (tab.fixed) {
-					evaluate(`scrollBy(0, ${tab.bottom - tab.top + 6}) || true`);
-					const answer = evaluate(`document.querySelector('.answers button').getBoundingClientRect().toJSON()`);
+					evaluate(S.Literal(true), `scrollBy(0, ${tab.bottom - tab.top + 6}) || true`);
+					const answer = evaluate(Rect, `document.querySelector('.answers button').getBoundingClientRect().toJSON()`);
 					run('mouse', 'move', String(answer.x + answer.width / 2), String(answer.y + answer.height / 2));
 					run('wait', '300');
 					const hint = measure();
-					check(evaluate(`Math.abs(document.querySelector('.answers button').getBoundingClientRect().top - ${answer.top}) < 1 && !!document.querySelector('.will .on')`), 'Hover displaced the answer');
+					check(evaluate(S.Boolean, `Math.abs(document.querySelector('.answers button').getBoundingClientRect().top - ${answer.top}) < 1 && !!document.querySelector('.will .on')`), 'Hover displaced the answer');
 					check(hint.clear && hint.focused, 'Answer hint covered focus');
 				}
 				run('press', 'Enter');
-				check(evaluate(`(() => {
+				check(evaluate(S.Boolean, `(() => {
 					const link = document.querySelectorAll('tr.doubt th a')[8], r = link.getBoundingClientRect();
 					return document.activeElement === link && link.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
 				})()`), 'Focus skipped or obscured the first new row');
 			}
-			check(evaluate(`!document.querySelector('.showmore') && document.querySelectorAll('tr.doubt').length === 36`), 'Rows did not expand');
+			check(evaluate(S.Boolean, `!document.querySelector('.showmore') && document.querySelectorAll('tr.doubt').length === 36`), 'Rows did not expand');
 		}
 	}
 } finally {
