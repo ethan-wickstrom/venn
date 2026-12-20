@@ -14,12 +14,13 @@ import * as PubSub from 'effect/PubSub';
 import * as Queue from 'effect/Queue';
 import * as Rec from 'effect/Record';
 import * as Ref from 'effect/Ref';
+import * as Result from 'effect/Result';
 import * as S from 'effect/Schema';
 import * as Str from 'effect/String';
 import * as HttpClient from 'effect/http/HttpClient';
 import * as HttpClientResponse from 'effect/http/HttpClientResponse';
 import * as TestClock from 'effect/testing/TestClock';
-import { decodeSession, encodeSession } from './address.ts';
+import { AddressError, decodeSession, encodeSession } from './address.ts';
 import { connect, Connection } from './application.ts';
 import * as Tag from './engine/tag.ts';
 import { answerTo, namedIn, pastOf, revised, subjectOf } from './commands.ts';
@@ -59,12 +60,14 @@ const view = (note: string): View => ({ ...sceneView(scene('empty')), status: { 
 describe('the address', () => {
 	it('restores every kind of command and every label', () => {
 		const session = { commands: every, labels: { Q128518: 'Thelma & Louise; part: 2', 'a|b: c': 'Films, by "Scott"' } };
-		expect(decodeSession(encodeSession(session))).toEqual(session);
+		expect(decodeSession(encodeSession(session))).toEqual(Result.succeed(session));
 	});
 	it('refuses text that is not a session', () => {
-		expect(decodeSession('s=z:Q1')).toBeInstanceOf(Error);
-		expect(decodeSession('s=a:Gladiator:y')).toBeInstanceOf(Error);
-		expect(decodeSession('s=n:%E0%A4%A')).toBeInstanceOf(Error);
+		for (const bad of ['s=z:Q1', 's=a:Gladiator:y', 's=n:%E0%A4%A']) {
+			const decoded = decodeSession(bad);
+			expect(Result.isFailure(decoded)).toBe(true);
+			expect(Result.getFailure(decoded)).toEqual(Option.some(expect.any(AddressError)));
+		}
 	});
 });
 
@@ -89,7 +92,7 @@ describe('the commands', () => {
 			Rec.fromEntries
 		);
 		expect(Arr.sort(Rec.keys(labels), Str.Order)).toEqual(['Q1', 'Q103569', 'Q128518', 'Q184843', 'Q2', 'director: Ridley Scott|film', 'member of: G20|sovereign state']);
-		expect(decodeSession(encodeSession({ commands: every, labels }))).toEqual({ commands: every, labels });
+		expect(decodeSession(encodeSession({ commands: every, labels }))).toEqual(Result.succeed({ commands: every, labels }));
 	});
 	it('show an answer in the line of past answers under its label, or under its id until the label is known', () => {
 		const past = pastOf(every, { Q128518: 'Gladiator' });

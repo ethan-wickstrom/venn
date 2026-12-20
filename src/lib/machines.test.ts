@@ -7,6 +7,7 @@ import * as FileSystem from 'effect/FileSystem';
 import * as Match from 'effect/Match';
 import * as Option from 'effect/Option';
 import * as Rec from 'effect/Record';
+import * as Result from 'effect/Result';
 import * as Str from 'effect/String';
 import { decodeSession } from './address.ts';
 import type { PageConnection } from './application.ts';
@@ -436,7 +437,7 @@ describe('the page', () => {
 	it('writes each change to the address, asks the engine, and shows the View that comes back', () => {
 		const { page, runs, written } = world();
 		page.name(io, ['1610']);
-		expect(Arr.map(written, (fragment) => decodeSession(fragment))).toEqual([{ commands: [{ _tag: 'name', id: 'Q1', cells: ['1610'] }], labels: { Q1: 'Io' } }]);
+		expect(Arr.map(written, (fragment) => decodeSession(fragment))).toEqual([Result.succeed({ commands: [{ _tag: 'name', id: 'Q1', cells: ['1610'] }], labels: { Q1: 'Io' } })]);
 		expect(Arr.map(runs, (run) => run.commands)).toEqual([page.commands]);
 		expect([page.pending, Arr.map(page.named, (named) => named.label), page.beat]).toEqual([true, ['Io'], 0]);
 		nth(runs, 0).view(asking, true);
@@ -465,7 +466,7 @@ describe('the page', () => {
 		expect(log).toEqual(['cancel session']);
 		nth(runs, 0).view(asking, true);
 		expect([page.view, page.rows, page.commands, page.pending]).toEqual([emptyView, [], [], false]);
-		expect(decodeSession(nth(written, written.length - 1))).toEqual({ commands: [], labels: {} });
+		expect(decodeSession(nth(written, written.length - 1))).toEqual(Result.succeed({ commands: [], labels: {} }));
 		page.undoRestart();
 		expect(nth(runs, runs.length - 1).commands).toEqual([{ _tag: 'name', id: 'Q1' }]);
 		expect(page.restarted).toBeNull();

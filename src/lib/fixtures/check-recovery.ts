@@ -1,4 +1,5 @@
 import * as BrowserRuntime from '@effect/platform-browser/BrowserRuntime';
+import * as Clipboard from '@effect/platform-browser/Clipboard';
 import * as Arr from 'effect/Array';
 import * as Console from 'effect/Console';
 import * as Effect from 'effect/Effect';
@@ -9,6 +10,7 @@ import * as Rec from 'effect/Record';
 import * as S from 'effect/Schema';
 import * as Str from 'effect/String';
 import * as FetchHttpClient from 'effect/http/FetchHttpClient';
+import type * as HttpClient from 'effect/http/HttpClient';
 import { Connection } from '../application.ts';
 import type { Command, View } from '../contract.ts';
 import { theData, titleOf } from '../data/titles.ts';
@@ -111,9 +113,9 @@ const checkVisibility = (selector: string): boolean => {
 };
 
 export const checkRecoveryEffect: {
-	(outcome: 'partial' | 'recovered'): (page: FixturePage) => Effect.Effect<RecoverySummary, FixtureCheckError>;
-	(page: FixturePage, outcome: 'partial' | 'recovered'): Effect.Effect<RecoverySummary, FixtureCheckError>;
-} = Fn.dual(2, (page: FixturePage, outcome: 'partial' | 'recovered'): Effect.Effect<RecoverySummary, FixtureCheckError> => Effect.gen(function*() {
+	(outcome: 'partial' | 'recovered'): (page: FixturePage) => Effect.Effect<RecoverySummary, FixtureCheckError, HttpClient.HttpClient | Clipboard.Clipboard>;
+	(page: FixturePage, outcome: 'partial' | 'recovered'): Effect.Effect<RecoverySummary, FixtureCheckError, HttpClient.HttpClient | Clipboard.Clipboard>;
+} = Fn.dual(2, (page: FixturePage, outcome: 'partial' | 'recovered'): Effect.Effect<RecoverySummary, FixtureCheckError, HttpClient.HttpClient | Clipboard.Clipboard> => Effect.gen(function*() {
 	const partial = outcome === 'partial';
 	const gap = partial ? 'list' : undefined;
 	const { requests, replies, pending, errors } = beginRecovery(page, outcome);
@@ -200,11 +202,15 @@ export const checkRecoveryEffect: {
 		yield* check(csv === Fn.pipe(rows, Arr.map((row) => Arr.join(row, ',')), Arr.join('\r\n')), `Wrong CSV: ${csv}`);
 		return { outcome, requests, pending, replies: trace(), tsv, csv };
 	}).pipe(Effect.ensuring(Effect.sync(() => { page.stop(); })));
-}).pipe(Effect.provide(FetchHttpClient.layer)));
+}));
 
 export const checkRecovery: {
 	(outcome: 'partial' | 'recovered'): (page: FixturePage) => void;
 	(page: FixturePage, outcome: 'partial' | 'recovered'): void;
 } = Fn.dual(2, (page: FixturePage, outcome: 'partial' | 'recovered'): void => {
-	BrowserRuntime.runMain(Effect.flatMap(checkRecoveryEffect(page, outcome), (summary) => Console.log(summary)));
+	BrowserRuntime.runMain(
+		Effect.flatMap(checkRecoveryEffect(page, outcome), (summary) => Console.log(summary)).pipe(
+			Effect.provide([FetchHttpClient.layer, Clipboard.layer])
+		)
+	);
 });

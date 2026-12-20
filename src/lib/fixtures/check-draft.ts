@@ -1,6 +1,7 @@
 // Fresh dev page with clipboard permissions (writes the clipboard and downloads two CSVs):
 // (await import('/src/lib/fixtures/check-draft.ts')).checkDraft(listPage)
 import * as BrowserRuntime from '@effect/platform-browser/BrowserRuntime';
+import * as Clipboard from '@effect/platform-browser/Clipboard';
 import * as Arr from 'effect/Array';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
@@ -64,9 +65,9 @@ export const requireInput = (selector: string): Effect.Effect<HTMLInputElement, 
 		: failCheck(`Missing input: ${selector}`);
 };
 
-export const readClipboard: Effect.Effect<string, FixtureCheckError> = Effect.tryPromise({
-	try: () => navigator.clipboard.readText(),
-	catch: (cause) => toError(cause)
+export const readClipboard: Effect.Effect<string, FixtureCheckError, Clipboard.Clipboard> = Effect.gen(function*() {
+	const clipboard = yield* Clipboard.Clipboard;
+	return yield* Effect.mapError(clipboard.readString, (cause) => toError(cause));
 });
 
 export const visible = (selector: string): boolean => {
@@ -116,7 +117,7 @@ export const download: Effect.Effect<string, FixtureCheckError, HttpClient.HttpC
 	return yield* Effect.mapError(response.text, (cause) => toError(cause));
 }));
 
-export const verifyFilmExportsEffect = Effect.fn('verifyFilmExports')(function*(partial: boolean): Effect.fn.Return<void, FixtureCheckError, HttpClient.HttpClient> {
+export const verifyFilmExportsEffect = Effect.fn('verifyFilmExports')(function*(partial: boolean): Effect.fn.Return<void, FixtureCheckError, HttpClient.HttpClient | Clipboard.Clipboard> {
 	const pickedScene = yield* sceneOf('picked');
 	const picked = sceneView(pickedScene);
 	const sources = yield* requireInput('.ask.done .links input');
@@ -150,7 +151,7 @@ export const verifyFilmExportsEffect = Effect.fn('verifyFilmExports')(function*(
 	return yield* Effect.void;
 });
 
-export const checkExportsEffect = Effect.fn('checkExports')(function*(page: FixturePage): Effect.fn.Return<void, FixtureCheckError, HttpClient.HttpClient> {
+export const checkExportsEffect = Effect.fn('checkExports')(function*(page: FixturePage): Effect.fn.Return<void, FixtureCheckError, HttpClient.HttpClient | Clipboard.Clipboard> {
 	const pickedScene = yield* sceneOf('picked');
 	const picked = sceneView(pickedScene);
 	page.start({ _tag: 'scene', commands: pickedScene.commands, labels: {}, view: { ...picked, status: { ...picked.status, partial: 'list', gaps: ['categories'] } } });
@@ -171,7 +172,7 @@ const highlighted = (draft: string): boolean => {
 		&& Str.includes(option.textContent, '2015 film');
 };
 
-export const checkDraftEffect = Effect.fn('checkDraft')(function*(page: FixturePage): Effect.fn.Return<void, FixtureCheckError, HttpClient.HttpClient> {
+export const checkDraftEffect = Effect.fn('checkDraft')(function*(page: FixturePage): Effect.fn.Return<void, FixtureCheckError, HttpClient.HttpClient | Clipboard.Clipboard> {
 	const askingScene = yield* sceneOf('asking');
 	const readingScene = yield* sceneOf('reading');
 	const harness = control();
@@ -242,13 +243,13 @@ export const checkDraftEffect = Effect.fn('checkDraft')(function*(page: FixtureP
 });
 
 export const verifyFilmExports = (partial: boolean): void => {
-	BrowserRuntime.runMain(verifyFilmExportsEffect(partial).pipe(Effect.provide(FetchHttpClient.layer)));
+	BrowserRuntime.runMain(verifyFilmExportsEffect(partial).pipe(Effect.provide([FetchHttpClient.layer, Clipboard.layer])));
 };
 
 export const checkExports = (page: FixturePage): void => {
-	BrowserRuntime.runMain(checkExportsEffect(page).pipe(Effect.provide(FetchHttpClient.layer)));
+	BrowserRuntime.runMain(checkExportsEffect(page).pipe(Effect.provide([FetchHttpClient.layer, Clipboard.layer])));
 };
 
 export const checkDraft = (page: FixturePage): void => {
-	BrowserRuntime.runMain(checkDraftEffect(page).pipe(Effect.provide(FetchHttpClient.layer)));
+	BrowserRuntime.runMain(checkDraftEffect(page).pipe(Effect.provide([FetchHttpClient.layer, Clipboard.layer])));
 };

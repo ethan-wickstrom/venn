@@ -167,7 +167,8 @@
 
 	function addDetail(event: SubmitEvent & { currentTarget: HTMLFormElement }, row: ShownRow) {
 		event.preventDefault();
-		const input = event.currentTarget.querySelector('input')!;
+		const input = event.currentTarget.querySelector('input');
+		if (!(input instanceof HTMLInputElement)) return;
 		if (input.value.trim() === '') return;
 		page.detail(row.id, input.value);
 		input.value = '';
