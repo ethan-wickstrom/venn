@@ -179,6 +179,11 @@
 		return () => clearTimeout(timers.swap);
 	});
 
+	$effect(() => () => {
+		clearTimeout(timers.swap);
+		clearTimeout(timers.late);
+	});
+
 	function aimAt(index: number) {
 		if (hidden) index = -1;
 		hint = index;
@@ -593,6 +598,15 @@
 	.answers.exports button {
 		min-inline-size: 0;
 		padding-inline: 0.625rem;
+	}
+
+	.answers.closing button {
+		white-space: normal;
+		text-wrap: balance;
+		text-align: center;
+	}
+
+	.answers.exports button {
 		white-space: nowrap;
 	}
 

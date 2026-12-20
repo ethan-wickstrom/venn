@@ -257,13 +257,16 @@
 		.thing.aiming:not(.still) {
 			transition: transform 220ms var(--ease-out);
 		}
+
+		.halo circle {
+			animation: breathe var(--breath, 1600ms) ease-in-out infinite backwards;
+		}
 	}
 
 	.halo circle {
 		fill: none;
 		stroke: oklch(1 0 0 / 0.14);
 		stroke-width: 1;
-		animation: breathe var(--breath, 1600ms) ease-in-out infinite backwards;
 	}
 
 	@keyframes breathe {

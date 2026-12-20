@@ -55,6 +55,7 @@
 		Match.value(effect).pipe(
 			Match.tag('search', (effect) => {
 				const request = ++generation;
+				clearTimeout(timer);
 				timer = setTimeout(() => search(effect.query,
 					(items) => { if (request === generation) send({ _tag: 'found', query: effect.query, items }); },
 					() => { if (request === generation) send({ _tag: 'failed', query: effect.query }); }), WAIT);
@@ -93,12 +94,41 @@
 	}
 
 	let demo = 0;
-	const sleep = (ms: number) => new Promise<void>((resolve) => {
-		setTimeout(resolve, ms);
+	let destroyed = false;
+	let sleepTimer: ReturnType<typeof setTimeout> | undefined;
+	let wakeSleep: (() => void) | undefined;
+
+	function cancelSleep() {
+		clearTimeout(sleepTimer);
+		sleepTimer = undefined;
+		const wake = wakeSleep;
+		wakeSleep = undefined;
+		wake?.();
+	}
+
+	const sleep = (ms: number) =>
+		new Promise<void>((resolve) => {
+			cancelSleep();
+			wakeSleep = resolve;
+			sleepTimer = setTimeout(() => {
+				sleepTimer = undefined;
+				wakeSleep = undefined;
+				resolve();
+			}, ms);
+		});
+
+	$effect(() => () => {
+		destroyed = true;
+		generation++;
+		demo++;
+		clearTimeout(timer);
+		cancelSleep();
 	});
 
 	export async function type(typed: string, wanted: Suggestion): Promise<boolean> {
+		if (destroyed) return false;
 		const mine = ++demo;
+		cancelSleep();
 		input?.focus();
 		send({ _tag: 'typed', text: '' });
 		for (const character of typed) {
@@ -128,6 +158,8 @@
 
 	function onkeydown(event: KeyboardEvent) {
 		demo += 1;
+		cancelSleep();
+		if (event.isComposing) return;
 		const arrow = arrowStep(event, !!list);
 		if (event.key === 'Escape') send({ _tag: 'dismissed' });
 		else if (arrow) {
@@ -163,7 +195,7 @@
 			enterkeyhint="done"
 			{placeholder}
 			value={box.text}
-			oninput={(event) => { demo++; send({ _tag: 'typed', text: event.currentTarget.value }); }}
+			oninput={(event) => { demo++; cancelSleep(); send({ _tag: 'typed', text: event.currentTarget.value }); }}
 			{onkeydown}
 			onblur={() => send({ _tag: 'blurred' })}
 			onfocus={() => send({ _tag: 'focused' })}

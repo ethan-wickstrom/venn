@@ -112,8 +112,9 @@
 	$effect(() => {
 		void page.beat;
 		const fresh: ReadonlySet<string> = untrack(() => page.fresh);
+		const leaving = untrack(() => page.rows.some((row) => row.leaving));
 		if (!moving) {
-			untrack(() => page.sweep());
+			if (leaving) untrack(() => page.sweep());
 			return;
 		}
 		let cancelled = false;
@@ -132,7 +133,7 @@
 			}
 			return null;
 		});
-		const sweep = setTimeout(() => page.sweep(), TIMING.sweep);
+		const sweep = leaving ? setTimeout(() => page.sweep(), TIMING.sweep) : undefined;
 		return () => {
 			cancelled = true;
 			clearTimeout(sweep);
@@ -326,7 +327,10 @@
 				spellcheck="false"
 				enterkeyhint="done"
 				bind:value={find}
-				onkeydown={(event) => { if (event.key === 'Escape') void closeColumns(); }}
+				onkeydown={(event) => {
+					if (event.isComposing) return;
+					if (event.key === 'Escape') void closeColumns();
+				}}
 				{@attach (node) => node.focus()}
 			/>
 			{#if found.length > 0}

@@ -39,12 +39,16 @@
 
 	onMount(() => {
 		let gone = false;
+		let readyFrame = 0;
 		void import('@paper-design/shaders')
 			.then(({ ShaderMount, meshGradientFragmentShader }) => {
 				if (gone || !host) return;
 				mount = new ShaderMount(host, meshGradientFragmentShader, uniforms(resting()), undefined, 0, 2400, 1, 1920 * 1080);
 				steer();
-				requestAnimationFrame(() => (ready = true));
+				readyFrame = requestAnimationFrame(() => {
+					readyFrame = 0;
+					ready = true;
+				});
 				return null;
 			})
 			.catch(() => {
@@ -52,6 +56,7 @@
 			});
 		return () => {
 			gone = true;
+			cancelAnimationFrame(readyFrame);
 			cancelAnimationFrame(frame);
 			mount?.dispose();
 		};

@@ -75,16 +75,34 @@
 	let open = $state(false);
 	const compact = $derived(folded && !open && !missing && box?.isEmpty());
 
+	let refoldTimer: ReturnType<typeof setTimeout> | undefined;
+	let exampleRun = 0;
+	let destroyed = false;
+	let sleepTimer: ReturnType<typeof setTimeout> | undefined;
+	let wakeSleep: (() => void) | undefined;
+
+	function cancelSleep() {
+		clearTimeout(sleepTimer);
+		sleepTimer = undefined;
+		const wake = wakeSleep;
+		wakeSleep = undefined;
+		wake?.();
+	}
+
 	async function unfold() {
+		clearTimeout(refoldTimer);
+		refoldTimer = undefined;
 		open = true;
 		await tick();
-		box?.focus();
+		if (!destroyed) box?.focus();
 	}
 
 	function refold(event: FocusEvent & { currentTarget: HTMLElement }) {
 		const field = event.currentTarget;
-		setTimeout(() => {
-			if (!field.contains(document.activeElement) && box?.isEmpty()) open = false;
+		clearTimeout(refoldTimer);
+		refoldTimer = setTimeout(() => {
+			refoldTimer = undefined;
+			if (!destroyed && !field.contains(document.activeElement) && box?.isEmpty()) open = false;
 		}, 0);
 	}
 
@@ -109,8 +127,22 @@
 			? `${series(page.named.map((thing) => thing.label))} ${broad.label}, and so are ${(broad.count - count).toLocaleString('en')} others. Name one more thing on your list.`
 			: page.status.note
 	);
-	const sleep = (ms: number) => new Promise<void>((resolve) => {
-		setTimeout(resolve, ms);
+	const sleep = (ms: number) =>
+		new Promise<void>((resolve) => {
+			cancelSleep();
+			wakeSleep = resolve;
+			sleepTimer = setTimeout(() => {
+				sleepTimer = undefined;
+				wakeSleep = undefined;
+				resolve();
+			}, ms);
+		});
+
+	$effect(() => () => {
+		destroyed = true;
+		exampleRun++;
+		clearTimeout(refoldTimer);
+		cancelSleep();
 	});
 
 	export function focus(): void {
@@ -122,13 +154,19 @@
 	}
 
 	async function tryExample(example: (typeof EXAMPLES)[number]) {
+		if (destroyed) return;
+		const run = ++exampleRun;
+		cancelSleep();
 		if (!moving || !box) {
 			page.begin(example.steps.map((entry) => ({ thing: entry.thing, cells: cellsOf(entry.typed) })));
 			return;
 		}
 		for (const entry of example.steps) {
+			if (run !== exampleRun || destroyed || !box) return;
 			if (!(await box.type(entry.typed, entry.thing))) return;
+			if (run !== exampleRun || destroyed) return;
 			await sleep(TIMING.nextName);
+			if (run !== exampleRun || destroyed) return;
 		}
 	}
 </script>

@@ -65,7 +65,11 @@ export const questionCard = (timing: Timing): Machine<State, Event, Effect> => (
 				if (event.pending) return [state, []];
 				if (shownOf(card) !== event.current) return reveal(state, event.current);
 				if (card._tag !== 'open') return [state, []];
-				return [{ ...state, card: { ...card, pressed: event.index } }, [{ _tag: 'choose', index: event.index }]];
+				const pressed = card.question._tag === 'closing' && event.index !== 0 ? null : event.index;
+				return [
+					card.pressed === pressed ? state : { ...state, card: { ...card, pressed } },
+					[{ _tag: 'choose', index: event.index }]
+				];
 			}),
 			Match.tag('answered', (event) => {
 				if (card._tag === 'empty') return [state, []];

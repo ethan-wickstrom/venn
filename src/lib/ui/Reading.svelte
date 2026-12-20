@@ -91,6 +91,8 @@
 		untrack(() => page.peek(key));
 	});
 
+	$effect(() => () => clearTimeout(timer));
+
 	function point(key: string | null) {
 		clearTimeout(timer);
 		if (key === null) pointed = null;
@@ -152,8 +154,8 @@
 			onpoint={point}
 		/>
 		{#if !reading && !done}
-			<div class="under" aria-live="polite" in:fade={{ delay: still ? 0 : 320, duration: still ? 0 : 200 }}>
-				<p class="caption-line">{caption}</p>
+			<div class="under" in:fade={{ delay: still ? 0 : 320, duration: still ? 0 : 200 }}>
+				<p class="caption-line" aria-live="polite">{caption}</p>
 				{#if selected && !open}
 					<button type="button" class="mine tap" onclick={() => selected && mine(selected)}>This is my list</button>
 				{:else if open || more > 0}
