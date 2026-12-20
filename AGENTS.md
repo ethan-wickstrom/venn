@@ -27,6 +27,12 @@ Adapted from [TigerStyle](https://github.com/tigerbeetle/tigerbeetle/blob/main/d
 - Keep search, row details and column lookup in separate one-input forms without submit buttons. Let the browser distinguish an IME commit from submission. A synthetic key event cannot verify that distinction.
 - For visual changes, use [fixtures](README.md#fixtures) and inspect desktop and narrow screenshots of the affected states.
 
+## Lint and types
+
+- `bun run lint` runs Oxlint with every rule of Effect's own linter (`@effect/tsgo`) and the Effect team's Oxlint tuning; `bun run check:types` type-checks with Effect's patched tsrs. Configure them from principle and the Effect authors' guidance, never to fit existing code. Never add a disable comment.
+- Treat each finding as a pointer back to Effect's design, not a style complaint. Fix the cause: put absence and failure in the types, make effects values with their requirements and errors, compose dependencies once at the root, decode every boundary with Schema. A change that only satisfies the rule's text is gaming it.
+- Use ast-grep (load its skill) for structural searches and mechanical rewrites, with inline rules only. Add no ast-grep rule or config files.
+
 ## Effect
 
 - Before writing Effect code, read `node_modules/effect/AGENTS.md` completely and follow its links when required. It ships with the installed version and matches `repos/effect/LLMS.md` at 4.2.1. For APIs and concepts the guide does not cover, search `node_modules/effect/src`. Check the relevant implementation in `packages/effect/src`, its tests in `packages/effect/test`, and the examples linked from that guide, all under `repos/effect`.

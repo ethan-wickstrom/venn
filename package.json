@@ -12,16 +12,17 @@
 		"build": "vite build",
 		"postbuild": "bun --no-env-file -e \"await Bun.write('build/NOTICE.txt', Bun.file('node_modules/@paper-design/shaders/NOTICE'))\"",
 		"check:pages": "bun --no-env-file scripts/check-pages.ts",
-		"verify": "bun run check && bun run test && python3 scripts/test-pages-gate.py && bun run build && bun run check:pages",
+		"verify": "bun run check:types && bun run lint && bun run check && bun run test && python3 scripts/test-pages-gate.py && bun run build && bun run check:pages",
 		"preview": "vite preview",
-		"prepare": "svelte-kit sync",
+		"prepare": "svelte-kit sync && effect-tsgo patch --typescript --oxlint",
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.svelte.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.svelte.json --watch",
 		"test:unit": "vitest",
 		"test": "vitest run",
 		"fixtures": "bun --no-env-file scripts/fixtures.ts",
 		"record": "RECORD=1 vitest --run src/lib/engine/session.test.ts",
-		"lint": "effect-tsgo oxlint -c oxlint.config.ts ."
+		"lint": "effect-tsgo oxlint -c oxlint.config.ts .",
+		"check:types": "effect-tsgo tsrs --noEmit -p tsconfig.json"
 	},
 	"devDependencies": {
 		"@effect/platform-bun": "4.2.1",
