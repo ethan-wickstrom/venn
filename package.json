@@ -23,6 +23,8 @@
 		"record": "RECORD=1 vitest --run src/lib/engine/session.test.ts"
 	},
 	"devDependencies": {
+		"@effect/platform-bun": "4.2.1",
+		"@effect/vitest": "4.2.1",
 		"@sveltejs/adapter-static": "4.0.1",
 		"@sveltejs/kit": "3.5.3",
 		"@sveltejs/ts-content-mapper": "^0.2.1",
