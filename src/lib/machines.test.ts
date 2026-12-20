@@ -188,6 +188,7 @@ describe('the showing', () => {
 	const sure = (count: number) => viewOf(Arr.makeBy(8, (at) => row(`Q${at + 1}`, at < count ? 'sure' : 'doubt')));
 
 	it('publishes running before ask and drains inline replies in order after ask returns', () => {
+		const reading = viewOf([], { status: { phase: 'reading', note: 'Reading.' } });
 		const trace: Array<string> = [];
 		/** The views the effects saw: on screen after ask returned, and before and on screen when showed ran. */
 		const seen: Array<View> = [];
@@ -195,7 +196,7 @@ describe('the showing', () => {
 			trace.push(`${effect._tag}:${live.state.work._tag}:${live.state.beat}`);
 			Match.exhaustive(Match.value(effect).pipe(
 				Match.tag('ask', () => {
-					send({ _tag: 'viewed', done: false, view: first });
+					send({ _tag: 'viewed', done: false, view: reading });
 					send({ _tag: 'viewed', done: true, view: emptyView });
 					seen.push(live.state.view);
 					trace.push(`return:${live.state.work._tag}:${live.state.beat}`);
@@ -213,7 +214,7 @@ describe('the showing', () => {
 		expect(trace).toEqual(['ask:running:0', 'return:running:0', 'showed:idle:1']);
 		expect(seen).toHaveLength(3);
 		expect(nth(seen, 0)).toBe(emptyView);
-		expect(nth(seen, 1)).toBe(first);
+		expect(nth(seen, 1)).toBe(reading);
 		expect(nth(seen, 2)).toBe(emptyView);
 	});
 	it('finishes cancel and showed before a nested ask while another instance runs immediately', () => {
@@ -292,6 +293,21 @@ describe('the showing', () => {
 		const bare = play([asked, { _tag: 'viewed', view: reading, done: false }]);
 		expect([bare.view, bare.work, bare.beat]).toEqual([reading, { _tag: 'running', progress: null }, 0]);
 	});
+	it('ignores non-reading intermediate views so a 0-row table never flashes before completion', () => {
+		const reading = viewOf([], { status: { phase: 'reading', note: 'Reading.' } });
+		const bare = play([asked]);
+		expect(machine.step(bare, { _tag: 'viewed', view: first, done: false })).toEqual([bare, []]);
+		const duringRead = play([asked, { _tag: 'viewed', view: reading, done: false }]);
+		const afterIntermediate = play([{ _tag: 'viewed', view: first, done: false }], duringRead);
+		expect([afterIntermediate.view, afterIntermediate.rows, afterIntermediate.beat, afterIntermediate.work]).toEqual([
+			reading,
+			[],
+			0,
+			{ _tag: 'running', progress: null }
+		]);
+		const settled = play([{ _tag: 'viewed', view: first, done: true }], afterIntermediate);
+		expect([settled.view, settled.rows.length, settled.beat, settled.work]).toEqual([first, 3, 1, { _tag: 'idle' }]);
+	});
 	it('says a run failed over the table it has, and asks nothing', () => {
 		const state = play([asked, { _tag: 'failed', message: 'No service answered.' }], { ...shown, view: { ...first, question: { _tag: 'closing', list: 'films', text: '' } } });
 		expect([state.view.status, state.view.question, state.view.table, state.work]).toEqual([{ phase: 'error', note: 'No service answered.' }, null, first.table, { _tag: 'idle' }]);
@@ -324,6 +340,13 @@ describe('the peek', () => {
 		expect(machine.step(away, { _tag: 'left' })).toEqual([away, []]);
 		expect(machine.step(away, { _tag: 'previewed', list: 'a', ids: new Set([1]) })).toEqual([away, []]);
 	});
+	it('resets to away when the active preview fails, and ignores stale failures', () => {
+		const [askingA] = machine.step(machine.initial, { _tag: 'pointed', list: 'a', size: 3, ask: 'ask a' });
+		const [askingB] = machine.step(askingA, { _tag: 'pointed', list: 'b', size: 5, ask: 'ask b' });
+		expect(machine.step(askingB, { _tag: 'failed', list: 'a' })).toEqual([askingB, []]);
+		expect(machine.step(askingB, { _tag: 'failed', list: 'b' })).toEqual([{ _tag: 'away' }, []]);
+		expect(machine.step(machine.initial, { _tag: 'failed', list: 'a' })).toEqual([machine.initial, []]);
+	});
 });
 
 describe('the notice', () => {
@@ -348,13 +371,13 @@ describe('the page', () => {
 	type Wait = { ms: number; resume: () => void };
 	function world(fragment = '') {
 		const runs: Array<Run> = [];
-		const previews: Array<{ commands: ReadonlyArray<Command>; view: (view: View) => void }> = [];
+		const previews: Array<{ commands: ReadonlyArray<Command>; view: (view: View) => void; failed: (() => void) | undefined }> = [];
 		const waits: Array<Wait> = [];
 		const log: Array<string> = [];
 		const connection: PageConnection = {
 			session: (commands, view, error, retry) => void runs.push({ commands, view, error, retry }),
 			after: (delay, resume) => void waits.push({ ms: Duration.toMillis(delay), resume }),
-			preview: (commands, view) => void (previews.push({ commands, view }), log.push('preview')),
+			preview: (commands, view, failed) => void (previews.push({ commands, view, failed }), log.push('preview')),
 			cancel: (kind) => void log.push(`cancel ${kind}`),
 			search: () => {},
 			close: () => void log.push('close')
@@ -486,6 +509,70 @@ describe('the page', () => {
 		page.lean('galilean');
 		expect([page.preview, log]).toEqual([null, ['cancel preview']]);
 		expect(page.past.at(-1)?.label).toBe('Galilean moons');
+	});
+	it('resets peek to away when preview fails or returns an error view', () => {
+		const { page, runs, previews, log } = world();
+		page.name(io, []);
+		nth(runs, 0).view(asking, true);
+		page.peek('galilean');
+		log.length = 0;
+		nth(previews, 0).failed?.();
+		expect(page.preview).toBeNull();
+		page.peek(null);
+		expect(log).toEqual([]);
+		page.peek('galilean');
+		log.length = 0;
+		nth(previews, 1).view(viewOf([], { status: { phase: 'error', note: 'Failed' } }));
+		expect(page.preview).toBeNull();
+		page.peek(null);
+		expect(log).toEqual([]);
+	});
+	it('fails promptly instead of hanging when its engine connection is closed, and reconnects when a fresh connection is available', () => {
+		const closedHandle: PageConnection = {
+			session: (_commands, _view, error) => { error('The engine connection is closed.'); },
+			after: () => {},
+			preview: (_commands, _view, failed) => { failed?.(); },
+			cancel: () => {},
+			search: (_text, _named, _items, error) => { error('The engine connection is closed.'); },
+			close: () => {},
+			closed: () => true
+		};
+		const deadPage = new Page(() => closedHandle, { read: () => '', write() {}, href: () => '' });
+		deadPage.name(io, []);
+		expect([deadPage.pending, deadPage.view.status.phase]).toEqual([false, 'error']);
+
+		let firstClosed = false;
+		let connections = 0;
+		const freshRuns: Array<Run> = [];
+		const firstHandle: PageConnection = {
+			session: (commands, view, error, retry) => { freshRuns.push({ commands, view, error, retry }); },
+			after: () => {},
+			preview: () => {},
+			cancel: () => {},
+			search: () => {},
+			close: () => { firstClosed = true; },
+			closed: () => firstClosed
+		};
+		const secondHandle: PageConnection = {
+			session: (commands, view, error, retry) => { freshRuns.push({ commands, view, error, retry }); },
+			after: () => {},
+			preview: () => {},
+			cancel: () => {},
+			search: () => {},
+			close: () => {},
+			closed: () => false
+		};
+		const handles: ReadonlyArray<PageConnection> = [firstHandle, secondHandle];
+		const healingPage = new Page(() => {
+			const handle = nth(handles, connections);
+			connections += 1;
+			return handle;
+		}, { read: () => '', write() {}, href: () => '' });
+		healingPage.name(io, []);
+		nth(freshRuns, 0).view(asking, true);
+		firstClosed = true;
+		healingPage.name(thing('Q2', 'Europa'), []);
+		expect([connections, freshRuns.length, healingPage.pending]).toEqual([2, 2, true]);
 	});
 	it('opens a session by asking the engine without writing the address, and a scene without the engine', () => {
 		const opened = world();

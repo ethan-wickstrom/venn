@@ -1,12 +1,15 @@
 import { describe, expect, it } from '@effect/vitest';
 import * as Arr from 'effect/Array';
+import * as Cause from 'effect/Cause';
+import * as Context from 'effect/Context';
 import * as Deferred from 'effect/Deferred';
 import * as Duration from 'effect/Duration';
-import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
 import * as Fiber from 'effect/Fiber';
 import * as Function from 'effect/Function';
 import * as Layer from 'effect/Layer';
+import * as Logger from 'effect/Logger';
 import * as Match from 'effect/Match';
 import * as Num from 'effect/Number';
 import * as Option from 'effect/Option';
@@ -16,6 +19,7 @@ import * as Rec from 'effect/Record';
 import * as Ref from 'effect/Ref';
 import * as Result from 'effect/Result';
 import * as S from 'effect/Schema';
+import * as Scope from 'effect/Scope';
 import * as Str from 'effect/String';
 import * as HttpClient from 'effect/http/HttpClient';
 import * as HttpClientResponse from 'effect/http/HttpClientResponse';
@@ -29,14 +33,15 @@ import { mergeRows, showing } from './page/showing.ts';
 import type { Command, Phase, Question, Suggestion, View } from './contract.ts';
 import type { Fact } from './engine/facts.ts';
 import { fold } from './engine/fold.ts';
+import type { Failure } from './engine/errors.ts';
 import { Network, TooSlow, Transport } from './engine/net.ts';
 import type { categories, categoryMembers, entitySearch, selectResults, Row } from './engine/responses.ts';
 import { Wikidata } from './engine/wikidata.ts';
 import { Pacer, SPARQL } from './engine/wdqs.ts';
 import { tableText, toCsv, toTsv } from './export.ts';
 import { scenes, sceneView } from './fixtures/scenes.ts';
-import { createSession, viewOf } from './fixtures/session.ts';
-import type { EngineSession as Session } from './engine/index.ts';
+import { layer as fixtureSession, viewOf } from './fixtures/session.ts';
+import type { EngineSession as Session } from './engine/tag.ts';
 import { announcement, consequence, coverage, display, inTen, nameHead, phrase } from './words.ts';
 
 const every: ReadonlyArray<Command> = [
@@ -396,17 +401,18 @@ describe('the engine’s requests', () => {
 });
 
 describe('the page program', () => {
-	/** The page's connection to an engine that loads with `load`. */
-	const connected = (load: Effect.Effect<Session>) => {
+	/** The page's connection to an engine built lazily from `layer`. */
+	const connected = (layer: Layer.Layer<Tag.Session, Failure>) => {
 		const { connection, program } = connect();
-		return { connection, program: program.pipe(Effect.provide(Connection.layer.pipe(Layer.provide(Tag.Session.loading(load))))) };
+		return { connection, program: program.pipe(Effect.provide(Connection.layer.pipe(Layer.provide(Tag.Session.lazy(layer))))) };
 	};
 	/** Starts the program in the test's scope. `stop` closes the connection and waits for the program to end. */
-	const open = (session: Readonly<Session>) => Effect.gen(function*() {
-		const { program, connection } = connected(Effect.succeed(session));
+	const openLayer = (layer: Layer.Layer<Tag.Session, Failure>) => Effect.gen(function*() {
+		const { program, connection } = connected(layer);
 		const ended = yield* Effect.forkScoped(program);
 		return { ...connection, stop: Effect.gen(function*() { connection.close(); yield* Fiber.join(ended); }) };
 	});
+	const open = (session: Readonly<Session>) => openLayer(Layer.succeed(Tag.Session, session));
 	const quiet = (run: Session['run']): Session => ({ search: () => Effect.succeed([]), run });
 
 	it.effect('delivers reading immediately, marks only the last view final and gives previews just that view', () => Effect.gen(function*() {
@@ -414,11 +420,13 @@ describe('the page program', () => {
 		const seen: Array<string> = [];
 		const final = yield* Deferred.make<void, string>();
 		const preview = yield* Deferred.make<string>();
-		const app = yield* open(quiet((_, retry, emit) => Effect.gen(function*() {
-			yield* emit(reading);
-			if (retry) expect(seen).toEqual(['Reading false']);
-			yield* emit(view('First'));
-			yield* emit(view('Last'));
+		const app = yield* open(quiet((_, retry, onProgress) => Effect.gen(function*() {
+			if (onProgress !== undefined) {
+				yield* onProgress(reading);
+				if (retry === true) expect(seen).toEqual(['Reading false']);
+				yield* onProgress(view('First'));
+			}
+			return view('Last');
 		})));
 		app.session([], (shown, done) => {
 			seen.push(`${shown.status.note} ${done}`);
@@ -433,7 +441,7 @@ describe('the page program', () => {
 	}));
 
 	it.effect('keeps search independent when a session is replaced and a preview is cancelled', () => Effect.gen(function*() {
-		const app = yield* open(createSession({ pace: 0 }));
+		const app = yield* openLayer(fixtureSession({ pace: 0 }));
 		const seen: Array<string> = [];
 		const final = yield* Deferred.make<void, string>();
 		const search = yield* Deferred.make<Suggestion | undefined, string>();
@@ -458,12 +466,12 @@ describe('the page program', () => {
 		const interrupted = yield* Deferred.make<void>();
 		const gate = yield* Deferred.make<void>();
 		const seen: Array<string> = [];
-		const app = yield* open(quiet((_, retry, emit) => Effect.gen(function*() {
-			if (!retry) yield* Deferred.complete(started, Effect.void).pipe(
+		const app = yield* open(quiet((_, retry) => Effect.gen(function*() {
+			if (retry !== true) yield* Deferred.complete(started, Effect.void).pipe(
 				Effect.andThen(Deferred.await(gate)),
 				Effect.onInterrupt(() => Deferred.complete(interrupted, Effect.void))
 			);
-			yield* emit(view(retry ? 'replacement' : 'stale'));
+			return view(retry === true ? 'replacement' : 'stale');
 		})));
 		const receive = (shown: View) => { seen.push(shown.status.note); };
 		const refuse = (message: string) => { seen.push(message); };
@@ -482,10 +490,12 @@ describe('the page program', () => {
 	it.effect('stops a request replaced from inside its own callback, even one the engine cannot interrupt, before it calls back again', () => Effect.gen(function*() {
 		const seen: Array<string> = [];
 		const done = yield* Deferred.make<void>();
-		const app = yield* open(quiet((commands, _, emit) => Effect.uninterruptible(Effect.gen(function*() {
-			yield* emit(view(`${commands.length} first`));
-			yield* emit(view(`${commands.length} second`));
-			yield* emit(view(`${commands.length} last`));
+		const app = yield* open(quiet((commands, _, onProgress) => Effect.uninterruptible(Effect.gen(function*() {
+			if (onProgress !== undefined) {
+				yield* onProgress(view(`${commands.length} first`));
+				yield* onProgress(view(`${commands.length} second`));
+			}
+			return view(`${commands.length} last`);
 		}))));
 		app.session([], (shown) => {
 			seen.push(shown.status.note);
@@ -501,10 +511,12 @@ describe('the page program', () => {
 
 	it.effect('ends a request closed from inside its own callback before it calls back again', () => Effect.gen(function*() {
 		const seen: Array<string> = [];
-		const { program, connection } = connected(Effect.succeed(quiet((_, __, emit) => Effect.gen(function*() {
-			yield* emit(view('first'));
-			yield* emit(view('second'));
-			yield* emit(view('last'));
+		const { program, connection } = connected(Layer.succeed(Tag.Session, quiet((_, __, onProgress) => Effect.gen(function*() {
+			if (onProgress !== undefined) {
+				yield* onProgress(view('first'));
+				yield* onProgress(view('second'));
+			}
+			return view('last');
 		}))));
 		connection.session([], (shown) => {
 			seen.push(shown.status.note);
@@ -517,7 +529,7 @@ describe('the page program', () => {
 	it.effect('tells a typed failure in its own words and a defect in full, without losing the next request', () => Effect.gen(function*() {
 		const app = yield* open({
 			search: () => Effect.fail(Transport.make({ message: 'Wikidata did not answer.' })),
-			run: (_, retry, emit) => retry ? emit(view('Ready')) : Effect.die(new Error('No service answered.'))
+			run: (_, retry) => retry === true ? Effect.succeed(view('Ready')) : Effect.die(new Error('No service answered.'))
 		});
 		const refused = yield* Deferred.make<string>();
 		const defect = yield* Deferred.make<string>();
@@ -538,8 +550,9 @@ describe('the page program', () => {
 		const seen: Array<string> = [];
 		const loads: Array<string> = [];
 		const shown = yield* Deferred.make<void>();
-		const session = quiet((commands, _, emit) => emit(view(`${commands.length}`)));
-		const first = connected(Effect.sync(() => { loads.push('first'); return session; }));
+		const session = quiet((commands) => Effect.succeed(view(`${commands.length}`)));
+		const firstLayer = Layer.effect(Tag.Session, Effect.sync(() => { loads.push('first'); return session; }));
+		const first = connected(firstLayer);
 		first.connection.session([], (stale) => { seen.push(`stale ${stale.status.note}`); }, () => {});
 		first.connection.preview([], () => { seen.push('cancelled preview'); });
 		first.connection.cancel('preview');
@@ -551,7 +564,8 @@ describe('the page program', () => {
 		yield* Deferred.await(shown);
 		first.connection.close();
 		yield* Fiber.join(running);
-		const closed = connected(Effect.sync(() => { loads.push('closed'); return session; }));
+		const closedLayer = Layer.effect(Tag.Session, Effect.sync(() => { loads.push('closed'); return session; }));
+		const closed = connected(closedLayer);
 		closed.connection.session([], (late) => { seen.push(`closed ${late.status.note}`); }, () => {});
 		closed.connection.close();
 		yield* closed.program;
@@ -560,7 +574,7 @@ describe('the page program', () => {
 
 	it.effect.each(['none', 'session', 'cancel', 'close'] as const)('waits in the session slot until %s replaces it', (action) => Effect.gen(function*() {
 		const seen: Array<string> = [];
-		const app = yield* open(quiet((_, __, emit) => emit(view('Read'))));
+		const app = yield* open(quiet(() => Effect.succeed(view('Read'))));
 		app.after(Duration.seconds(1), () => { seen.push('waited'); });
 		yield* TestClock.adjust(Duration.millis(999));
 		expect(seen).toEqual([]);
@@ -570,6 +584,295 @@ describe('the page program', () => {
 		yield* TestClock.adjust(Duration.seconds(1));
 		yield* app.stop;
 		expect(seen).toEqual(action === 'none' ? ['waited'] : action === 'session' ? ['Read'] : []);
+	}));
+
+	it.effect('defers Session.lazy acquisition until first use and keeps one session alive until outer scope closes', () => Effect.gen(function*() {
+		const events: Array<string> = [];
+		const scope = yield* Scope.make();
+		const built = yield* Layer.buildWithScope(
+			Tag.Session.lazy(Layer.effect(Tag.Session, Effect.gen(function*() {
+				events.push('acquire');
+				yield* Effect.addFinalizer(() => Effect.sync(() => { events.push('release'); }));
+				return quiet(() => Effect.succeed(view('Ready')));
+			}))),
+			scope
+		);
+		const session = Context.get(built, Tag.Session);
+		expect(events).toEqual([]);
+		const found = yield* session.search('Io', []);
+		expect(found).toEqual([]);
+		expect(events).toEqual(['acquire']);
+		const shown = yield* session.run([]);
+		expect(shown.status.note).toBe('Ready');
+		expect(events).toEqual(['acquire']);
+		yield* Scope.close(scope, Exit.void);
+		expect(events).toEqual(['acquire', 'release']);
+	}));
+
+	it.effect('recovers Session.lazy after a Transport load failure, closes partial scopes LIFO, and succeeds on retry', () => Effect.gen(function*() {
+		class Dep extends Context.Service<Dep, { readonly attempt: number }>()('site/lib/lib.test/Dep') {}
+		const events: Array<string> = [];
+		let attempts = 0;
+		const depLayer = Layer.effect(Dep, Effect.gen(function*() {
+			attempts += 1;
+			const attempt = attempts;
+			events.push(`open:dep:${attempt}`);
+			yield* Effect.addFinalizer(() => Effect.sync(() => { events.push(`close:dep:${attempt}`); }));
+			return Dep.of({ attempt });
+		}));
+		const sessionLayer: Layer.Layer<Tag.Session, Failure> = Layer.effect(Tag.Session, Effect.gen(function*() {
+			const dep = yield* Dep;
+			events.push(`open:session:${dep.attempt}`);
+			yield* Effect.addFinalizer(() => Effect.sync(() => { events.push(`close:session:${dep.attempt}`); }));
+			if (dep.attempt === 1) return yield* Transport.make({ message: 'Could not load the lookup engine.' });
+			return quiet(() => Effect.succeed(view(`Recovered ${dep.attempt}`)));
+		})).pipe(Layer.provide(depLayer));
+		const scope = yield* Scope.make();
+		const built = yield* Layer.buildWithScope(Tag.Session.lazy(sessionLayer), scope);
+		const session = Context.get(built, Tag.Session);
+		const firstFailure = yield* Effect.flip(session.run([]));
+		expect(firstFailure._tag).toBe('Transport');
+		expect(firstFailure.message).toBe('Could not load the lookup engine.');
+		expect(events).toEqual(['open:dep:1', 'open:session:1', 'close:session:1', 'close:dep:1']);
+		const recovered = yield* session.run([]);
+		expect(recovered.status.note).toBe('Recovered 2');
+		expect(events).toEqual(['open:dep:1', 'open:session:1', 'close:session:1', 'close:dep:1', 'open:dep:2', 'open:session:2']);
+		yield* Scope.close(scope, Exit.void);
+		expect(events).toEqual([
+			'open:dep:1', 'open:session:1', 'close:session:1', 'close:dep:1',
+			'open:dep:2', 'open:session:2', 'close:session:2', 'close:dep:2'
+		]);
+
+		let calls = 0;
+		const retrying = Effect.suspend(() => {
+			calls += 1;
+			return calls === 1
+				? Effect.fail(Transport.make({ message: 'Could not load the lookup engine.' }))
+				: Effect.succeed(Layer.succeed(Tag.Session, quiet(() => Effect.succeed(view('Loaded')))));
+		}).pipe(Layer.unwrap);
+		const app = yield* openLayer(retrying);
+		const failedMessage = yield* Deferred.make<string>();
+		const loadedNote = yield* Deferred.make<string>();
+		app.session([], () => {}, (message) => { Deferred.doneUnsafe(failedMessage, Effect.succeed(message)); });
+		const message = yield* Deferred.await(failedMessage);
+		expect(message).toBe('Could not load the lookup engine.');
+		app.session([], (shown, done) => { if (done) Deferred.doneUnsafe(loadedNote, Effect.succeed(shown.status.note)); }, () => {}, true);
+		const loaded = yield* Deferred.await(loadedNote);
+		expect(loaded).toBe('Loaded');
+		yield* app.stop;
+	}));
+
+	it.effect('cancels Session.lazy acquire on sole-caller interrupt and allows retry, while a 2-caller concurrent acquire keeps running when caller 1 cancels', () => Effect.gen(function*() {
+		const events: Array<string> = [];
+		const started1 = yield* Deferred.make<void>();
+		const interrupted1 = yield* Deferred.make<void>();
+		const gate1 = yield* Deferred.make<void>();
+		let soleAttempts = 0;
+		const soleScope = yield* Scope.make();
+		const soleBuilt = yield* Layer.buildWithScope(
+			Tag.Session.lazy(Layer.effect(Tag.Session, Effect.gen(function*() {
+				soleAttempts += 1;
+				const attempt = soleAttempts;
+				yield* Effect.addFinalizer(() => Effect.sync(() => { events.push(`close:${attempt}`); }));
+				if (attempt === 1) {
+					yield* Deferred.complete(started1, Effect.void).pipe(
+						Effect.andThen(Deferred.await(gate1)),
+						Effect.onInterrupt(() => Deferred.complete(interrupted1, Effect.void))
+					);
+				}
+				return quiet(() => Effect.succeed(view(`Attempt ${attempt}`)));
+			}))),
+			soleScope
+		);
+		const soleSession = Context.get(soleBuilt, Tag.Session);
+		const firstCaller = yield* Effect.forkChild(soleSession.run([]), { startImmediately: true });
+		yield* Deferred.await(started1);
+		yield* Fiber.interrupt(firstCaller);
+		yield* Deferred.await(interrupted1);
+		expect(events).toEqual(['close:1']);
+		const retried = yield* soleSession.run([]);
+		expect(retried.status.note).toBe('Attempt 2');
+		yield* Scope.close(soleScope, Exit.void);
+		expect(events).toEqual(['close:1', 'close:2']);
+
+		const started2 = yield* Deferred.make<void>();
+		const gate2 = yield* Deferred.make<void>();
+		let sharedAttempts = 0;
+		let sharedInterrupted = false;
+		const sharedScope = yield* Scope.make();
+		const sharedBuilt = yield* Layer.buildWithScope(
+			Tag.Session.lazy(Layer.effect(Tag.Session, Effect.gen(function*() {
+				sharedAttempts += 1;
+				yield* Deferred.complete(started2, Effect.void).pipe(
+					Effect.andThen(Deferred.await(gate2)),
+					Effect.onInterrupt(() => Effect.sync(() => { sharedInterrupted = true; }))
+				);
+				return quiet(() => Effect.succeed(view('Shared')));
+			}))),
+			sharedScope
+		);
+		const sharedSession = Context.get(sharedBuilt, Tag.Session);
+		const caller1 = yield* Effect.forkChild(sharedSession.run([]), { startImmediately: true });
+		yield* Deferred.await(started2);
+		const caller2 = yield* Effect.forkChild(sharedSession.run([]), { startImmediately: true });
+		yield* Effect.yieldNow;
+		yield* Fiber.interrupt(caller1);
+		yield* Effect.yieldNow;
+		expect(sharedInterrupted).toBe(false);
+		yield* Deferred.complete(gate2, Effect.void);
+		const result = yield* Fiber.join(caller2);
+		expect(result.status.note).toBe('Shared');
+		expect(sharedAttempts).toBe(1);
+		yield* Scope.close(sharedScope, Exit.void);
+	}));
+
+	it.effect('closes Connection and Session finalizers LIFO when connect() is closed during acquire and rejects post-close calls cleanly', () => Effect.gen(function*() {
+		const events: Array<string> = [];
+		const acquiring = yield* Deferred.make<void>();
+		const releaseAcquire = yield* Deferred.make<void>();
+		const slowSession = Layer.effect(Tag.Session, Effect.gen(function*() {
+			events.push('open:session');
+			yield* Effect.addFinalizer(() => Effect.sync(() => { events.push('close:session'); }));
+			return quiet(() => Effect.succeed(view('Never')));
+		}));
+		const slowConnection = Layer.effect(Connection, Effect.gen(function*() {
+			const inner = yield* Connection;
+			events.push('open:connection');
+			yield* Effect.addFinalizer(() => Effect.sync(() => { events.push('close:connection'); }));
+			yield* Deferred.complete(acquiring, Effect.void);
+			yield* Deferred.await(releaseAcquire);
+			return inner;
+		})).pipe(Layer.provide(Connection.layer), Layer.provide(slowSession));
+		const { connection, program } = connect();
+		connection.session([], (shown) => { events.push(`view:${shown.status.note}`); }, (message) => { events.push(`err:${message}`); });
+		const running = yield* program.pipe(Effect.provide(slowConnection), Effect.forkScoped);
+		yield* Deferred.await(acquiring);
+		connection.close();
+		expect(connection.closed?.()).toBe(true);
+		yield* Deferred.complete(releaseAcquire, Effect.void);
+		yield* Fiber.join(running);
+		expect(events).toEqual(['open:session', 'open:connection', 'close:connection', 'close:session']);
+		expect(connection.closed?.()).toBe(true);
+
+		const postClose: Array<string> = [];
+		connection.session([], () => { postClose.push('session:view'); }, (message) => { postClose.push(`session:${message}`); });
+		connection.search('Io', [], () => { postClose.push('search:items'); }, (message) => { postClose.push(`search:${message}`); });
+		connection.preview([], () => { postClose.push('preview:view'); }, () => { postClose.push('preview:failed'); });
+		connection.after(Duration.millis(1), () => { postClose.push('after'); });
+		expect(postClose).toEqual([
+			'session:The engine connection is closed.',
+			'search:The engine connection is closed.',
+			'preview:failed'
+		]);
+	}));
+
+	it.effect('notifies preview failure cleanly on typed Failure, logs unexpected defects with Effect.logError, and stays quiet on cancel', () => Effect.gen(function*() {
+		const logged: Array<{ readonly level: string; readonly message: unknown; readonly cause: Cause.Cause<unknown> }> = [];
+		const capture = Logger.make<unknown, void>(({ logLevel, message, cause }) => {
+			logged.push({ level: logLevel, message, cause });
+		});
+		const started = yield* Deferred.make<void>();
+		const gate = yield* Deferred.make<void>();
+		let mode: 'transport' | 'defect' | 'hang' = 'transport';
+		const { connection, program } = connect();
+		const layer = Connection.layer.pipe(
+			Layer.provide(Tag.Session.lazy(Layer.succeed(Tag.Session, quiet(() => {
+				if (mode === 'transport') return Effect.fail(Transport.make({ message: 'Offline.' }));
+				if (mode === 'defect') return Effect.die(new Error('preview exploded'));
+				return Deferred.complete(started, Effect.void).pipe(Effect.andThen(Deferred.await(gate)), Effect.as(view('Late')));
+			})))),
+			Layer.provide(Logger.layer([capture]))
+		);
+		const running = yield* program.pipe(Effect.provide(layer), Effect.forkScoped);
+
+		const failedTransport = yield* Deferred.make<void>();
+		connection.preview([], () => {}, () => { Deferred.doneUnsafe(failedTransport, Effect.void); });
+		yield* Deferred.await(failedTransport);
+		expect(logged).toEqual([]);
+
+		mode = 'defect';
+		const failedDefect = yield* Deferred.make<void>();
+		connection.preview([], () => {}, () => { Deferred.doneUnsafe(failedDefect, Effect.void); });
+		yield* Deferred.await(failedDefect);
+		expect(logged).toHaveLength(1);
+		expect(logged[0]?.level).toBe('Error');
+		expect(logged[0]?.message).toEqual(['Preview failed']);
+		expect(Cause.hasDies(logged[0]?.cause ?? Cause.empty)).toBe(true);
+		expect(Cause.pretty(logged[0]?.cause ?? Cause.empty)).toContain('preview exploded');
+
+		mode = 'hang';
+		let cancelNotified = false;
+		connection.preview([], () => { cancelNotified = true; }, () => { cancelNotified = true; });
+		yield* Deferred.await(started);
+		connection.cancel('preview');
+		yield* Deferred.complete(gate, Effect.void);
+		yield* Effect.yieldNow;
+		expect(cancelNotified).toBe(false);
+		expect(logged).toHaveLength(1);
+
+		connection.close();
+		yield* Fiber.join(running);
+	}));
+
+	it.effect('starts and cancels synchronous Layer.succeed sessions immediately and preserves re-entrant sync-to-async replacement', () => Effect.gen(function*() {
+		const events: Array<string> = [];
+		const gate = yield* Deferred.make<void>();
+		const { connection, program } = connect();
+		const directLayer = Connection.layer.pipe(
+			Layer.provide(Layer.succeed(Tag.Session, quiet((commands) => {
+				const id = commands.length;
+				events.push(`start:${id}`);
+				return Deferred.await(gate).pipe(
+					Effect.onInterrupt(() => Effect.sync(() => { events.push(`cancel:${id}`); })),
+					Effect.as(view(`done:${id}`))
+				);
+			})))
+		);
+		const running = yield* program.pipe(Effect.provide(directLayer), Effect.forkScoped({ startImmediately: true }));
+		connection.session([], () => {}, () => {});
+		expect(events).toEqual(['start:0']);
+		connection.session([{ _tag: 'name', id: 'Q1' }], () => {}, () => {});
+		expect(events).toEqual(['start:0', 'cancel:0', 'start:1']);
+		connection.cancel('session');
+		expect(events).toEqual(['start:0', 'cancel:0', 'start:1', 'cancel:1']);
+		connection.close();
+		yield* Fiber.join(running);
+
+		const trace: Array<string> = [];
+		const asyncGate = yield* Deferred.make<void>();
+		const finished = yield* Deferred.make<void>();
+		const reentrant = connect();
+		const reentrantLayer = Connection.layer.pipe(
+			Layer.provide(Layer.succeed(Tag.Session, quiet((commands, _, onProgress) => commands.length === 0
+				? Effect.uninterruptible(Effect.gen(function*() {
+					if (onProgress !== undefined) {
+						yield* onProgress(view('0:first'));
+						yield* onProgress(view('0:second'));
+					}
+					return view('0:last');
+				}))
+				: Effect.gen(function*() {
+					trace.push('1:start');
+					yield* Deferred.await(asyncGate);
+					return view('1:done');
+				}))))
+		);
+		const reentrantFiber = yield* reentrant.program.pipe(Effect.provide(reentrantLayer), Effect.forkScoped({ startImmediately: true }));
+		reentrant.connection.session([], (shown) => {
+			trace.push(shown.status.note);
+			reentrant.connection.session([{ _tag: 'name', id: 'Q1' }], (next, done) => {
+				if (done) {
+					trace.push(next.status.note);
+					Deferred.doneUnsafe(finished, Effect.void);
+				}
+			}, () => {});
+		}, () => {});
+		expect(trace).toEqual(['0:first', '1:start']);
+		yield* Deferred.complete(asyncGate, Effect.void);
+		yield* Deferred.await(finished);
+		reentrant.connection.close();
+		yield* Fiber.join(reentrantFiber);
+		expect(trace).toEqual(['0:first', '1:start', '1:done']);
 	}));
 });
 

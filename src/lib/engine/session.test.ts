@@ -7,6 +7,7 @@ import { beforeAll, describe, expect, it } from '@effect/vitest';
 import * as Arr from 'effect/Array';
 import * as Cause from 'effect/Cause';
 import * as Config from 'effect/Config';
+import * as Context from 'effect/Context';
 import * as Deferred from 'effect/Deferred';
 import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
@@ -36,7 +37,7 @@ import { tableText, toCsv, toTsv } from '../export.ts';
 import { accepted } from '../view.ts';
 import { Network, Unreachable, type Reply } from './net.ts';
 import { replay, request, type Answer } from './recording.ts';
-import { createSession, type EngineSession } from './session.ts';
+import { layer as sessionLayer, Session, type EngineSession } from './session.ts';
 import { wordingLayer } from './view.ts';
 import { Wikidata } from './wikidata.ts';
 import { Pacer, SITE_AGENT, SPARQL } from './wdqs.ts';
@@ -85,9 +86,9 @@ const queryOf = (init: Readonly<{ body?: unknown }>) => (init.body instanceof UR
 /** Serialized form body for failure logging. */
 const bodyText = (init: Readonly<{ body?: unknown }>) => (init.body instanceof URLSearchParams ? init.body.toString() : '');
 
-const runRecordingPass = Effect.fnUntraced(function*<A>(
+const runRecordingPass = Effect.fnUntraced(function*<A, E>(
 	http: HttpClient.HttpClient,
-	scenario: (serve: Reply) => Effect.Effect<A, never, Scope.Scope>
+	scenario: (serve: Reply) => Effect.Effect<A, E, Scope.Scope>
 ) {
 	const used = new Set<string>();
 	const active = yield* Ref.make(0);
@@ -130,7 +131,7 @@ const runRecordingPass = Effect.fnUntraced(function*<A>(
 /** Plays a scenario on the recording. While recording, plays it until one whole pass needs nothing from the network,
  *  so the recording holds the requests a replay makes, whose order differs from a run that waits on real answers.
  *  Each pass owns the sessions it opens, and closes them when it ends. */
-const played = Effect.fnUntraced(function*<A>(scenario: (serve: Reply) => Effect.Effect<A, never, Scope.Scope>) {
+const played = Effect.fnUntraced(function*<A, E>(scenario: (serve: Reply) => Effect.Effect<A, E, Scope.Scope>) {
 	const pass = Effect.gen(function*() {
 		const http = yield* HttpClient.HttpClient;
 		for (;;) {
@@ -149,13 +150,14 @@ const pacing = () => (recording ? Pacer.layer : Pacer.layerTest);
 
 /** A session whose every request `serve` answers. Its network lives as long as the scope it is opened in. */
 const engine = Effect.fnUntraced(function*(serve: Reply, pacer: Layer.Layer<Pacer> = pacing()) {
-	const context = yield* Layer.build(
-		Layer.mergeAll(
-			Wikidata.layer.pipe(Layer.provideMerge(Network.layerTest(serve, pacer))),
-			wordingLayer({ titleOf, theData })
+	const built = yield* Layer.build(
+		sessionLayer.pipe(
+			Layer.provide(Wikidata.layer),
+			Layer.provide(Network.layerTest(serve, pacer)),
+			Layer.provide(wordingLayer({ titleOf, theData }))
 		)
 	);
-	return yield* Effect.provide(createSession(), context);
+	return Context.get(built, Session);
 });
 
 const requireLast = (views: ReadonlyArray<View>): Effect.Effect<View> => Option.match(Arr.last(views), {
@@ -197,15 +199,17 @@ const viewsOf = (
 	each: (view: Readonly<View>) => Effect.Effect<void> = () => Effect.void
 ) => Effect.gen(function*() {
 	const views: Array<View> = [];
-	yield* Effect.scoped(session.run(commands, retry, (view) => Effect.gen(function*() {
+	const record = (view: View) => Effect.gen(function*() {
 		views.push(view);
 		yield* each(view);
-	})));
+	});
+	const final = yield* session.run(commands, retry, record);
+	yield* record(final);
 	return views;
 });
 
 const last = (session: Readonly<EngineSession>, commands: ReadonlyArray<Command>, retry = false) =>
-	Effect.flatMap(viewsOf(session, commands, retry), requireLast);
+	session.run(commands, retry);
 
 /** A run in a fiber of its own. Once `holdAt` says so, the run stays at that View until the test interrupts it. */
 const follow = Effect.fnUntraced(function*(
@@ -215,10 +219,14 @@ const follow = Effect.fnUntraced(function*(
 ) {
 	const views: Array<View> = [];
 	const held = yield* Deferred.make<void>();
-	const fiber = yield* Effect.forkChild(Effect.scoped(session.run(commands, options.retry ?? false, (view) => Effect.suspend(() => {
+	const step = (view: View) => Effect.suspend(() => {
 		views.push(view);
 		return options.holdAt?.(views) === true ? Deferred.done(held, Exit.void).pipe(Effect.andThen(Effect.never)) : Effect.void;
-	}))), { startImmediately: true });
+	});
+	const fiber = yield* Effect.forkChild(
+		Effect.flatMap(session.run(commands, options.retry ?? false, step), (final) => step(final)),
+		{ startImmediately: true }
+	);
 	/** Settles once the run is held or has ended. */
 	const reached = Effect.raceFirst(Deferred.await(held), Fiber.await(fiber).pipe(Effect.asVoid));
 	return { views, fiber, reached };
@@ -958,17 +966,18 @@ describe('the engine, on recorded answers', { timeout: 120_000 }, () => {
 			const reader = yield* Wikidata;
 			return Wikidata.of({ ...reader, things: () => Effect.die(defect) });
 		})).pipe(Layer.provide(Wikidata.layer));
-		const services = yield* Layer.build(
-			Layer.mergeAll(
-				brokenWikidata.pipe(Layer.provideMerge(baseNetwork)),
-				wordingLayer({ titleOf, theData })
+		const built = yield* Layer.build(
+			sessionLayer.pipe(
+				Layer.provide(brokenWikidata),
+				Layer.provide(baseNetwork),
+				Layer.provide(wordingLayer({ titleOf, theData }))
 			)
 		);
-		const session = yield* Effect.provide(createSession(), services);
+		const session = Context.get(built, Session);
 		const views: Array<View> = [];
 		const exit = yield* session.run([io, europa], false, (view) => Effect.sync(() => {
 			views.push(view);
-		})).pipe(Effect.scoped, Effect.exit);
+		})).pipe(Effect.exit);
 		expect(Exit.isFailure(exit)).toBe(true);
 		if (Exit.isFailure(exit)) {
 			expect(Cause.hasDies(exit.cause)).toBe(true);
@@ -1003,8 +1012,13 @@ describe('the engine, on recorded answers', { timeout: 120_000 }, () => {
 	})));
 
 	it.effect('uses default Wording when no wordingLayer is provided', () => played((serve) => Effect.gen(function*() {
-		const services = yield* Layer.build(Wikidata.layer.pipe(Layer.provideMerge(Network.layerTest(serve, pacing()))));
-		const session = yield* Effect.provide(createSession(), services);
+		const built = yield* Layer.build(
+			sessionLayer.pipe(
+				Layer.provide(Wikidata.layer),
+				Layer.provide(Network.layerTest(serve, pacing()))
+			)
+		);
+		const session = Context.get(built, Session);
 		const latest = yield* last(session, [io, europa]);
 		expect(latest.status.phase).toBe('asking');
 		expect(latest.guess).toBe('P361/P279*=Q3203');

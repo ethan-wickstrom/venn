@@ -1,22 +1,37 @@
 import * as Context from 'effect/Context';
+import * as Duration from 'effect/Duration';
 import * as Effect from 'effect/Effect';
-import * as Fiber from 'effect/Fiber';
 import * as Layer from 'effect/Layer';
-import type * as Scope from 'effect/Scope';
-import type { EngineSession } from './session.ts';
+import * as RcRef from 'effect/RcRef';
+import type { Command, ItemId, Suggestion, View } from '../contract.ts';
+import type { Failure } from './errors.ts';
+
+export interface EngineSession {
+	readonly run: (
+		commands: ReadonlyArray<Command>,
+		retry?: boolean,
+		onProgress?: (view: View) => Effect.Effect<void>
+	) => Effect.Effect<View, Failure>;
+	readonly search: (text: string, named: ReadonlyArray<ItemId>) => Effect.Effect<ReadonlyArray<Suggestion>, Failure>;
+}
 
 /** The engine's session. It lives apart from session.ts so the page can require it without loading the engine. */
 export class Session extends Context.Service<Session, EngineSession>()('site/lib/engine/tag/Session') {
 	/**
-	 * A session whose engine `load` brings in when the layer is built, so the engine stays out of the first bundle.
-	 * Each call waits for the load, and a failed load fails the call, so the page's own retry and error apply.
+	 * A session whose layer is built on first use and kept alive until this layer's scope closes, so the engine stays
+	 * out of the first bundle. A failed load closes partial resources and retries on the next call.
 	 */
-	static readonly loading = (load: Effect.Effect<EngineSession, never, Scope.Scope>) => Layer.effect(Session, Effect.gen(function*() {
-		const loaded = yield* Effect.forkScoped(load);
-		const ready = Fiber.join(loaded);
-		return Session.of({
-			run: (commands, retry, emit) => Effect.flatMap(ready, (session) => session.run(commands, retry, emit)),
-			search: (text, named) => Effect.flatMap(ready, (session) => session.search(text, named))
-		});
-	}));
+	static readonly lazy = <R>(layer: Layer.Layer<Session, Failure, R>): Layer.Layer<Session, never, R> =>
+		Layer.effect(Session, Effect.gen(function*() {
+			const ref = yield* RcRef.make({
+				acquire: layer.pipe(Layer.build, Effect.map((built) => Context.get(built, Session))),
+				idleTimeToLive: Duration.infinity
+			});
+			const use = <A>(f: (engine: EngineSession) => Effect.Effect<A, Failure>): Effect.Effect<A, Failure> =>
+				ref.pipe(RcRef.get, Effect.flatMap((engine) => f(engine)), Effect.scoped);
+			return Session.of({
+				run: (commands, retry, onProgress) => use((engine) => engine.run(commands, retry, onProgress)),
+				search: (text, named) => use((engine) => engine.search(text, named))
+			});
+		}));
 }

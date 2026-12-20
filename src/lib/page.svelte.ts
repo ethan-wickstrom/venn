@@ -98,9 +98,19 @@ export class Page {
 	readonly #peek = new Live(peek<ListKey, ItemId, ReadonlyArray<Command>>(), (effect, send) => {
 		Match.valueTags(effect, {
 			ask: (asked) => {
-				this.#engine().preview(asked.ask, (view) => {
-					send({ _tag: 'previewed', list: asked.list, ids: new Set(Arr.map(view.table.rows, (row) => row.id)) });
-				});
+				this.#engine().preview(
+					asked.ask,
+					(view) => {
+						if (view.status.phase === 'error') {
+							send({ _tag: 'failed', list: asked.list });
+							return;
+						}
+						send({ _tag: 'previewed', list: asked.list, ids: new Set(Arr.map(view.table.rows, (row) => row.id)) });
+					},
+					() => {
+						send({ _tag: 'failed', list: asked.list });
+					}
+				);
 			},
 			cancel: () => {
 				this.#connection?.cancel('preview');
@@ -254,7 +264,7 @@ export class Page {
 		this.#session.send({ _tag: 'restored' });
 	}
 	#failed(retried: boolean): void {
-		if (!retried) {
+		if (!retried && this.#connection?.closed?.() !== true) {
 			this.#engine().after(PAUSE, () => {
 				this.#run(this.commands, true);
 			});
@@ -298,6 +308,7 @@ export class Page {
 		return Option.getOrUndefined(Arr.findFirst(this.view.lists, (entry) => entry.key === key))?.title;
 	}
 	#engine(): PageConnection {
+		if (this.#connection?.closed?.() === true) this.#connection = undefined;
 		return (this.#connection ??= this.#connect());
 	}
 	#run(commands: ReadonlyArray<Command>, retry = false): void {

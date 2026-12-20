@@ -3,11 +3,11 @@ import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Match from 'effect/Match';
+import * as Option from 'effect/Option';
 import * as Queue from 'effect/Queue';
 import { Connection } from '../application.ts';
 import type { Command, ItemId, Suggestion, View } from '../contract.ts';
-import type { EngineSession } from '../engine/index.ts';
-import { Session } from '../engine/tag.ts';
+import { Session, type EngineSession } from '../engine/tag.ts';
 
 type Call =
 	| { readonly _tag: 'session'; readonly id: number; readonly commands: ReadonlyArray<Command>; readonly retry: boolean }
@@ -30,24 +30,23 @@ export function control(answer?: (commands: ReadonlyArray<Command>) => View) {
 	const runs = new Map<number, Queue.Queue<Step>>();
 	const searches = new Map<number, Deferred.Deferred<ReadonlyArray<Suggestion>>>();
 	const session: EngineSession = {
-		run: (commands, retry, emit) => {
+		run: (commands, retry = false, onProgress) => {
 			const id = requests.length + 1;
 			return Effect.gen(function*() {
 				requests.push({ _tag: 'session', id, commands, retry });
-				if (answer !== undefined) {
-					yield* emit(answer(commands));
-					return;
-				}
+				if (answer !== undefined) return answer(commands);
 				const steps = yield* Queue.unbounded<Step>();
 				runs.set(id, steps);
-				let done = false;
-				while (!done) {
+				for (;;) {
 					const step = yield* Queue.take(steps);
-					done = yield* Match.value(step).pipe(
-						Match.tag('view', (step) => Effect.as(emit(step.view), step.done)),
+					const finished = yield* Match.value(step).pipe(
+						Match.tag('view', (step) => step.done
+							? Effect.succeedSome(step.view)
+							: Effect.as(onProgress === undefined ? Effect.void : onProgress(step.view), Option.none<View>())),
 						Match.tag('error', (step) => Effect.die(new Error(step.message))),
 						Match.exhaustive
 					);
+					if (Option.isSome(finished)) return finished.value;
 				}
 			}).pipe(
 				Effect.onInterrupt(() => Effect.sync(() => { requests.push({ _tag: 'cancel', id }); })),

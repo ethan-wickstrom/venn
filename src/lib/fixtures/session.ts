@@ -1,12 +1,13 @@
 import * as Arr from 'effect/Array';
 import * as Effect from 'effect/Effect';
 import * as Fn from 'effect/Function';
+import * as Layer from 'effect/Layer';
 import * as Match from 'effect/Match';
 import * as Option from 'effect/Option';
 import * as Order from 'effect/Order';
 import * as Str from 'effect/String';
 import type { Answer, Command, ItemId, Suggestion, View } from '../contract.ts';
-import type { EngineSession } from '../engine/index.ts';
+import { Session, type EngineSession } from '../engine/tag.ts';
 import { emptyView } from '../view.ts';
 import { inTen, phrase, series } from '../words.ts';
 import { asThing, plural, things } from './examples.ts';
@@ -145,19 +146,19 @@ const suggest = (text: string, namedIds: ReadonlyArray<ItemId>): Array<Suggestio
 	return Fn.pipe(found, Arr.sort(byRank), Arr.take(7), Arr.map((entry) => entry.suggestion));
 };
 
-export const createSession = (options: { readonly pace?: number } = {}): EngineSession => {
+const makeSession = (options: { readonly pace?: number } = {}): EngineSession => {
 	const pace = options.pace ?? 240;
 	return {
-		run: (commands, _, emit) => Effect.gen(function*() {
+		run: (commands, _retry, onProgress) => Effect.gen(function*() {
 			const last = Arr.last(commands);
 			const final = viewOf(commands);
 			if (Option.exists(last, (command) => command._tag === 'name') && final.status.phase !== 'nothing') {
 				for (const part of [0.2, 0.6, 1]) {
-					yield* emit(readingView(commands, part));
+					if (onProgress !== undefined) yield* onProgress(readingView(commands, part));
 					yield* Effect.sleep(pace);
 				}
 			} else if (pace > 0) yield* Effect.sleep(Math.min(pace, 30));
-			yield* emit(final);
+			return final;
 		}),
 		search: (text, named) => Effect.gen(function*() {
 			if (pace > 0) yield* Effect.sleep(Math.min(pace, 40));
@@ -165,3 +166,5 @@ export const createSession = (options: { readonly pace?: number } = {}): EngineS
 		})
 	};
 };
+
+export const layer = (options: { readonly pace?: number } = {}): Layer.Layer<Session> => Layer.succeed(Session, makeSession(options));

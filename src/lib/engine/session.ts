@@ -25,7 +25,7 @@ import type { Fact, Known } from './facts.ts';
 import { fold } from './fold.ts';
 import { Network } from './net.ts';
 import { buildSpace, membershipOf, type Progress, type ProvisionalList, type Space } from './space.ts';
-import { Session } from './tag.ts';
+import { Session, type EngineSession } from './tag.ts';
 import { present, Wording, type Loaded, type Need, type Offered } from './view.ts';
 import { Wikidata, type Brought, type Filled, type FoundLook, type Gap, type Path, type TypedCell } from './wikidata.ts';
 import { lowerFirst } from './words.ts';
@@ -284,22 +284,22 @@ const makeSession = Effect.fn('Session.make')(function*() {
 	 * Reads what a View still waits for, round by round, since what arrives can show that more is needed: a name can
 	 * make two facts read the same, and then another fact is shown in the place of one. It ends when nothing is needed,
 	 * when a round would ask what the last one asked, so that what a service refused is not asked for twice, or after
-	 * three rounds. Says whether it read anything.
+	 * three rounds.
 	 */
-	const settle = Effect.fnUntraced(function*<N>(waitsFor: () => ReadonlyArray<N>, meet: (need: N, round: ReadonlyArray<N>) => Effect.Effect<void>): Effect.fn.Return<boolean> {
+	const settle = Effect.fnUntraced(function*<N>(waitsFor: () => ReadonlyArray<N>, meet: (need: N, round: ReadonlyArray<N>) => Effect.Effect<void>): Effect.fn.Return<void> {
 		// The first round always asks: it has needs, and nothing was asked before it.
 		let asked: ReadonlyArray<N> = [];
 		for (let round = 0; round < 3; round++) {
 			const needs = waitsFor();
-			if (needs.length === 0 || Equal.equals(asked, needs)) return round > 0;
+			if (needs.length === 0 || Equal.equals(asked, needs)) return;
 			asked = needs;
 			yield* Effect.forEach(needs, (need) => meet(need, needs), { concurrency: 'unbounded', discard: true });
 		}
-		return true;
 	});
 
-	type Emit = (view: View) => Effect.Effect<void>;
-	const views = Effect.fnUntraced(function*(commands: ReadonlyArray<Command>, slowNote: Effect.Effect<string>, fault: (failure: FailureReason) => Effect.Effect<void>, retry: boolean, emit: Emit): Effect.fn.Return<void> {
+	type OnProgress = (view: View) => Effect.Effect<void>;
+	const views = Effect.fnUntraced(function*(commands: ReadonlyArray<Command>, slowNote: Effect.Effect<string>, fault: (failure: FailureReason) => Effect.Effect<void>, retry: boolean, onProgress?: OnProgress): Effect.fn.Return<View> {
+		const report = (view: View): Effect.Effect<void> => onProgress === undefined ? Effect.void : onProgress(view);
 		const slowField = slowNote.pipe(Effect.map((text) => text === '' ? {} : { slow: text }));
 		const folded = fold(commands);
 		const { named } = folded;
@@ -309,13 +309,13 @@ const makeSession = Effect.fn('Session.make')(function*() {
 			return look === undefined ? { id, label: id, description: '' } : { id, label: look.label === '' ? 'Unnamed thing' : look.label, description: look.description };
 		};
 		if (!Arr.isReadonlyArrayNonEmpty(named)) {
-			return yield* emit({ ...base, status: { phase: 'empty', note: 'Name two things on your list.' } });
+			return { ...base, status: { phase: 'empty', note: 'Name two things on your list.' } };
 		}
 		if (named.length === 1) {
 			yield* lookUp(named).pipe(Effect.catch((failure) => fault(failure)));
 			const only = thingOf(Arr.headNonEmpty(named));
 			const slowPart = yield* slowField;
-			return yield* emit({ ...base, named: [only], status: { phase: 'naming', note: `Name one more thing on the same list as ${only.label}.`, ...slowPart } });
+			return { ...base, named: [only], status: { phase: 'naming', note: `Name one more thing on the same list as ${only.label}.`, ...slowPart } };
 		}
 		const namedThings = () => Function.pipe(named, Arr.map((id) => thingOf(id)));
 
@@ -401,7 +401,7 @@ const makeSession = Effect.fn('Session.make')(function*() {
 						const sharedIds = present.sharedIds(snapshot.shared.value, snapshot.single, looks, null, theData);
 						const labels = yield* settle(() => present.unread([...inLists, ...sharedIds], looks), (need) => lookUp(need.ids).pipe(Effect.catch((failure) => fault(failure)))).pipe(Effect.forkChild({ startImmediately: true }));
 						const slowPart = yield* slowField;
-						yield* emit({ ...base, named: namedThings(), status: { phase: 'reading', note: snapshot.note,
+						yield* report({ ...base, named: namedThings(), status: { phase: 'reading', note: snapshot.note,
 							read: { stage: p._tag, facts, things: snapshot.things, lists: 0 }, ...slowPart } });
 						// The preview waits for its names, unless the read moves on first.
 						const first = yield* Effect.raceFirst(
@@ -419,7 +419,7 @@ const makeSession = Effect.fn('Session.make')(function*() {
 						onSome: (sharedList) => present.sharedFacts(sharedList, snapshot.single, looks, null, theData)
 					});
 					const slowPart = yield* slowField;
-					yield* emit({ ...base, named: namedThings(), shared, lists, guess: lead.pipe(Option.map((list) => list.key), Option.getOrNull),
+					yield* report({ ...base, named: namedThings(), shared, lists, guess: lead.pipe(Option.map((list) => list.key), Option.getOrNull),
 						status: { phase: 'reading', note: Option.match(lead, { onNone: () => snapshot.note, onSome: (list) => `${snapshot.note} My first guess is ${lowerFirst(list.title)}.` }),
 							read: { stage: p._tag, facts, things: snapshot.things, lists: lists.length }, ...slowPart } });
 					if (Option.isSome(snapshot.prefetch)) {
@@ -441,7 +441,7 @@ const makeSession = Effect.fn('Session.make')(function*() {
 		const outcome = yield* Effect.result(found._tag === 'space' ? Effect.succeed(found.space) : follow(found.read));
 		if (Result.isFailure(outcome)) {
 			if (outcome.failure._tag === 'stopped') return yield* Effect.interrupt;
-			return yield* emit({ ...base, named: namedThings(), status: { phase: 'error', note: 'I couldn’t finish this lookup. Your examples are saved in this page’s address, so you can try again in a minute.', slow: outcome.failure.failure.message } });
+			return { ...base, named: namedThings(), status: { phase: 'error', note: 'I couldn’t finish this lookup. Your examples are saved in this page’s address, so you can try again in a minute.', slow: outcome.failure.failure.message } };
 		}
 		const space = outcome.success;
 		const outside = Arr.filter(folded.evidence.answers.keys(), (id) => !space.at.has(id));
@@ -479,11 +479,12 @@ const makeSession = Effect.fn('Session.make')(function*() {
 		const firstNote = yield* slowNote;
 		const first = present.view(space, folded, state, previous, lastCommand, loaded, wording, firstNote);
 		if (!about.prefetched) { about.prefetched = true; yield* prefetch(present.likelyThings(space, state)); }
-		yield* emit(first);
-		const fetched = yield* settle(() => present.needs(space, folded, state, previous, loaded, wording), (need, round) => meet(need, round));
-		if (!fetched) return yield* Effect.void;
+		const pending = present.needs(space, folded, state, previous, loaded, wording);
+		if (pending.length === 0) return first;
+		yield* report(first);
+		yield* settle(() => present.needs(space, folded, state, previous, loaded, wording), (need, round) => meet(need, round));
 		const lastNote = yield* slowNote;
-		return yield* emit(present.view(space, folded, state, previous, lastCommand, loaded, wording, lastNote));
+		return present.view(space, folded, state, previous, lastCommand, loaded, wording, lastNote);
 	});
 
 	const search = Effect.fn('Session.search')(function*(text: string, named: ReadonlyArray<ItemId>): Effect.fn.Return<Array<Suggestion>, Failure> {
@@ -518,46 +519,44 @@ const makeSession = Effect.fn('Session.make')(function*() {
 	});
 
 	/** A run hears what a slow or failing service did while it ran, and says once that the service recovered. */
-	const run = Effect.fn('Session.run')(function*(commands: ReadonlyArray<Command>, retry: boolean, emit: Emit): Effect.fn.Return<void, never, Scope.Scope> {
-		// The subscription belongs to the run's scope, so a run hears only what happened while it ran.
-		const notices = yield* PubSub.subscribe(network.notices);
-		const noticeState = yield* Ref.make<NoticeState>({ _tag: 'quiet' });
-		const slowNote = Effect.gen(function*() {
-			const incoming = yield* PubSub.takeUpTo(notices, Number.MAX_SAFE_INTEGER);
-			return yield* Ref.modify(noticeState, (current): readonly [string, NoticeState] => {
-				const updated = Arr.reduce(incoming, current, (_state, notice): NoticeState => Match.value(notice).pipe(
-					Match.tag('Slow', ({ text }) => ({ _tag: 'slow' as const, text })),
-					Match.tag('Recovered', ({ text }) => ({ _tag: 'recovered' as const, text })),
-					Match.exhaustive
-				));
-				return Match.value(updated).pipe(
-					Match.tag('quiet', (): readonly [string, NoticeState] => ['', updated]),
-					Match.tag('slow', ({ text }): readonly [string, NoticeState] => [text, updated]),
-					Match.tag('recovered', ({ text }): readonly [string, NoticeState] => [text, { _tag: 'quiet' }]),
-					Match.exhaustive
-				);
+	const run = Effect.fn('Session.run')(
+		function*(commands: ReadonlyArray<Command>, retry: boolean = false, onProgress?: OnProgress): Effect.fn.Return<View, never, Scope.Scope> {
+			// The subscription belongs to the run's scope, so a run hears only what happened while it ran.
+			const notices = yield* PubSub.subscribe(network.notices);
+			const noticeState = yield* Ref.make<NoticeState>({ _tag: 'quiet' });
+			const slowNote = Effect.gen(function*() {
+				const incoming = yield* PubSub.takeUpTo(notices, Number.MAX_SAFE_INTEGER);
+				return yield* Ref.modify(noticeState, (current): readonly [string, NoticeState] => {
+					const updated = Arr.reduce(incoming, current, (_state, notice): NoticeState => Match.value(notice).pipe(
+						Match.tag('Slow', ({ text }) => ({ _tag: 'slow' as const, text })),
+						Match.tag('Recovered', ({ text }) => ({ _tag: 'recovered' as const, text })),
+						Match.exhaustive
+					));
+					return Match.value(updated).pipe(
+						Match.tag('quiet', (): readonly [string, NoticeState] => ['', updated]),
+						Match.tag('slow', ({ text }): readonly [string, NoticeState] => [text, updated]),
+						Match.tag('recovered', ({ text }): readonly [string, NoticeState] => [text, { _tag: 'quiet' }]),
+						Match.exhaustive
+					);
+				});
 			});
-		});
-		const fault = (failure: FailureReason) => Ref.set(noticeState, {
-			_tag: 'slow',
-			text: Match.value(failure).pipe(
-				Match.tag('TooSlow', () => 'One lookup took too long. I’m continuing with the answers I have.'),
-				Match.tag('Transport', 'InvalidAnswer', 'Paused', () => 'One lookup failed. I’m continuing with the answers I have.'),
-				Match.exhaustive
-			)
-		});
-		yield* views(commands, slowNote, fault, retry, emit);
-	});
+			const fault = (failure: FailureReason) => Ref.set(noticeState, {
+				_tag: 'slow',
+				text: Match.value(failure).pipe(
+					Match.tag('TooSlow', () => 'One lookup took too long. I’m continuing with the answers I have.'),
+					Match.tag('Transport', 'InvalidAnswer', 'Paused', () => 'One lookup failed. I’m continuing with the answers I have.'),
+					Match.exhaustive
+				)
+			});
+			return yield* views(commands, slowNote, fault, retry, onProgress);
+		},
+		Effect.scoped
+	);
 
-	return { run, search };
+	return Session.of({ run, search });
 });
 
-export type EngineSession = Effect.Success<ReturnType<typeof makeSession>>;
-
-export { Session };
+export { Session, type EngineSession };
 
 /** A session on the Network and Wikidata services its caller provides, under the one Session tag that tag.ts holds. */
 export const layer: Layer.Layer<Session, never, Network | Wikidata> = Layer.effect(Session, makeSession());
-
-/** A session that lives as long as the scope it is made in, on the Network and Wikidata services its caller provides. */
-export const createSession = makeSession;

@@ -123,10 +123,9 @@ function step<Ask>(state: State, event: Event<Ask>): [State, Array<Effect<Ask>>]
 		Match.tag('viewed', (event) => {
 			if (state.work._tag !== 'running') return [state, []];
 			if (event.done) return show(state, event.view, { _tag: 'idle' });
+			if (event.view.status.phase !== 'reading') return [state, []];
 			if (state.view.table.rows.length > 0) {
-				return event.view.status.phase === 'reading'
-					? [{ ...state, work: { _tag: 'running', progress: event.view.status } }, []]
-					: [state, []];
+				return [{ ...state, work: { _tag: 'running', progress: event.view.status } }, []];
 			}
 			return [{ ...state, view: event.view, work: { _tag: 'running', progress: null } }, []];
 		}),

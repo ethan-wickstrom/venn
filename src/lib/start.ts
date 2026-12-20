@@ -2,27 +2,34 @@ import * as BrowserRuntime from '@effect/platform-browser/BrowserRuntime';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import { connect, Connection, type PageConnection } from './application.ts';
+import { Transport } from './engine/errors.ts';
 import { Session } from './engine/tag.ts';
 
-/** The engine on the live network. Its modules load when the program starts, so they stay out of the first bundle. */
-const live = () => Session.loading(Effect.gen(function*() {
+const loadModule = <A>(load: () => Promise<A>) => Effect.tryPromise({
+	try: () => load(),
+	catch: (cause) => Transport.make({ message: 'Could not load the lookup engine.', cause })
+});
+
+/** The engine on the live network. Its modules load when the first request arrives, so they stay out of the first bundle. */
+const live = () => Session.lazy(Layer.unwrap(Effect.gen(function*() {
 	const [engine, net, data] = yield* Effect.all([
-		Effect.promise(() => import('./engine/index.ts')),
-		Effect.promise(() => import('./engine/net.ts')),
-		Effect.promise(() => import('./data/titles.ts'))
+		loadModule(() => import('./engine/index.ts')),
+		loadModule(() => import('./engine/net.ts')),
+		loadModule(() => import('./data/titles.ts'))
 	], { concurrency: 'unbounded' });
-	// The session and its network belong to the page's scope, so their reads and pauses end with the page.
-	const services = yield* Layer.build(
-		Layer.mergeAll(
-			engine.Wikidata.layer.pipe(Layer.provideMerge(net.Network.live)),
-			engine.wordingLayer(data)
-		)
+	return engine.layer.pipe(
+		Layer.provide(engine.Wikidata.layer),
+		Layer.provide(net.Network.live),
+		Layer.provide(engine.wordingLayer(data))
 	);
-	return yield* Effect.provide(engine.createSession(), services);
-}));
+})));
 
 /** The recorded engine that a build made with VITE_FIXTURES=1 replays. */
-const fixture = () => Session.loading(Effect.map(Effect.promise(() => import('./fixtures/session.ts')), (module) => module.createSession()));
+const fixture = () => loadModule(() => import('./fixtures/session.ts')).pipe(
+	Effect.map((module) => module.layer()),
+	Layer.unwrap,
+	Session.lazy
+);
 
 /** The page's requests on the engine this build chose. */
 export const root: Layer.Layer<Connection> = Connection.layer.pipe(Layer.provide(import.meta.env.VITE_FIXTURES === '1' ? fixture() : live()));
